@@ -16,7 +16,7 @@ type SendFunc func(b []byte) error
 const (
 	probeEvery   = 100 * time.Millisecond
 	deadAfter    = 1500 * time.Millisecond
-	minWeight    = 0.02
+	minWeight    = 0.10
 	reorderMax   = 4096
 	reorderFloor = 15 * time.Millisecond
 	reorderCeil  = 200 * time.Millisecond
@@ -326,11 +326,14 @@ func (e *Endpoint) applyReport(b []byte, now time.Time, via *path) {
 		// Weights are in "datagrams per second" units. A congested path is
 		// pinned to what it actually delivers; a clean path is allowed to grow
 		// so it can absorb more of the load.
-		inflated := p.minRTT > 0 && p.srtt > p.minRTT*3/2+15*time.Millisecond
-		if p.loss > 0.03 || inflated {
-			p.weight = math.Max(p.rate*0.95, 1)
+		// Shares move AIMD-style: a path showing loss or queueing delay gives
+		// up share, a clean one gains share. (Pinning a congested path to its
+		// current rate froze the split at whatever it happened to be.)
+		inflated := p.minRTT > 0 && p.srtt > p.minRTT*2+40*time.Millisecond
+		if p.loss > 0.05 || inflated {
+			p.weight = math.Max(p.weight*0.85, 1)
 		} else {
-			p.weight = math.Min(math.Max(p.weight, p.rate)*1.06, 1e7)
+			p.weight = math.Min(p.weight*1.10, 1e7)
 		}
 		changed = true
 	}
@@ -348,9 +351,15 @@ func (e *Endpoint) normalize() {
 			max = p.weight
 		}
 	}
+	if max <= 0 {
+		return
+	}
 	for _, p := range e.paths {
-		if p.weight < max*minWeight {
-			p.weight = max * minWeight
+		// rescale so the biggest path sits at 1000: shares are all that matter,
+		// and this stops the numbers drifting to the floor or the ceiling
+		p.weight = p.weight * 1000 / max
+		if p.weight < 1000*minWeight {
+			p.weight = 1000 * minWeight
 		}
 	}
 }
@@ -464,7 +473,9 @@ func (r *reorder) push(seq uint64, pkt []byte, now time.Time) [][]byte {
 		r.started, r.next = true, seq
 	}
 	if seq < r.next {
-		return nil // late or duplicate
+		// Arrived after we gave up waiting for it: hand it over anyway.
+		// TCP copes with a reordered packet far better than with a lost one.
+		return [][]byte{pkt}
 	}
 	if seq == r.next {
 		out := [][]byte{pkt}
