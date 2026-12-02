@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 45
     env:
       TEAM_ID: ${{ secrets.TEAM_ID }}
-      BUNDLE_PREFIX: ${{ secrets.BUNDLE_PREFIX }}
+      BUNDLE_PREFIX: ${{ secrets.BUNDLE_PREFIX || 'com.aegisdigital' }}
       BUILD_NUMBER: ${{ github.run_number }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -19,11 +19,14 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check secrets
+        id: secrets
         run: |
-          for v in TEAM_ID BUNDLE_PREFIX ASC_KEY_ID ASC_ISSUER_ID; do
-            [ -n "${!v}" ] || { echo "::error::Missing repository secret $v"; exit 1; }
-          done
-          [ -n "${{ secrets.ASC_KEY_P8 }}" ] || { echo "::error::Missing repository secret ASC_KEY_P8"; exit 1; }
+          if [ -n "$TEAM_ID" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "${{ secrets.ASC_KEY_P8 }}" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Apple secrets not set yet - doing an unsigned compile check only."
+          fi
 
       - uses: actions/setup-go@v5
         with:
@@ -42,12 +45,25 @@ jobs:
           brew install xcodegen
           cd ios && xcodegen generate
 
+      - name: Compile check (unsigned)
+        if: steps.secrets.outputs.signed != 'true'
+        run: |
+          cd ios
+          xcodebuild build \
+            -project Bondtun.xcodeproj -scheme Bondtun -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO | tee "$RUNNER_TEMP/build.log" | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log" || { grep -B2 -A6 "error:" "$RUNNER_TEMP/build.log" | head -120; exit 1; }
+          echo "::notice::Compiles cleanly. Add the Apple secrets to build for TestFlight."
+
       - name: Install App Store Connect API key
+        if: steps.secrets.outputs.signed == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/keys"
           printf '%s\n' "${{ secrets.ASC_KEY_P8 }}" > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
 
       - name: Archive
+        if: steps.secrets.outputs.signed == 'true'
         run: |
           cd ios
           xcodebuild archive \
@@ -62,6 +78,7 @@ jobs:
           test -d "$RUNNER_TEMP/Bondtun.xcarchive" || { tail -80 "$RUNNER_TEMP/archive.log"; exit 1; }
 
       - name: Upload to TestFlight
+        if: steps.secrets.outputs.signed == 'true'
         run: |
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
