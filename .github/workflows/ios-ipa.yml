@@ -1,0 +1,66 @@
+name: iOS → unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      TEAM_ID: ${{ secrets.TEAM_ID }}
+      APP_ID: ${{ secrets.APP_ID || 'com.faxe.bonding' }}
+      BUNDLE_PREFIX: com.faxe
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Build Go core → Bondcore.xcframework
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          go get golang.org/x/mobile/bind@latest
+          gomobile init
+          gomobile bind -target=ios -iosversion=16.0 -o ios/Frameworks/Bondcore.xcframework ./mobile
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Build app (no signing)
+        run: |
+          cd ios
+          xcodebuild build \
+            -project Bondtun.xcodeproj -scheme Bondtun -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO | tee "$RUNNER_TEMP/build.log" | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log" || { grep -B2 -A6 "error:" "$RUNNER_TEMP/build.log" | head -120; exit 1; }
+
+      - name: Embed VPN entitlements + package IPA
+        run: |
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Bondtun.app"
+          EXT="$APP/PlugIns/BondtunTunnel.appex"
+          test -d "$EXT" || { echo "::error::tunnel extension missing from app"; ls -R "$APP" | head -50; exit 1; }
+          # Ad-hoc signature only to carry the entitlements; your signer replaces it.
+          codesign -f -s - --entitlements ios/Tunnel/BondtunTunnel.entitlements "$EXT"
+          codesign -f -s - --entitlements ios/App/Bondtun.entitlements "$APP"
+          codesign -d --entitlements - "$EXT" 2>/dev/null | grep -q packet-tunnel-provider || { echo "::error::entitlement not embedded"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/Bondtun.ipa" Payload
+          ls -la "$GITHUB_WORKSPACE/Bondtun.ipa"
+          echo "::notice::IPA ready: app $APP_ID + extension $APP_ID.tunnel (packet-tunnel-provider entitlement embedded)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bondtun-ipa
+          path: Bondtun.ipa
+          retention-days: 30
