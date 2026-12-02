@@ -1,4 +1,4 @@
-name: iOS → unsigned IPA
+name: iOS → build, sign, TestFlight
 
 on:
   workflow_dispatch:
@@ -12,6 +12,8 @@ jobs:
     env:
       TEAM_ID: ${{ secrets.TEAM_ID }}
       APP_ID: ${{ secrets.APP_ID || 'com.faxe.bonding' }}
+      HAS_SIGNING: ${{ secrets.P12_B64 != '' && secrets.PROFILE_APP_B64 != '' && secrets.PROFILE_TUNNEL_B64 != '' }}
+      HAS_UPLOAD: ${{ secrets.APPLE_ID != '' && secrets.APP_SPECIFIC_PASSWORD != '' }}
       BUNDLE_PREFIX: com.faxe
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
@@ -58,6 +60,97 @@ jobs:
           cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/Bondtun.ipa" Payload
           ls -la "$GITHUB_WORKSPACE/Bondtun.ipa"
           echo "::notice::IPA ready: app $APP_ID + extension $APP_ID.tunnel (packet-tunnel-provider entitlement embedded)"
+
+      - name: Sign app + VPN extension (your certificate + both profiles)
+        if: env.HAS_SIGNING == 'true'
+        env:
+          P12_B64: ${{ secrets.P12_B64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          PROFILE_APP_B64: ${{ secrets.PROFILE_APP_B64 }}
+          PROFILE_TUNNEL_B64: ${{ secrets.PROFILE_TUNNEL_B64 }}
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/sign"; mkdir -p "$W"
+          echo "$P12_B64" | base64 -D > "$W/cert.p12"
+          echo "$PROFILE_APP_B64" | base64 -D > "$W/app.mobileprovision"
+          echo "$PROFILE_TUNNEL_B64" | base64 -D > "$W/tunnel.mobileprovision"
+
+          KC="$W/sign.keychain-db"
+          security create-keychain -p ci "$KC"
+          security set-keychain-settings "$KC"
+          security unlock-keychain -p ci "$KC"
+          security import "$W/cert.p12" -k "$KC" -P "${P12_PASSWORD:-bondtun}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          IDENT=$(security find-identity -v -p codesigning "$KC" | awk 'NR==1{print $2}')
+          [ -n "$IDENT" ] || { echo "::error::No signing identity in the p12 (wrong password?)"; exit 1; }
+          security find-identity -v -p codesigning "$KC"
+
+          # Entitlements: only what Bondtun needs, taken from each profile
+          mkent() {
+            security cms -D -i "$1" > "$W/p.plist"
+            python3 - "$W/p.plist" "$2" "$3" <<'PYEOF'
+          import plistlib, sys
+          prof = plistlib.load(open(sys.argv[1], 'rb'))
+          ent = prof['Entitlements']
+          want = sys.argv[3]
+          appid = ent['application-identifier']
+          if not appid.endswith('.' + want):
+              sys.exit(f"profile is for {appid}, expected *.{want}")
+          ne = ent.get('com.apple.developer.networking.networkextension', [])
+          if 'packet-tunnel-provider' not in ne:
+              sys.exit(f"profile for {want} lacks Network Extensions / packet-tunnel-provider")
+          out = {
+              'application-identifier': appid,
+              'com.apple.developer.team-identifier': ent['com.apple.developer.team-identifier'],
+              'com.apple.developer.networking.networkextension': ['packet-tunnel-provider'],
+              'get-task-allow': ent.get('get-task-allow', False),
+          }
+          if ent.get('beta-reports-active'):
+              out['beta-reports-active'] = True   # TestFlight flag from App Store profiles
+          plistlib.dump(out, open(sys.argv[2], 'wb'))
+          print(want, '->', prof['Name'], '| devices:', len(prof.get('ProvisionedDevices', [])), '| get-task-allow:', out['get-task-allow'])
+          PYEOF
+          }
+          mkent "$W/app.mobileprovision" "$W/app.ent" "$APP_ID"
+          mkent "$W/tunnel.mobileprovision" "$W/tunnel.ent" "$APP_ID.tunnel"
+
+          APP="$RUNNER_TEMP/ipa/Payload/Bondtun.app"
+          EXT="$APP/PlugIns/BondtunTunnel.appex"
+          cp "$W/tunnel.mobileprovision" "$EXT/embedded.mobileprovision"
+          cp "$W/app.mobileprovision" "$APP/embedded.mobileprovision"
+          rm -rf "$EXT/_CodeSignature" "$APP/_CodeSignature"
+          codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/tunnel.ent" "$EXT"
+          codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/app.ent" "$APP"
+          codesign --verify --deep --strict "$APP"
+          codesign -d --entitlements - "$EXT" | grep -q packet-tunnel-provider
+
+          rm -f "$GITHUB_WORKSPACE/Bondtun-signed.ipa"
+          cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/Bondtun-signed.ipa" Payload
+          echo "::notice::Signed IPA ready (app + VPN extension each with its own profile)"
+
+      - name: Upload to TestFlight
+        if: env.HAS_SIGNING == 'true' && env.HAS_UPLOAD == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APP_SPECIFIC_PASSWORD: ${{ secrets.APP_SPECIFIC_PASSWORD }}
+        run: |
+          # App Store profiles carry no device list; Development/Ad Hoc ones can't go to TestFlight.
+          security cms -D -i "$RUNNER_TEMP/sign/app.mobileprovision" > "$RUNNER_TEMP/sign/check.plist"
+          if /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$RUNNER_TEMP/sign/check.plist" >/dev/null 2>&1; then
+            echo "::warning::These are Development/Ad Hoc profiles - TestFlight needs App Store Connect profiles. Skipping upload; the signed IPA is still in the artifacts."
+            exit 0
+          fi
+          xcrun altool --upload-app -t ios -f "$GITHUB_WORKSPACE/Bondtun-signed.ipa" \
+            -u "$APPLE_ID" -p "$APP_SPECIFIC_PASSWORD" --output-format normal
+          echo "::notice::Uploaded build $BUILD_NUMBER - it shows up in TestFlight after Apple processes it (usually 5-15 min)."
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_SIGNING == 'true'
+        with:
+          name: bondtun-signed
+          path: Bondtun-signed.ipa
+          retention-days: 30
 
       - uses: actions/upload-artifact@v4
         with:
