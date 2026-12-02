@@ -36,7 +36,7 @@ func NewClient(psk, server string, sink PacketSink) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	ua, err := net.ResolveUDPAddr("udp", server)
+	ua, err := net.ResolveUDPAddr("udp4", server)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,8 @@ func listenUDP(iface string) (*net.UDPConn, error) {
 			return serr
 		}
 	}
-	pc, err := lc.ListenPacket(nilCtx(), "udp", ":0")
+	// udp4: an IPv4-only socket, so IP_BOUND_IF applies (a dual-stack socket rejects it on iOS)
+	pc, err := lc.ListenPacket(nilCtx(), "udp4", "0.0.0.0:0")
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +100,17 @@ func (cl *Client) AddPath(name, iface string) error {
 // AddSocksPath adds a path relayed through a SOCKS5 server's UDP ASSOCIATE
 // (e.g. the S26's sing-box mixed inbound, so the S26 originates the traffic).
 func (cl *Client) AddSocksPath(name, socksAddr, iface string) error {
-	tc, err := net.DialTimeout("tcp", socksAddr, 5*time.Second)
+	d := net.Dialer{Timeout: 5 * time.Second}
+	if iface != "" {
+		d.Control = func(_, _ string, rc syscall.RawConn) error {
+			var serr error
+			if err := rc.Control(func(fd uintptr) { serr = bindToInterface(int(fd), iface) }); err != nil {
+				return err
+			}
+			return serr
+		}
+	}
+	tc, err := d.Dial("tcp4", socksAddr)
 	if err != nil {
 		return fmt.Errorf("socks %s: %w", name, err)
 	}

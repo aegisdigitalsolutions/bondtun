@@ -22,6 +22,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var timer: DispatchSourceTimer?
     private var config: [String: Any] = [:]
     private let pathQueue = DispatchQueue(label: "bondtun.paths")
+    private var pathErrors: [String: String] = [:]
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         guard let proto = protocolConfiguration as? NETunnelProviderProtocol,
@@ -93,16 +94,28 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
         if s26.lowercased() == "off" {
             if !names.contains("wifi") {
-                try? t.addPath("wifi", iface: "en0")
+                attach("wifi") { try t.addPath("wifi", iface: "en0") }
             }
         } else if !names.contains("s26") {
             let host = s26.lowercased() == "auto" || s26.isEmpty ? MobileDefaultGateway("en0") : s26
-            if !host.isEmpty {
-                try? t.addSocksPath("s26", socksAddr: "\(host):2080", iface: "en0")
+            if host.isEmpty {
+                pathErrors["s26"] = "S26 hotspot not found on Wi-Fi (type its IP instead of auto)"
+            } else {
+                attach("s26") { try t.addSocksPath("s26", socksAddr: "\(host):2080", iface: "en0") }
+                if pathErrors["s26"] != nil { pathErrors["s26"]! += " [\(host):2080]" }
             }
         }
         if useCell && !names.contains("cell") {
-            try? t.addPath("cell", iface: "pdp_ip0")
+            attach("cell") { try t.addPath("cell", iface: "pdp_ip0") }
+        }
+    }
+
+    private func attach(_ name: String, _ f: () throws -> Void) {
+        do {
+            try f()
+            pathErrors[name] = nil
+        } catch {
+            pathErrors[name] = error.localizedDescription
         }
     }
 
@@ -123,8 +136,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
-        let stats = tunnel?.stats() ?? "not connected"
-        completionHandler?(stats.data(using: .utf8))
+        pathQueue.async { [weak self] in
+            guard let self = self else { completionHandler?(nil); return }
+            var text = self.tunnel?.stats() ?? "not connected"
+            if text.isEmpty { text = "no paths attached yet\n" }
+            for (k, v) in self.pathErrors.sorted(by: { $0.key < $1.key }) {
+                text += "\(k) error: \(v)\n"
+            }
+            completionHandler?(text.data(using: .utf8))
+        }
     }
 
     private func failure(_ msg: String) -> NSError {
