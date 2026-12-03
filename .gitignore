@@ -1,3 +1,7 @@
 ios/Bondtun.xcodeproj/
 ios/Frameworks/
 *.xcarchive
+android/.gradle/
+android/build/
+android/app/build/
+android/app/libs/*.aar

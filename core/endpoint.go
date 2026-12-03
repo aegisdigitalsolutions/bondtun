@@ -652,7 +652,7 @@ func (e *Endpoint) Stats() string {
 		if !e.optimist { // server: "down" is what it sends to the phone
 			down, up, downMB, upMB = up, down, upMB, downMB
 		}
-		fmt.Fprintf(&sb, "%-5s %-6s up=%v rtt=%v loss=%.1f%% share=%.0f%% down=%.1fMb/s up=%.1fMb/s total=%d/%dMB\n",
+		fmt.Fprintf(&sb, "%-8s %-6s up=%v rtt=%v loss=%.1f%% share=%.0f%% down=%.1fMb/s up=%.1fMb/s total=%d/%dMB\n",
 			p.name, role, p.alive(now), p.srtt.Round(time.Millisecond), p.loss*100, 100*p.weight/tw,
 			down, up, downMB, upMB)
 	}

@@ -46,6 +46,12 @@ func (t *Tunnel) SetMode(m int) { t.cl.SetMode(byte(m)) }
 // SetPathBackup makes a path ("cell", "s26", "wifi") backup-only.
 func (t *Tunnel) SetPathBackup(name string, backup bool) { t.cl.SetBackup(name, backup) }
 
+// AddRelayPath adds a path through the Bondtun relay app on the S26:
+// uplink 0 = the S26's cellular line, 1 = the S26's Wi-Fi (e.g. the AT&T box).
+func (t *Tunnel) AddRelayPath(name, relayAddr string, uplink int, iface string) error {
+	return t.cl.AddRelayPath(name, relayAddr, byte(uplink), iface)
+}
+
 // Send passes one IPv4 packet from the tunnel interface into the bond.
 func (t *Tunnel) Send(p []byte) {
 	// gomobile only lends us the bytes for the duration of the call
@@ -62,3 +68,29 @@ func (t *Tunnel) Close() { t.cl.Close() }
 // DefaultGateway returns the IPv4 default gateway on an interface ("" if unknown).
 // On the S26 hotspot this is the S26's address, so the app can find it automatically.
 func DefaultGateway(iface string) string { return defaultGateway(iface) }
+
+// ---- Android relay (the S26 app) ----
+
+// Binder is implemented by the Android app: pin a socket to an uplink
+// (0 = cellular, 1 = Wi-Fi) with Network.bindSocket. Return false if that
+// uplink isn't connected right now.
+type Binder interface {
+	Bind(fd int, uplink int) bool
+}
+
+// Relay forwards a nearby iPhone's bond paths out of this phone's own lines.
+type Relay struct{ r *core.Relay }
+
+// StartRelay listens on listen (e.g. "0.0.0.0:4600") and relays to the bond
+// server ("ip:port").
+func StartRelay(listen, server string, b Binder) (*Relay, error) {
+	r, err := core.StartRelay(listen, server, b)
+	if err != nil {
+		return nil, err
+	}
+	return &Relay{r}, nil
+}
+
+func (r *Relay) Stats() string { return r.r.Stats() }
+
+func (r *Relay) Close() { r.r.Close() }

@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.faxe.bondrelay'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.faxe.bondrelay'
+        minSdk 26
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+        versionName '1.0.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+    }
+
+    // fixed key so updates install over the previous version
+    signingConfigs {
+        relay {
+            storeFile file('relay.jks')
+            storePassword 'bondtun'
+            keyAlias 'relay'
+            keyPassword 'bondtun'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.relay
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation files('libs/bondcore.aar')
+}

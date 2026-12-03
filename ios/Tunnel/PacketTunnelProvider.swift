@@ -99,11 +99,20 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             if !names.contains("wifi") {
                 attach("wifi") { try t.addPath("wifi", iface: "en0") }
             }
-        } else if !names.contains("s26") {
+        } else {
             let host = s26.lowercased() == "auto" || s26.isEmpty ? MobileDefaultGateway("en0") : s26
+            let link = config["s26Link"] as? String ?? "proxy"
             if host.isEmpty {
                 pathErrors["s26"] = "S26 hotspot not found on Wi-Fi (type its IP instead of auto)"
-            } else {
+            } else if link == "relay" {
+                // Bondtun relay app on the S26: its cellular line and its Wi-Fi uplink (AT&T box)
+                if !names.contains("s26-tmo") {
+                    attach("s26-tmo") { try t.addRelayPath("s26-tmo", relayAddr: "\(host):4600", uplink: 0, iface: "en0") }
+                }
+                if !names.contains("s26-wifi") {
+                    attach("s26-wifi") { try t.addRelayPath("s26-wifi", relayAddr: "\(host):4600", uplink: 1, iface: "en0") }
+                }
+            } else if !names.contains("s26") {
                 attach("s26") { try t.addSocksPath("s26", socksAddr: "\(host):2080", iface: "en0") }
                 if pathErrors["s26"] != nil { pathErrors["s26"]! += " [\(host):2080]" }
             }

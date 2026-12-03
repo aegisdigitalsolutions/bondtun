@@ -144,6 +144,36 @@ func (cl *Client) AddSocksPath(name, socksAddr, iface string) error {
 	return nil
 }
 
+// AddRelayPath adds a path through a Bondtun relay phone (the S26 app):
+// frames go to relayAddr and leave from that phone's chosen uplink
+// (UplinkCell / UplinkWiFi). iface pins our side (e.g. "en0").
+func (cl *Client) AddRelayPath(name, relayAddr string, uplink byte, iface string) error {
+	ra, err := net.ResolveUDPAddr("udp4", relayAddr)
+	if err != nil {
+		return fmt.Errorf("relay %s: %w", name, err)
+	}
+	uc, err := listenUDP(iface)
+	if err != nil {
+		return fmt.Errorf("relay %s: %w", name, err)
+	}
+	id := cl.newID()
+	cl.ep.SetPath(id, name, func(b []byte) error {
+		pkt := make([]byte, 1+len(b))
+		pkt[0] = uplink
+		copy(pkt[1:], b)
+		_, err := uc.WriteToUDP(pkt, ra)
+		return err
+	})
+	cl.track(uc)
+	go cl.readLoop(id, uc, func(b []byte) ([]byte, error) {
+		if len(b) < 2 || b[0] != uplink {
+			return nil, errShort
+		}
+		return b[1:], nil
+	})
+	return nil
+}
+
 func (cl *Client) readLoop(id byte, uc *net.UDPConn, unwrap func([]byte) ([]byte, error)) {
 	buf := make([]byte, 65535)
 	for {

@@ -10,6 +10,7 @@ struct ContentView: View {
     @AppStorage("useCell") private var useCell = true
     @AppStorage("mode") private var mode = 2
     @AppStorage("cellRole") private var cellRole = "bond"
+    @AppStorage("s26Link") private var s26Link = "proxy"
 
     private let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -49,10 +50,14 @@ struct ContentView: View {
                 }
 
                 Section(header: Text("Paths"),
-                        footer: Text("S26: \"auto\" finds the hotspot by itself. Type an IP to force one, or \"off\" to use plain Wi-Fi instead of the S26 proxy.")) {
+                        footer: Text("S26: \"auto\" finds the hotspot by itself. Relay app = the Bondtun app on the S26 (bonds its T-Mobile line and its Wi-Fi, e.g. the AT&T box). sing-box proxy = the old way.")) {
                     TextField("S26 (auto / IP / off)", text: $s26)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
+                    Picker("S26 link", selection: $s26Link) {
+                        Text("Relay app").tag("relay")
+                        Text("sing-box proxy").tag("proxy")
+                    }
                     Picker("iPhone cellular", selection: $cellRole) {
                         Text("Bond").tag("bond")
                         Text("Backup").tag("backup")
@@ -86,7 +91,7 @@ struct ContentView: View {
 
     private var currentConfig: [String: Any] {
         ["server": server, "psk": psk, "tunIP": tunIP, "s26": s26,
-         "useCell": cellRole != "off", "cellRole": cellRole, "mode": mode]
+         "useCell": cellRole != "off", "cellRole": cellRole, "mode": mode, "s26Link": s26Link]
     }
 
     private var modeHelp: String {
