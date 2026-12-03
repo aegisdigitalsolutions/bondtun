@@ -166,6 +166,12 @@ func (cl *Client) readLoop(id byte, uc *net.UDPConn, unwrap func([]byte) ([]byte
 	}
 }
 
+// SetMode: ModeSpeed, ModeStreaming (default) or ModeRedundant; ModePacket = v1 spraying.
+func (cl *Client) SetMode(m byte) { cl.ep.SetMode(m) }
+
+// SetBackup makes the named path backup-only (or a full bonding member again).
+func (cl *Client) SetBackup(name string, b bool) { cl.ep.SetBackup(name, b) }
+
 // SendPacket sends one inner IP packet into the tunnel.
 func (cl *Client) SendPacket(p []byte) { cl.ep.Send(p) }
 

@@ -8,6 +8,8 @@ struct ContentView: View {
     @AppStorage("tunIP") private var tunIP = "10.77.0.2"
     @AppStorage("s26") private var s26 = "auto"
     @AppStorage("useCell") private var useCell = true
+    @AppStorage("mode") private var mode = 2
+    @AppStorage("cellRole") private var cellRole = "bond"
 
     private let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -51,7 +53,21 @@ struct ContentView: View {
                     TextField("S26 (auto / IP / off)", text: $s26)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
-                    Toggle("Bond iPhone cellular", isOn: $useCell)
+                    Picker("iPhone cellular", selection: $cellRole) {
+                        Text("Bond").tag("bond")
+                        Text("Backup").tag("backup")
+                        Text("Off").tag("off")
+                    }
+                }
+
+                Section(header: Text("Mode"),
+                        footer: Text(modeHelp)) {
+                    Picker("Mode", selection: $mode) {
+                        Text("Streaming").tag(2)
+                        Text("Speed").tag(1)
+                        Text("Redundant").tag(3)
+                    }
+                    .pickerStyle(.segmented)
                 }
 
                 if !tm.stats.isEmpty {
@@ -69,6 +85,15 @@ struct ContentView: View {
     }
 
     private var currentConfig: [String: Any] {
-        ["server": server, "psk": psk, "tunIP": tunIP, "s26": s26, "useCell": useCell]
+        ["server": server, "psk": psk, "tunIP": tunIP, "s26": s26,
+         "useCell": cellRole != "off", "cellRole": cellRole, "mode": mode]
+    }
+
+    private var modeHelp: String {
+        switch mode {
+        case 1: return "Speed: each connection rides one line; connections spread across lines by what each can carry."
+        case 3: return "Redundant: everything goes over every line at once; nothing drops, but uses data on every line."
+        default: return "Streaming: connections spread across lines, and calls, DNS and handshakes go over every line at once so they never drop."
+        }
     }
 }

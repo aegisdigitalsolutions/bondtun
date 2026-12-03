@@ -40,6 +40,12 @@ func (t *Tunnel) AddSocksPath(name, socksAddr, iface string) error {
 	return t.cl.AddSocksPath(name, socksAddr, iface)
 }
 
+// SetMode: 0 packet (v1), 1 speed, 2 streaming (default), 3 redundant.
+func (t *Tunnel) SetMode(m int) { t.cl.SetMode(byte(m)) }
+
+// SetPathBackup makes a path ("cell", "s26", "wifi") backup-only.
+func (t *Tunnel) SetPathBackup(name string, backup bool) { t.cl.SetBackup(name, backup) }
+
 // Send passes one IPv4 packet from the tunnel interface into the bond.
 func (t *Tunnel) Send(p []byte) {
 	// gomobile only lends us the bytes for the duration of the call

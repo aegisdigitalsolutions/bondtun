@@ -46,6 +46,15 @@ type path struct {
 	loss   float64
 	weight float64
 	cur    float64 // smooth weighted round-robin state
+
+	backup    bool    // only used when no primary path is alive (calls still duplicated onto it)
+	load      float64 // bytes/s of connection traffic recently assigned here
+	loadBytes uint64
+	pending   float64 // connections just assigned, before their load shows up
+	lastTxB   uint64
+	lastRxB   uint64
+	txMbps    float64
+	rxMbps    float64
 }
 
 // alive: we've heard from the peer on this path recently. Probes flow every
@@ -79,11 +88,20 @@ type Endpoint struct {
 	closed   bool
 	optimist bool // client: treat new paths as alive before the first reply
 	done     chan struct{}
+
+	mode     byte // client: bonding mode it wants
+	peerMode byte // server: bonding mode the client asked for
+	v2       bool // peer understands TFlow frames
+	flows    map[uint64]*flowEnt
+	dd       dedup
+	backupBy map[string]bool // client: path name -> backup role
+	ticks    int
 }
 
 func NewEndpoint(c *Cipher, sid uint64, optimistic bool, deliver func([]byte)) *Endpoint {
 	e := &Endpoint{c: c, sid: sid, deliver: deliver, byID: map[byte]*path{},
-		optimist: optimistic, done: make(chan struct{})}
+		optimist: optimistic, done: make(chan struct{}),
+		mode: ModeStreaming, flows: map[uint64]*flowEnt{}, backupBy: map[string]bool{}}
 	e.ro.buf = map[uint64]roEntry{}
 	go e.loop()
 	return e
@@ -102,7 +120,7 @@ func (e *Endpoint) SetPath(id byte, name string, send SendFunc) {
 		}
 		return
 	}
-	p := &path{id: id, name: name, send: send, weight: 1000}
+	p := &path{id: id, name: name, send: send, weight: 1000, backup: e.backupBy[name]}
 	if e.optimist {
 		p.lastHeard = time.Now()
 	}
@@ -118,6 +136,55 @@ func (e *Endpoint) RemovePath(id byte) {
 		if p.id == id {
 			e.paths = append(e.paths[:i], e.paths[i+1:]...)
 			break
+		}
+	}
+}
+
+// SetMode picks the bonding mode (client side; the server follows it).
+func (e *Endpoint) SetMode(m byte) {
+	e.mu.Lock()
+	e.mode = m
+	e.mu.Unlock()
+}
+
+// SetBackup marks a path (by name) as backup-only: it carries connections only
+// when no primary path is alive, though calls are still duplicated onto it.
+func (e *Endpoint) SetBackup(name string, b bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.backupBy[name] = b
+	for _, p := range e.paths {
+		if p.name == name {
+			p.backup = b
+		}
+	}
+}
+
+func (e *Endpoint) sendMode() byte {
+	if e.optimist {
+		return e.mode
+	}
+	return e.peerMode
+}
+
+// trailer rides on every probe / probe-ack: v2 marker, wanted mode, this path's role.
+func (e *Endpoint) trailer(p *path) []byte {
+	var fl byte
+	if p.backup {
+		fl |= 1
+	}
+	return []byte{v2Magic, e.mode, fl}
+}
+
+func (e *Endpoint) handleTrailer(b []byte, p *path) {
+	if len(b) < 1 || b[0] != v2Magic {
+		return
+	}
+	e.v2 = true
+	if !e.optimist && len(b) >= 3 { // server: obey the client
+		e.peerMode = b[1]
+		if p != nil {
+			p.backup = b[2]&1 != 0
 		}
 	}
 }
@@ -182,19 +249,108 @@ func (e *Endpoint) pick(now time.Time) *path {
 func (e *Endpoint) Send(pkt []byte) {
 	now := time.Now()
 	e.mu.Lock()
-	p := e.pick(now)
-	if p == nil {
+	mode := e.sendMode()
+	if !e.v2 || mode == ModePacket {
+		p := e.pick(now)
+		if p == nil {
+			e.mu.Unlock()
+			return
+		}
+		e.seq++
+		p.tx++
+		f := &Frame{Type: TData, SID: e.sid, Seq: e.seq, Path: p.id, PSeq: uint32(p.tx), Payload: pkt}
+		b := e.c.Seal(f)
+		p.txBytes += uint64(len(b))
+		send := p.send
 		e.mu.Unlock()
+		_ = send(b)
 		return
 	}
+
 	e.seq++
-	p.tx++
-	f := &Frame{Type: TData, SID: e.sid, Seq: e.seq, Path: p.id, PSeq: uint32(p.tx), Payload: pkt}
-	b := e.c.Seal(f)
-	p.txBytes += uint64(len(b))
-	send := p.send
+	var targets []*path
+	if mode == ModeRedundant || (mode == ModeStreaming && realtime(pkt)) {
+		for _, p := range e.paths {
+			if p.send != nil && p.alive(now) {
+				targets = append(targets, p)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		if p := e.flowPath(pkt, now); p != nil {
+			targets = append(targets, p)
+		}
+	}
+	type job struct {
+		send SendFunc
+		b    []byte
+	}
+	jobs := make([]job, 0, len(targets))
+	for _, p := range targets {
+		p.tx++
+		f := &Frame{Type: TFlow, SID: e.sid, Seq: e.seq, Path: p.id, PSeq: uint32(p.tx), Payload: pkt}
+		b := e.c.Seal(f)
+		p.txBytes += uint64(len(b))
+		p.loadBytes += uint64(len(b))
+		jobs = append(jobs, job{p.send, b})
+	}
 	e.mu.Unlock()
-	_ = send(b)
+	for _, j := range jobs {
+		_ = j.send(j.b)
+	}
+}
+
+func (e *Endpoint) primaryAlive(now time.Time) bool {
+	for _, p := range e.paths {
+		if !p.backup && p.send != nil && p.alive(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// flowPath keeps a connection on its path, and places new connections on the
+// path with the most spare room (load relative to its share).
+func (e *Endpoint) flowPath(pkt []byte, now time.Time) *path {
+	key := flowKey(pkt)
+	if key != 0 {
+		if fe := e.flows[key]; fe != nil {
+			p := e.byID[fe.path]
+			if p != nil && p.send != nil && p.alive(now) && !(p.backup && e.primaryAlive(now)) {
+				fe.last = now
+				return p
+			}
+		}
+	}
+	var best *path
+	bestScore := 0.0
+	for pass := 0; pass < 2 && best == nil; pass++ {
+		for _, p := range e.paths {
+			if p.send == nil || !p.alive(now) || (pass == 0 && p.backup) {
+				continue
+			}
+			score := (p.load + p.pending*pendingBytes) / math.Max(p.weight, 1)
+			if best == nil || score < bestScore {
+				best, bestScore = p, score
+			}
+		}
+	}
+	if best == nil {
+		for _, p := range e.paths {
+			if p.send != nil {
+				best = p
+				break
+			}
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	if key != 0 {
+		e.flows[key] = &flowEnt{path: best.id, last: now}
+		best.pending++
+	}
+	return best
 }
 
 // Receive handles one already-decrypted frame that arrived on path f.Path.
@@ -215,20 +371,25 @@ func (e *Endpoint) Receive(f *Frame, wireLen int) {
 	switch f.Type {
 	case TData:
 		out = e.ro.push(f.Seq, f.Payload, now)
+	case TFlow:
+		if !e.dd.seen(f.Seq) {
+			out = [][]byte{f.Payload}
+		}
 	case TProbe:
 		if p != nil && p.send != nil && len(f.Payload) >= 8 {
 			p.tx++
+			if len(f.Payload) > 8 {
+				e.handleTrailer(e.applyReport(f.Payload[8:], now, p), p)
+			}
+			pl := append(append([]byte{}, f.Payload[:8]...), e.report()...)
 			ack := &Frame{Type: TProbeAck, SID: e.sid, Path: p.id, PSeq: uint32(p.tx),
-				Payload: append(append([]byte{}, f.Payload[:8]...), e.report()...)}
+				Payload: append(pl, e.trailer(p)...)}
 			b := e.c.Seal(ack)
 			p.txBytes += uint64(len(b))
 			send := p.send
 			e.mu.Unlock()
 			_ = send(b)
 			e.mu.Lock()
-			if len(f.Payload) > 8 {
-				e.applyReport(f.Payload[8:], now, p)
-			}
 		}
 	case TProbeAck:
 		if p != nil && len(f.Payload) >= 8 {
@@ -237,7 +398,7 @@ func (e *Endpoint) Receive(f *Frame, wireLen int) {
 			if rtt > 0 && rtt < 10*time.Second {
 				p.updateRTT(rtt, now)
 			}
-			e.applyReport(f.Payload[8:], now, p)
+			e.handleTrailer(e.applyReport(f.Payload[8:], now, p), p)
 		}
 	}
 	e.mu.Unlock()
@@ -280,9 +441,9 @@ func (e *Endpoint) report() []byte {
 }
 
 // applyReport adapts path weights from the peer's receive counters.
-func (e *Endpoint) applyReport(b []byte, now time.Time, via *path) {
+func (e *Endpoint) applyReport(b []byte, now time.Time, via *path) []byte {
 	if len(b) < 1 {
-		return
+		return nil
 	}
 	n := int(b[0])
 	b = b[1:]
@@ -340,6 +501,7 @@ func (e *Endpoint) applyReport(b []byte, now time.Time, via *path) {
 	if changed {
 		e.normalize()
 	}
+	return b
 }
 
 // normalize keeps every live path at a small minimum share so it keeps
@@ -389,6 +551,7 @@ func (e *Endpoint) loop() {
 			}
 			var jobs []job
 			rep := e.report()
+			e.housekeep(now)
 			for _, p := range e.paths {
 				if p.send == nil {
 					continue
@@ -396,7 +559,8 @@ func (e *Endpoint) loop() {
 				var ts [8]byte
 				binary.BigEndian.PutUint64(ts[:], uint64(now.UnixNano()))
 				p.tx++
-				f := &Frame{Type: TProbe, SID: e.sid, Path: p.id, PSeq: uint32(p.tx), Payload: append(ts[:], rep...)}
+				pl := append(append(ts[:], rep...), e.trailer(p)...)
+				f := &Frame{Type: TProbe, SID: e.sid, Path: p.id, PSeq: uint32(p.tx), Payload: pl}
 				b := e.c.Seal(f)
 				p.txBytes += uint64(len(b))
 				jobs = append(jobs, job{p.send, b})
@@ -404,6 +568,29 @@ func (e *Endpoint) loop() {
 			e.mu.Unlock()
 			for _, j := range jobs {
 				_ = j.send(j.b)
+			}
+		}
+	}
+}
+
+// housekeep runs every probe tick (100 ms): connection-load estimates,
+// per-path speeds, and forgetting idle connections.
+func (e *Endpoint) housekeep(now time.Time) {
+	e.ticks++
+	for _, p := range e.paths {
+		p.load = 0.7*p.load + 0.3*float64(p.loadBytes)*10
+		p.loadBytes = 0
+		p.pending *= 0.6
+		if e.ticks%10 == 0 {
+			p.txMbps = float64(p.txBytes-p.lastTxB) * 8 / 1e6
+			p.rxMbps = float64(p.rxBytes-p.lastRxB) * 8 / 1e6
+			p.lastTxB, p.lastRxB = p.txBytes, p.rxBytes
+		}
+	}
+	if e.ticks%10 == 0 {
+		for k, fe := range e.flows {
+			if now.Sub(fe.last) > flowIdle || e.byID[fe.path] == nil {
+				delete(e.flows, k)
 			}
 		}
 	}
@@ -446,10 +633,28 @@ func (e *Endpoint) Stats() string {
 		tw = 1
 	}
 	sort.Slice(ps, func(i, j int) bool { return ps[i].id < ps[j].id })
+	names := []string{"packet", "speed", "streaming", "redundant"}
+	m := e.sendMode()
+	mn := "?"
+	if int(m) < len(names) {
+		mn = names[m]
+	}
+	if !e.v2 {
+		mn += " (peer v1: packet)"
+	}
+	fmt.Fprintf(&sb, "mode=%s connections=%d\n", mn, len(e.flows))
 	for _, p := range ps {
-		fmt.Fprintf(&sb, "path %d %-10s alive=%-5v rtt=%-6v loss=%4.1f%% share=%3.0f%% tx=%dMB rx=%dMB\n",
-			p.id, p.name, p.alive(now), p.srtt.Round(time.Millisecond), p.loss*100, 100*p.weight/tw,
-			p.txBytes>>20, p.rxBytes>>20)
+		role := "bond"
+		if p.backup {
+			role = "backup"
+		}
+		down, up, downMB, upMB := p.rxMbps, p.txMbps, p.rxBytes>>20, p.txBytes>>20
+		if !e.optimist { // server: "down" is what it sends to the phone
+			down, up, downMB, upMB = up, down, upMB, downMB
+		}
+		fmt.Fprintf(&sb, "%-5s %-6s up=%v rtt=%v loss=%.1f%% share=%.0f%% down=%.1fMb/s up=%.1fMb/s total=%d/%dMB\n",
+			p.name, role, p.alive(now), p.srtt.Round(time.Millisecond), p.loss*100, 100*p.weight/tw,
+			down, up, downMB, upMB)
 	}
 	return sb.String()
 }

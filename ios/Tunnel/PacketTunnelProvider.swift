@@ -68,6 +68,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             self.writer = w
             self.tunnel = t
+            t.setMode(self.config["mode"] as? Int ?? 2)
+            t.setPathBackup("cell", backup: (self.config["cellRole"] as? String) == "backup")
             self.pathQueue.async { self.ensurePaths() }
             self.startTimer()
             self.readLoop()
@@ -90,7 +92,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let t = tunnel else { return }
         let names = Set(t.pathNames().split(separator: ",").map(String.init))
         let s26 = (config["s26"] as? String ?? "auto").trimmingCharacters(in: .whitespaces)
-        let useCell = config["useCell"] as? Bool ?? true
+        let cellRole = config["cellRole"] as? String ?? ((config["useCell"] as? Bool ?? true) ? "bond" : "off")
+        let useCell = cellRole != "off"
 
         if s26.lowercased() == "off" {
             if !names.contains("wifi") {
