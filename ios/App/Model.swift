@@ -238,7 +238,41 @@ struct EngineConfig: Codable, Equatable {
     var reorderQUIC = true
     var packetSize: PacketSize = .standard
     var autoReconnect = true
-    var dns: [String] = ["1.1.1.1", "1.0.0.1"]
+    var dns: [String] = DNSPreset.fastest.servers
+    // New settings are optional in storage so older saved settings still load.
+    var dnsBoostSetting: Bool?
+
+    /// Every DNS lookup goes out on every line at once; the fastest answer wins.
+    var dnsBoost: Bool {
+        get { dnsBoostSetting ?? true }
+        set { dnsBoostSetting = newValue }
+    }
+}
+
+/// DNS server sets offered in More → DNS.
+enum DNSPreset: String, CaseIterable, Identifiable {
+    case fastest, fastestBackups, blockAds, blockMalware, controlD
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fastest: return "Fastest: Cloudflare + Google"
+        case .fastestBackups: return "Fastest, with extra backups (+ Quad9)"
+        case .blockAds: return "Block ads and trackers: AdGuard"
+        case .blockMalware: return "Block malware: Cloudflare + Quad9"
+        case .controlD: return "Control D (no filtering)"
+        }
+    }
+
+    var servers: [String] {
+        switch self {
+        case .fastest: return ["1.1.1.1", "8.8.8.8", "1.0.0.1", "8.8.4.4"]
+        case .fastestBackups: return ["1.1.1.1", "8.8.8.8", "9.9.9.9", "1.0.0.1", "8.8.4.4", "149.112.112.112"]
+        case .blockAds: return ["94.140.14.14", "94.140.15.15"]
+        case .blockMalware: return ["1.1.1.2", "9.9.9.9", "1.0.0.2", "149.112.112.112"]
+        case .controlD: return ["76.76.2.0", "76.76.10.0"]
+        }
+    }
 }
 
 // MARK: - Everything together
@@ -269,16 +303,20 @@ struct AppConfig: Codable, Equatable {
         ServerSettings(host: exit.host, port: exit.port, serverName: "", authKey: exit.key,
                        insecure: exit.insecure, pin: exit.pin).merged(into: &d)
 
-        let ports = callPorts
+        // Copied onto every line: call ports, plus DNS (port 53) with DNS boost on.
+        let ports = Array(callPorts.prefix(15))
+        var copied = ports
+        if engine.dnsBoost && !copied.contains(53) { copied.append(53) }
         var scheduler: Scheduler = .wlb
-        var redundant = !ports.isEmpty
-        var redundantPorts = ports
+        var redundant = !copied.isEmpty
+        var redundantPorts = copied
         switch mode {
         case .speed, .security: scheduler = .wlb
         case .calls:
             scheduler = .minrtt
-            redundant = true            // no call ports listed = every UDP packet
-            redundantPorts = ports
+            redundant = true
+            // no call ports listed = every UDP packet (DNS included) is copied
+            redundantPorts = ports.isEmpty ? [] : copied
         case .money: scheduler = .failover
         }
         SplitSettings(scheduler: scheduler, redundantEnabled: redundant, redundantPorts: redundantPorts,

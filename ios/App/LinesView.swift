@@ -14,10 +14,18 @@ struct LinesView: View {
                 Section {
                     Toggle(isOn: lines.wifi) { Label("Wi-Fi", systemImage: "wifi") }
                     Toggle(isOn: lines.cellular) { Label("Cellular", systemImage: "antenna.radiowaves.left.and.right") }
+                    if !store.config.lines.wifi && !store.config.lines.cellular {
+                        Label(store.config.lines.borrow && !store.config.lines.teamKey.isEmpty
+                              ? "Using only lines your other devices share."
+                              : "Turn a line on, or set a team key below to use shared lines.",
+                              systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundColor(store.config.lines.borrow && !store.config.lines.teamKey.isEmpty ? .secondary : .btBad)
+                    }
                 } header: {
                     Text("This device's lines")
                 } footer: {
-                    Text("Each line you leave on becomes a lane. When this device is on the S26 hotspot, Wi-Fi is the S26's connection. In Money mode cellular waits as backup.")
+                    Text("Each line you leave on becomes a lane. On the S26 hotspot, this device's Wi-Fi line goes through the S26's own VPN (two tunnels). Turn Wi-Fi off here to use only the lines the S26 shares through Bondtun Share: one tunnel, still sent from the phone itself. In Money mode cellular waits as backup.")
                 }
 
                 Section {
