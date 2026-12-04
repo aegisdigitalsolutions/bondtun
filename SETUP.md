@@ -21,9 +21,11 @@ It prints an `mqvpn://` link: in the app, Location → Paste server link.
 
 ## Devices
 - iPhone / iPad: install from TestFlight, paste the link, Lines → Make a new team key.
-- S26: on the server `sh ~/bondtun/tools/apk-share.sh` (or `... apk-share.sh BRANCH`)
-  prints a link; open it in Chrome on the S26 and install (it replaces Bondtun
-  Share). Location → paste the link, Lines → paste the team key → Share on.
+- S26: open https://github.com/aegisdigitalsolutions/bondtun/releases/download/android-latest/Bondtun.apk
+  in Chrome and install (it replaces Bondtun Share). Test builds from branches:
+  `.../download/android-test/Bondtun.apk`. (Or on the server:
+  `sh ~/bondtun/tools/apk-share.sh [BRANCH]`, which needs `gh` logged in.)
+  Then Location → paste the server link, Lines → paste the team key → Share on.
 
 ## Modes
 | Mode | Engine | Extras |

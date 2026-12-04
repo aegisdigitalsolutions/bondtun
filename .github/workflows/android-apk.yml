@@ -11,6 +11,8 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # publish the APK as a release download
     timeout-minutes: 75
     env:
       # keep in step with ndkVersion in the engine's android/sdk-native/build.gradle.kts
@@ -144,3 +146,24 @@ jobs:
         with:
           name: bondtun-android-apk
           path: out/Bondtun.apk
+
+      # A fixed link the phone can open in Chrome, no login needed:
+      # main → releases/download/android-latest/Bondtun.apk,
+      # any other branch → releases/download/android-test/Bondtun.apk.
+      - name: Publish the download link
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            TAG=android-latest; TITLE="Bondtun for Android"; PRE=""
+          else
+            TAG=android-test; TITLE="Bondtun for Android (test build)"; PRE="--prerelease"
+          fi
+          R="$GITHUB_REPOSITORY"
+          NOTES="Built from $GITHUB_REF_NAME at ${GITHUB_SHA::7} (run $GITHUB_RUN_NUMBER). Open the Bondtun.apk link on the phone to install."
+          gh release view "$TAG" -R "$R" > /dev/null 2>&1 \
+            || gh release create "$TAG" -R "$R" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" $PRE
+          gh release upload "$TAG" out/Bondtun.apk -R "$R" --clobber
+          gh release edit "$TAG" -R "$R" --notes "$NOTES"
+          echo "- On the phone: https://github.com/$R/releases/download/$TAG/Bondtun.apk" >> "$GITHUB_STEP_SUMMARY"
