@@ -18,9 +18,9 @@ import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 
-import mobile.Binder;
+import mobile.Lender;
+import mobile.LenderHost;
 import mobile.Mobile;
-import mobile.Relay;
 
 /**
  * Keeps the relay running in the background. It holds on to two networks at
@@ -29,7 +29,7 @@ import mobile.Relay;
  */
 public class RelayService extends Service {
     static final String CHANNEL = "relay";
-    static volatile Relay relay;
+    static volatile Lender relay;
     static volatile String status = "stopped";
     static volatile Network cell;
     static volatile Network wifi;
@@ -48,12 +48,8 @@ public class RelayService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         goForeground();
         if (relay == null) {
-            String server = intent != null ? intent.getStringExtra("server") : null;
-            if (server == null) {
-                server = getSharedPreferences("relay", MODE_PRIVATE)
-                        .getString("server", MainActivity.DEFAULT_SERVER);
-            }
-            start(server);
+            android.content.SharedPreferences prefs = getSharedPreferences("relay", MODE_PRIVATE);
+            start(prefs.getString("team", ""), prefs.getString("name", android.os.Build.MODEL));
         }
         return START_STICKY;
     }
@@ -64,8 +60,8 @@ public class RelayService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
-                .setContentTitle("Bondtun Relay running")
-                .setContentText("Sharing this phone's lines with your iPhone's bond")
+                .setContentTitle("Bondtun Share is on")
+                .setContentText("Your other devices can use this phone's lines")
                 .setSmallIcon(android.R.drawable.stat_sys_upload_done)
                 .setContentIntent(open)
                 .setOngoing(true)
@@ -77,7 +73,7 @@ public class RelayService extends Service {
         }
     }
 
-    private void start(String server) {
+    private void start(String team, String name) {
         cm = getSystemService(ConnectivityManager.class);
 
         // Ask Android to keep cellular data up even while Wi-Fi is connected.
@@ -107,7 +103,12 @@ public class RelayService extends Service {
         wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "bondrelay:wifi");
         wifiLock.acquire();
 
-        Binder binder = new Binder() {
+        LenderHost host = new LenderHost() {
+            @Override
+            public long uplinks() {
+                return (cell != null ? 1 : 0) | (wifi != null ? 2 : 0);
+            }
+
             @Override
             public boolean bind(long fd, long uplink) {
                 Network n = uplink == 0 ? cell : wifi;
@@ -121,7 +122,7 @@ public class RelayService extends Service {
             }
         };
         try {
-            relay = Mobile.startRelay("0.0.0.0:4600", server, binder);
+            relay = Mobile.startLender("0.0.0.0:4600", team, name, host);
             status = "running";
         } catch (Exception e) {
             status = "failed to start: " + e.getMessage();

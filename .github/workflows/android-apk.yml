@@ -1,8 +1,7 @@
-name: Android → Bondtun Relay APK
+name: Android → Bondtun Share APK
 
 on:
   push:
-    branches: [main]
     paths: ['android/**', 'core/**', 'mobile/**', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
@@ -43,11 +42,11 @@ jobs:
       - name: Name the APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/release/*.apk out/BondtunRelay.apk
+          cp android/app/build/outputs/apk/release/*.apk out/BondtunShare.apk
           ls -la out
-          echo "- Bondtun Relay APK ready (run $GITHUB_RUN_NUMBER). On the server: sh ~/bondtun/tools/apk-share.sh" >> $GITHUB_STEP_SUMMARY
+          echo "- Bondtun Share APK ready (run $GITHUB_RUN_NUMBER). On the server: sh ~/bondtun/tools/apk-share.sh" >> $GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v4
         with:
           name: bondtun-relay-apk
-          path: out/BondtunRelay.apk
+          path: out/BondtunShare.apk

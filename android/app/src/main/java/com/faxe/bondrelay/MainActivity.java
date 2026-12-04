@@ -23,12 +23,11 @@ import java.net.NetworkInterface;
 import java.util.Collections;
 
 public class MainActivity extends Activity {
-    static final String DEFAULT_SERVER = "104.64.96.147:4443";
-
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private Button toggle;
-    private EditText serverField;
+    private EditText teamField;
+    private EditText nameField;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -41,30 +40,46 @@ public class MainActivity extends Activity {
         col.setPadding(pad, pad * 2, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("Bondtun Relay");
+        title.setText("Bondtun Share");
         title.setTextSize(26);
         col.addView(title);
 
         TextView help = new TextView(this);
-        help.setText("Lets your iPhone's Bondtun use this phone's T-Mobile line and its Wi-Fi "
-                + "(e.g. the AT&T box) as separate bonded paths. Keep the hotspot on, join the "
-                + "AT&T box on Wi-Fi, tap Start. In Bondtun on the iPhone set S26 link = Relay app.");
+        help.setText("Lets your iPhone and iPad bond this phone's lines: its cellular line, and its "
+                + "Wi-Fi uplink if it is joined to one (e.g. the AT&T box). Keep the hotspot on, "
+                + "use the same Team key here and in Bondtun on the other devices, tap Start. "
+                + "Bondtun finds this phone by itself.");
         help.setPadding(0, pad / 2, 0, pad);
         col.addView(help);
 
-        serverField = new EditText(this);
-        serverField.setHint("bond server ip:port");
-        serverField.setText(prefs.getString("server", DEFAULT_SERVER));
-        serverField.setSingleLine(true);
-        col.addView(serverField);
+        TextView teamLabel = new TextView(this);
+        teamLabel.setText("Team key (same as in Bondtun → Lines → Team key)");
+        col.addView(teamLabel);
+        teamField = new EditText(this);
+        teamField.setHint("team key");
+        teamField.setText(prefs.getString("team", ""));
+        teamField.setSingleLine(true);
+        col.addView(teamField);
+
+        TextView nameLabel = new TextView(this);
+        nameLabel.setText("Name other devices see");
+        col.addView(nameLabel);
+        nameField = new EditText(this);
+        nameField.setText(prefs.getString("name", "S26"));
+        nameField.setSingleLine(true);
+        col.addView(nameField);
 
         toggle = new Button(this);
         toggle.setOnClickListener(v -> {
             if (RelayService.relay == null) {
-                String s = serverField.getText().toString().trim();
-                prefs.edit().putString("server", s).apply();
-                Intent i = new Intent(this, RelayService.class).putExtra("server", s);
-                startForegroundService(i);
+                String team = teamField.getText().toString().trim();
+                if (team.isEmpty()) {
+                    teamField.setError("Enter the team key from Bondtun");
+                    return;
+                }
+                prefs.edit().putString("team", team)
+                        .putString("name", nameField.getText().toString().trim()).apply();
+                startForegroundService(new Intent(this, RelayService.class));
             } else {
                 stopService(new Intent(this, RelayService.class));
             }
@@ -115,10 +130,10 @@ public class MainActivity extends Activity {
         boolean running = RelayService.relay != null;
         toggle.setText(running ? "Stop" : "Start");
         StringBuilder sb = new StringBuilder();
-        sb.append("Relay: ").append(RelayService.status).append("\n");
+        sb.append("Sharing: ").append(RelayService.status).append("\n");
         sb.append("Cellular line: ").append(RelayService.cell != null ? "connected" : "not available").append("\n");
         sb.append("Wi-Fi uplink:  ").append(RelayService.wifi != null ? "connected" : "not joined").append("\n");
-        sb.append("This phone's addresses (hotspot one goes in Bondtun if auto fails):\n");
+        sb.append("This phone's addresses (if a device can't find it, add the hotspot one in Bondtun → Lines):\n");
         sb.append(addresses()).append("\n");
         if (running) {
             try { sb.append(RelayService.relay.stats()); } catch (Exception ignored) { }

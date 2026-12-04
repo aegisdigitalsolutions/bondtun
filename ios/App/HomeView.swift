@@ -1,0 +1,202 @@
+import SwiftUI
+
+struct HomeView: View {
+    @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        NavigationStack {
+            List {
+                PowerSection()
+                if store.config.currentExit == nil {
+                    FirstRunSection()
+                }
+                ModeSection()
+                LocationSection()
+                if tunnel.isRunning {
+                    LiveSection()
+                }
+                PendingChangesSection()
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Bondtun")
+        }
+    }
+}
+
+private struct PowerSection: View {
+    @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        Section {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(tunnel.isConnected ? Color.btGood : Color.secondary.opacity(0.25))
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "power")
+                        .font(.title3.weight(.bold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tunnel.stateText).font(.headline)
+                    if let exit = store.config.currentExit {
+                        Text("\(store.config.mode.title) · \(exit.flag) \(exit.name)")
+                            .font(.subheadline).foregroundColor(.secondary)
+                    }
+                }
+                Spacer()
+                if tunnel.busy {
+                    ProgressView()
+                } else {
+                    Toggle("", isOn: Binding(
+                        get: { tunnel.isRunning },
+                        set: { on in
+                            if on { Task { await tunnel.connect(store.config) } } else { tunnel.disconnect() }
+                        }))
+                        .labelsHidden()
+                        .disabled(store.config.currentExit == nil)
+                }
+            }
+            .padding(.vertical, 6)
+            if let err = tunnel.lastError {
+                Label(err, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundColor(.btBad)
+            }
+        }
+    }
+}
+
+private struct FirstRunSection: View {
+    var body: some View {
+        Section {
+            NavigationLink {
+                LocationsView()
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Add your exit server", systemImage: "server.rack").font(.headline)
+                    Hint("Paste the link your server prints (mqvpn://…). On the server run:  mqvpn-server-info")
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+}
+
+private struct ModeSection: View {
+    @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        Section {
+            Picker("Mode", selection: Binding(
+                get: { store.config.mode },
+                set: { m in
+                    store.config.mode = m
+                    if tunnel.isRunning { Task { await tunnel.connect(store.config) } }
+                })) {
+                ForEach(Mode.allCases) { m in
+                    Label(m.title, systemImage: m.symbol).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.vertical, 4)
+        } header: {
+            Text("Mode")
+        } footer: {
+            Text(store.config.mode.summary)
+        }
+    }
+}
+
+private struct LocationSection: View {
+    @EnvironmentObject var store: ConfigStore
+
+    var body: some View {
+        Section("Location") {
+            NavigationLink {
+                LocationsView()
+            } label: {
+                HStack {
+                    if let e = store.config.currentExit {
+                        Text(e.flag).font(.title2)
+                        VStack(alignment: .leading) {
+                            Text(e.name).font(.body.weight(.medium))
+                            Text(e.address).font(.caption).foregroundColor(.secondary)
+                        }
+                    } else {
+                        Text("No location yet").foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Text("\(store.config.exits.count) saved").font(.caption).foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+}
+
+private struct LiveSection: View {
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        let total = max(tunnel.totalDownMbps + tunnel.totalUpMbps, 0.0001)
+        Section {
+            HStack {
+                Stat(title: "Download", value: String(format: "%.1f", tunnel.totalDownMbps), unit: "Mb/s")
+                Stat(title: "Upload", value: String(format: "%.1f", tunnel.totalUpMbps), unit: "Mb/s")
+                Stat(title: "Lines", value: "\(tunnel.lines.filter { $0.status == 1 }.count)/\(tunnel.lines.count)", unit: "active")
+            }
+            .padding(.vertical, 4)
+            if tunnel.lines.isEmpty {
+                Text("Waiting for lines…").foregroundColor(.secondary)
+            }
+            ForEach(tunnel.lines) { line in
+                LineRow(line: line, share: (line.downMbps + line.upMbps) / total)
+            }
+        } header: {
+            Text("Live")
+        } footer: {
+            LiveFooter()
+        }
+    }
+}
+
+private struct LiveFooter: View {
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        let x = tunnel.snapshot?.extras
+        var parts: [String] = []
+        if let s = tunnel.snapshot?.stats {
+            parts.append(String(format: "Delay %.0f ms", s.srttMs))
+            if s.dgramSent > 0 {
+                parts.append(String(format: "loss %.1f%%", 100 * Double(s.dgramLost) / Double(s.dgramSent)))
+            }
+        }
+        if let x, x.directRoutes > 0 { parts.append("\(x.directRoutes) direct routes") }
+        if let x, x.blockedPackets > 0 { parts.append("\(x.blockedPackets) packets blocked") }
+        if let note = x?.resolveNote { parts.append(note) }
+        return Text(parts.joined(separator: " · "))
+    }
+}
+
+private struct PendingChangesSection: View {
+    @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        if tunnel.isConnected, let applied = tunnel.appliedConfig, applied != store.config {
+            Section {
+                Button {
+                    Task { await tunnel.connect(store.config) }
+                } label: {
+                    Label("Apply changes now (reconnects for a second)", systemImage: "arrow.clockwise")
+                }
+            } footer: {
+                Text("You changed settings while connected. They take effect when you reconnect.")
+            }
+        }
+    }
+}

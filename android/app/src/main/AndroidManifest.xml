@@ -12,7 +12,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:label="Bondtun Relay"
+        android:label="Bondtun Share"
         android:icon="@android:drawable/stat_sys_upload_done"
         android:theme="@android:style/Theme.DeviceDefault">
 
@@ -31,7 +31,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Relays the owner's own VPN traffic out of this phone's networks" />
+                android:value="Shares the owner's own lines with the owner's other devices" />
         </service>
     </application>
 </manifest>
