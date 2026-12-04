@@ -1,10 +1,31 @@
 import Foundation
 import NetworkExtension
 
+struct LaneStat: Codable, Identifiable {
+    var id: String { name }
+    let name: String
+    let role: String
+    let up: Bool
+    let rttMs: Int
+    let loss: Double
+    let share: Double
+    let downMbps: Double
+    let upMbps: Double
+    let downMB: Int
+    let upMB: Int
+}
+
+struct BondStats: Codable {
+    let mode: String
+    let connections: Int
+    let lanes: [LaneStat]?
+    var errors: [String: String]?
+}
+
 @MainActor
 final class TunnelManager: ObservableObject {
     @Published var status: NEVPNStatus = .invalid
-    @Published var stats = ""
+    @Published var stats: BondStats?
     @Published var lastError = ""
 
     private var manager: NETunnelProviderManager?
@@ -15,9 +36,16 @@ final class TunnelManager: ObservableObject {
             forName: .NEVPNStatusDidChange, object: nil, queue: .main
         ) { [weak self] note in
             guard let conn = note.object as? NEVPNConnection else { return }
-            Task { @MainActor in self?.status = conn.status }
+            Task { @MainActor in
+                self?.status = conn.status
+                if conn.status == .disconnected { self?.fetchDisconnectError() }
+            }
         }
         Task { await load() }
+    }
+
+    var isActive: Bool {
+        status == .connected || status == .connecting || status == .reasserting
     }
 
     func load() async {
@@ -30,16 +58,15 @@ final class TunnelManager: ObservableObject {
         }
     }
 
-    func saveAndConnect(config: [String: Any]) async {
+    func saveAndConnect(config: [String: Any], killSwitch: Bool) async {
         lastError = ""
         let m = manager ?? NETunnelProviderManager()
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
-        proto.serverAddress = config["server"] as? String ?? "bondtun"
+        proto.serverAddress = "Bondtun"
         proto.providerConfiguration = config
-        // Security profile: kill switch. Nothing leaves outside the tunnel
-        // (the tunnel's own line traffic and the local hotspot network excepted).
-        let killSwitch = config["killSwitch"] as? Bool ?? false
+        // Kill switch: nothing leaves outside the tunnel (the tunnel's own
+        // line traffic and the local hotspot network excepted).
         proto.includeAllNetworks = killSwitch
         proto.excludeLocalNetworks = true
         m.protocolConfiguration = proto
@@ -63,16 +90,24 @@ final class TunnelManager: ObservableObject {
         manager?.connection.stopVPNTunnel()
     }
 
+    /// Why the tunnel stopped (bad config, unreachable exit...).
+    private func fetchDisconnectError() {
+        manager?.connection.fetchLastDisconnectError { [weak self] err in
+            guard let err = err else { return }
+            Task { @MainActor in self?.lastError = err.localizedDescription }
+        }
+    }
+
     func refreshStats() {
         guard let session = manager?.connection as? NETunnelProviderSession,
               session.status == .connected
         else {
-            stats = ""
+            stats = nil
             return
         }
-        try? session.sendProviderMessage(Data("stats".utf8)) { [weak self] data in
-            let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            Task { @MainActor in self?.stats = text }
+        try? session.sendProviderMessage(Data("json".utf8)) { [weak self] data in
+            let s = data.flatMap { try? JSONDecoder().decode(BondStats.self, from: $0) }
+            Task { @MainActor in self?.stats = s }
         }
     }
 }

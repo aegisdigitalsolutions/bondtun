@@ -9,8 +9,9 @@ DIR=/opt/bondtun-src
 
 if ! command -v go >/dev/null 2>&1 && [ ! -x /usr/local/go/bin/go ]; then
   echo "Installing Go..."
-  V=$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n1)
-  curl -fsSL "https://go.dev/dl/$V.linux-amd64.tar.gz" | tar -C /usr/local -xz
+  apt-get update -qq
+  apt-get install -y -qq golang-1.22-go >/dev/null 2>&1 && ln -sf /usr/lib/go-1.22/bin/go /usr/local/bin/go \
+    || apt-get install -y -qq golang-go >/dev/null
 fi
 export PATH="$PATH:/usr/local/go/bin"
 

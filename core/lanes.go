@@ -27,10 +27,27 @@ const (
 
 	trailerLanes = 2 // trailer flag: "I understand TLane frames"
 
+	// TPolicy frames tell the far side how to carry one connection:
+	// payload [4-byte flow id][1-byte policy]. Sent by the phone.
+	TPolicy = 6
+
 	bulkBytesPerSec = 150_000                // ~1.2 Mbit/s: above this a connection is striped
 	laneSlack       = 120 * time.Millisecond // max extra delay a lane may add vs the best lane
 	laneFlowIdle    = 60 * time.Second
 )
+
+// Per-connection policies (chosen on the phone by profile + rules).
+const (
+	PolAuto   = 0 // stripe once busy (Speed)
+	PolCall   = 2 // every packet copied onto the best lanes (calls)
+	PolSticky = 3 // one lane for the whole connection (Money, SIP profile bulk)
+)
+
+type polEnt struct {
+	pol  byte
+	sent time.Time // phone: last time we told the server
+	last time.Time
+}
 
 type laneTx struct {
 	seq   uint32
@@ -110,18 +127,24 @@ func (e *Endpoint) stripePick(now time.Time) *path {
 // datagrams to transmit once the lock is released.
 func (e *Endpoint) sendLanes(pkt []byte, now time.Time) []job {
 	e.seq++
-	if realtime(pkt) {
-		var jobs []job
-		for _, p := range e.bestLanes(now, 2) {
+	key := flowKey(pkt)
+	fid := uint32(key) ^ uint32(key>>32)
+	pol, polJobs := e.flowPolicy(pkt, key, fid, now)
+
+	if pol == PolCall || realtime(pkt) {
+		n := e.callCopies
+		if n <= 0 {
+			n = 2
+		}
+		jobs := polJobs
+		for _, p := range e.bestLanes(now, n) {
 			jobs = append(jobs, e.seal(p, TFlow, e.seq, pkt))
 		}
-		if len(jobs) > 0 {
+		if len(jobs) > len(polJobs) {
 			return jobs
 		}
 	}
 
-	key := flowKey(pkt)
-	fid := uint32(key) ^ uint32(key>>32)
 	tx := e.laneTx[fid]
 	if tx == nil {
 		tx = &laneTx{}
@@ -132,20 +155,71 @@ func (e *Endpoint) sendLanes(pkt []byte, now time.Time) []job {
 	tx.last = now
 
 	var p *path
-	if tx.rate >= bulkBytesPerSec || key == 0 {
+	if pol != PolSticky && (tx.rate >= bulkBytesPerSec || key == 0) {
 		p = e.stripePick(now)
 	}
 	if p == nil {
 		p = e.flowPath(pkt, now) // light connection: keep it on one lane
 	}
 	if p == nil {
-		return nil
+		return polJobs
 	}
 	pl := make([]byte, laneHdr+len(pkt))
 	binary.BigEndian.PutUint32(pl[0:], fid)
 	binary.BigEndian.PutUint32(pl[4:], tx.seq)
 	copy(pl[laneHdr:], pkt)
-	return []job{e.seal(p, TLane, e.seq, pl)}
+	return append(polJobs, e.seal(p, TLane, e.seq, pl))
+}
+
+// flowPolicy decides (phone) or looks up (server) a connection's policy.
+// On the phone, a non-default policy is announced to the server on every
+// live lane when first decided and every 5 s after.
+func (e *Endpoint) flowPolicy(pkt []byte, key uint64, fid uint32, now time.Time) (byte, []job) {
+	if key == 0 {
+		return PolAuto, nil
+	}
+	pe := e.pols[fid]
+	if pe == nil && e.optimist && e.classify != nil {
+		pe = &polEnt{pol: e.classify(pkt)}
+		e.pols[fid] = pe
+	}
+	if pe == nil {
+		return e.defPol, nil
+	}
+	pe.last = now
+	var jobs []job
+	if e.optimist && pe.pol != PolAuto && now.Sub(pe.sent) > 5*time.Second {
+		pe.sent = now
+		pl := []byte{byte(fid >> 24), byte(fid >> 16), byte(fid >> 8), byte(fid), pe.pol}
+		for _, p := range e.bestLanes(now, 8) {
+			jobs = append(jobs, e.seal(p, TPolicy, 0, pl))
+		}
+	}
+	return pe.pol, jobs
+}
+
+// receivePolicy (server): remember what the phone chose for a connection.
+func (e *Endpoint) receivePolicy(b []byte, now time.Time) {
+	if e.optimist || len(b) < 5 {
+		return
+	}
+	fid := binary.BigEndian.Uint32(b)
+	pe := e.pols[fid]
+	if pe == nil {
+		pe = &polEnt{}
+		e.pols[fid] = pe
+	}
+	pe.pol, pe.last = b[4], now
+}
+
+// SetClassifier installs the phone-side rule engine: it picks a policy per
+// connection. def is used where no classifier runs (and as the server's
+// default). copies = how many lanes carry each call packet (0 = 2).
+func (e *Endpoint) SetClassifier(f func(pkt []byte) byte, def byte, copies int) {
+	e.mu.Lock()
+	e.classify, e.defPol, e.callCopies = f, def, copies
+	e.pols = map[uint32]*polEnt{}
+	e.mu.Unlock()
 }
 
 // receiveLane puts a TLane frame through its connection's own re-order queue.
@@ -196,10 +270,73 @@ func (e *Endpoint) housekeepLanes(now time.Time) {
 		}
 	}
 	if e.ticks%10 == 0 {
+		for k, pe := range e.pols {
+			if now.Sub(pe.last) > laneFlowIdle {
+				delete(e.pols, k)
+			}
+		}
 		for k, rx := range e.laneRx {
 			if now.Sub(rx.last) > laneFlowIdle {
 				delete(e.laneRx, k)
 			}
 		}
 	}
+}
+
+// LaneStat is one line's live numbers, for the app's dashboard.
+type LaneStat struct {
+	Name     string  `json:"name"`
+	Role     string  `json:"role"`
+	Up       bool    `json:"up"`
+	RTTms    int     `json:"rttMs"`
+	Loss     float64 `json:"loss"`  // percent
+	Share    float64 `json:"share"` // percent of traffic weight
+	DownMbps float64 `json:"downMbps"`
+	UpMbps   float64 `json:"upMbps"`
+	DownMB   uint64  `json:"downMB"`
+	UpMB     uint64  `json:"upMB"`
+}
+
+type EndpointStat struct {
+	Mode        string     `json:"mode"`
+	Connections int        `json:"connections"`
+	Lanes       []LaneStat `json:"lanes"`
+}
+
+// Snapshot returns the same numbers as Stats, structured.
+func (e *Endpoint) Snapshot() EndpointStat {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	names := []string{"packet", "speed", "streaming", "redundant", "lanes"}
+	st := EndpointStat{Mode: "?", Connections: len(e.laneTx) + len(e.flows)}
+	if m := e.sendMode(); int(m) < len(names) {
+		st.Mode = names[m]
+	}
+	tw := 0.0
+	for _, p := range e.paths {
+		if p.alive(now) {
+			tw += p.weight
+		}
+	}
+	if tw == 0 {
+		tw = 1
+	}
+	ps := append([]*path{}, e.paths...)
+	sort.Slice(ps, func(i, j int) bool { return ps[i].id < ps[j].id })
+	for _, p := range ps {
+		ls := LaneStat{Name: p.name, Role: "bond", Up: p.alive(now), RTTms: int(p.srtt / time.Millisecond),
+			Loss: p.loss * 100, DownMbps: p.rxMbps, UpMbps: p.txMbps, DownMB: p.rxBytes >> 20, UpMB: p.txBytes >> 20}
+		if p.backup {
+			ls.Role = "backup"
+		}
+		if ls.Up {
+			ls.Share = 100 * p.weight / tw
+		}
+		if !e.optimist {
+			ls.DownMbps, ls.UpMbps, ls.DownMB, ls.UpMB = ls.UpMbps, ls.DownMbps, ls.UpMB, ls.DownMB
+		}
+		st.Lanes = append(st.Lanes, ls)
+	}
+	return st
 }

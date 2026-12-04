@@ -100,6 +100,11 @@ type Endpoint struct {
 	lanesOK bool // peer understands TLane frames
 	laneTx  map[uint32]*laneTx
 	laneRx  map[uint32]*laneRx
+
+	pols       map[uint32]*polEnt
+	classify   func(pkt []byte) byte
+	defPol     byte
+	callCopies int
 }
 
 type job struct {
@@ -120,7 +125,7 @@ func NewEndpoint(c *Cipher, sid uint64, optimistic bool, deliver func([]byte)) *
 	e := &Endpoint{c: c, sid: sid, deliver: deliver, byID: map[byte]*path{},
 		optimist: optimistic, done: make(chan struct{}),
 		mode: ModeStreaming, flows: map[uint64]*flowEnt{}, backupBy: map[string]bool{},
-		laneTx: map[uint32]*laneTx{}, laneRx: map[uint32]*laneRx{}}
+		laneTx: map[uint32]*laneTx{}, laneRx: map[uint32]*laneRx{}, pols: map[uint32]*polEnt{}}
 	e.ro.buf = map[uint64]roEntry{}
 	go e.loop()
 	return e
@@ -403,6 +408,8 @@ func (e *Endpoint) Receive(f *Frame, wireLen int) {
 		}
 	case TLane:
 		out = e.receiveLane(f.Payload, now)
+	case TPolicy:
+		e.receivePolicy(f.Payload, now)
 	case TProbe:
 		if p != nil && p.send != nil && len(f.Payload) >= 8 {
 			p.tx++
