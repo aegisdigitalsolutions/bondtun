@@ -40,7 +40,8 @@ func (t *Tunnel) AddSocksPath(name, socksAddr, iface string) error {
 	return t.cl.AddSocksPath(name, socksAddr, iface)
 }
 
-// SetMode: 0 packet (v1), 1 speed, 2 streaming (default), 3 redundant.
+// SetMode: 0 packet (v1), 1 speed, 2 streaming, 3 redundant, 4 lanes.
+// Lanes falls back to streaming when the server is an older build.
 func (t *Tunnel) SetMode(m int) { t.cl.SetMode(byte(m)) }
 
 // SetPathBackup makes a path ("cell", "s26", "wifi") backup-only.

@@ -22,3 +22,18 @@ no Mac needed.
 - Live per-path stats in the app, and `bondtun-stats` on the server.
 
 Only one VPN runs at a time on iOS: turn Surge off while Bondtun is on.
+
+## Profiles
+| Profile | What it does |
+|---|---|
+| Speed | Every line is its own lane. Big transfers are spread over all lanes; each connection has its own re-order queue, so a slow lane only delays its own connection. Calls ride the two best lanes. |
+| SIP | Call packets go over every line at once; other connections stay on one line each. |
+| Money | Each connection stays on one line (address never changes mid-session); Apple's 17.0.0.0/8 (Apple Pay, Wallet, iCloud) skips the tunnel. |
+| Security | Speed + kill switch (nothing leaves outside the tunnel). |
+
+## Updating the server
+Lanes need the new server build. On the Linode, as root:
+
+    curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/update-server.sh | sh
+
+Until the server is updated, the app falls back to Streaming automatically.

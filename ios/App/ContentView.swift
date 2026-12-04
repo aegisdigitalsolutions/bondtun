@@ -8,7 +8,7 @@ struct ContentView: View {
     @AppStorage("tunIP") private var tunIP = "10.77.0.2"
     @AppStorage("s26") private var s26 = "auto"
     @AppStorage("useCell") private var useCell = true
-    @AppStorage("mode") private var mode = 2
+    @AppStorage("profile") private var profile = "speed"
     @AppStorage("cellRole") private var cellRole = "bond"
     @AppStorage("s26Link") private var s26Link = "proxy"
 
@@ -65,14 +65,20 @@ struct ContentView: View {
                     }
                 }
 
-                Section(header: Text("Mode"),
-                        footer: Text(modeHelp)) {
-                    Picker("Mode", selection: $mode) {
-                        Text("Streaming").tag(2)
-                        Text("Speed").tag(1)
-                        Text("Redundant").tag(3)
+                Section(header: Text("Profile"),
+                        footer: Text(profileHelp + "\n\nSwitching profile reconnects in about a second.")) {
+                    Picker("Profile", selection: $profile) {
+                        Text("Speed").tag("speed")
+                        Text("SIP").tag("sip")
+                        Text("Money").tag("money")
+                        Text("Security").tag("security")
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: profile) { _ in
+                        if tm.status == .connected || tm.status == .connecting || tm.status == .reasserting {
+                            Task { await tm.saveAndConnect(config: currentConfig) }
+                        }
+                    }
                 }
 
                 if !tm.stats.isEmpty {
@@ -89,16 +95,28 @@ struct ContentView: View {
         .onReceive(tick) { _ in tm.refreshStats() }
     }
 
+    /// What each profile does to the bond (engine modes: 1 speed, 2 streaming, 4 lanes).
     private var currentConfig: [String: Any] {
-        ["server": server, "psk": psk, "tunIP": tunIP, "s26": s26,
-         "useCell": cellRole != "off", "cellRole": cellRole, "mode": mode, "s26Link": s26Link]
+        var mode = 4
+        var excludeApple = false
+        var killSwitch = false
+        switch profile {
+        case "sip": mode = 2
+        case "money": mode = 1; excludeApple = true
+        case "security": mode = 4; killSwitch = true
+        default: mode = 4
+        }
+        return ["server": server, "psk": psk, "tunIP": tunIP, "s26": s26,
+                "useCell": cellRole != "off", "cellRole": cellRole, "mode": mode, "s26Link": s26Link,
+                "profile": profile, "excludeApple": excludeApple, "killSwitch": killSwitch]
     }
 
-    private var modeHelp: String {
-        switch mode {
-        case 1: return "Speed: each connection rides one line; connections spread across lines by what each can carry."
-        case 3: return "Redundant: everything goes over every line at once; nothing drops, but uses data on every line."
-        default: return "Streaming: connections spread across lines, and calls, DNS and handshakes go over every line at once so they never drop."
+    private var profileHelp: String {
+        switch profile {
+        case "sip": return "SIP: every call packet goes over every line at once, and each other connection stays on one line, so calls get the lowest jitter."
+        case "money": return "Money: each connection stays on one line, so your address never changes mid-session. Apple traffic (Apple Pay, Wallet, iCloud) skips the Linode."
+        case "security": return "Security: every line as its own lane, plus a kill switch. If the tunnel drops, nothing leaks out around it."
+        default: return "Speed: every line is its own lane. Big downloads and uploads are spread over all lanes at once; calls ride the two best lanes."
         }
     }
 }

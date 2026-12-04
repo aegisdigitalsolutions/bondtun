@@ -40,10 +40,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: host)
         let v4 = NEIPv4Settings(addresses: [tunIP], subnetMasks: ["255.255.255.0"])
         v4.includedRoutes = [NEIPv4Route.default()]
-        v4.excludedRoutes = [
+        var excluded = [
             NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
             NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),
         ]
+        if cfg["excludeApple"] as? Bool ?? false {
+            // Money profile: Apple Pay / Wallet / iCloud live in Apple's own 17.0.0.0/8.
+            // Sending them around the tunnel keeps them off the datacenter address.
+            excluded.append(NEIPv4Route(destinationAddress: "17.0.0.0", subnetMask: "255.0.0.0"))
+        }
+        v4.excludedRoutes = excluded
         settings.ipv4Settings = v4
         // Capture IPv6 and drop it, so nothing leaks around the tunnel; apps fall back to IPv4.
         let v6 = NEIPv6Settings(addresses: ["fd77::2"], networkPrefixLengths: [64])
@@ -68,7 +74,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             self.writer = w
             self.tunnel = t
-            t.setMode(self.config["mode"] as? Int ?? 2)
+            t.setMode(self.config["mode"] as? Int ?? 4)
             t.setPathBackup("cell", backup: (self.config["cellRole"] as? String) == "backup")
             self.pathQueue.async { self.ensurePaths() }
             self.startTimer()

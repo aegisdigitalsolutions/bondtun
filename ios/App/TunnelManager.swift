@@ -37,6 +37,11 @@ final class TunnelManager: ObservableObject {
         proto.providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
         proto.serverAddress = config["server"] as? String ?? "bondtun"
         proto.providerConfiguration = config
+        // Security profile: kill switch. Nothing leaves outside the tunnel
+        // (the tunnel's own line traffic and the local hotspot network excepted).
+        let killSwitch = config["killSwitch"] as? Bool ?? false
+        proto.includeAllNetworks = killSwitch
+        proto.excludeLocalNetworks = true
         m.protocolConfiguration = proto
         m.localizedDescription = "Bondtun"
         m.isEnabled = true
