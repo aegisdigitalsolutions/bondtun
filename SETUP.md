@@ -22,3 +22,32 @@ no Mac needed.
 - Live per-path stats in the app, and `bondtun-stats` on the server.
 
 Only one VPN runs at a time on iOS: turn Surge off while Bondtun is on.
+
+## Profiles
+| Profile | What it does |
+|---|---|
+| Speed | Every line is its own lane. Big transfers are spread over all lanes; each connection has its own re-order queue, so a slow lane only delays its own connection. Calls ride the two best lanes. |
+| SIP | Call packets go over every line at once; other connections stay on one line each. |
+| Money | Each connection stays on one line (address never changes mid-session); Apple's 17.0.0.0/8 (Apple Pay, Wallet, iCloud) skips the tunnel. |
+| Security | Speed + kill switch (nothing leaves outside the tunnel). |
+
+## Updating the server
+Lanes need the new server build. On the Linode, as root:
+
+    curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/update-server.sh | sh
+
+Until the server is updated, the app falls back to Streaming automatically.
+
+## Config (Config tab)
+Surge-style text: `[General]`, `[Exit]` (one line per server/location), `[Rule]`.
+Rules pick how each connection is carried: `SPEED` (all lanes), `SIP` (copied on
+every lane), `MONEY` (one steady lane), `PROFILE`, `DIRECT` (skip the exit, IP-CIDR only).
+The phone learns domains from DNS answers, so DOMAIN rules work without a proxy.
+The profile picked on Home wins over `profile =` in the config.
+
+## Adding a location
+Make a new small Ubuntu server in any region, then as root:
+
+    curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/install-exit.sh | sh -s -- tokyo
+
+Paste the line it prints under `[Exit]`, then pick it under Location on Home.

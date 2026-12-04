@@ -38,7 +38,8 @@ func flowKey(p []byte) uint64 {
 	if (proto != 6 && proto != 17) || len(p) < ihl+4 {
 		return 0
 	}
-	// FNV-1a over src, dst, proto, ports
+	// FNV-1a over both ends, smaller end first, so a connection hashes the
+	// same in both directions (the server can match what the phone decided).
 	h := uint64(14695981039346656037)
 	mix := func(b []byte) {
 		for _, c := range b {
@@ -46,9 +47,14 @@ func flowKey(p []byte) uint64 {
 			h *= 1099511628211
 		}
 	}
-	mix(p[12:20])
+	a := append(append([]byte{}, p[12:16]...), p[ihl:ihl+2]...)
+	z := append(append([]byte{}, p[16:20]...), p[ihl+2:ihl+4]...)
+	if string(z) < string(a) {
+		a, z = z, a
+	}
+	mix(a)
+	mix(z)
 	mix([]byte{proto})
-	mix(p[ihl : ihl+4])
 	if h == 0 {
 		h = 1
 	}

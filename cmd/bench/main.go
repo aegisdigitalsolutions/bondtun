@@ -89,6 +89,8 @@ type pathSpec struct {
 	delay    time.Duration
 }
 
+var benchMode = flag.Int("mode", 2, "bonding mode: 1 speed, 2 streaming, 4 lanes")
+
 func run(specs []pathSpec, offeredMbps float64, secs int, killPath int, killAt time.Duration) {
 	ci, _ := core.NewCipher("bench")
 	var got, inversions, last atomic.Uint64
@@ -116,6 +118,7 @@ func run(specs []pathSpec, offeredMbps float64, secs int, killPath int, killAt t
 		gotBytes.Add(uint64(len(p)))
 	})
 	srv = core.NewEndpoint(ci, 42, false, func([]byte) {})
+	cli.SetMode(byte(*benchMode))
 	var links []*link
 	for i, s := range specs {
 		id := byte(i + 1)
@@ -205,4 +208,7 @@ func main() {
 	run([]pathSpec{hot, cell}, 100, *secs, 0, 0)
 	fmt.Println("\n== failover: 100 Mbps, cellular dies at t=3s ==")
 	run([]pathSpec{hot, cell}, 100, *secs, 2, 3*time.Second)
+	slow := pathSpec{"s26-wifi", 40, 4, 90 * time.Millisecond}
+	fmt.Println("\n== three lanes incl. a slow one: 150 + 80 + 40 (cap 270) ==")
+	run([]pathSpec{hot, cell, slow}, 320, *secs, 0, 0)
 }

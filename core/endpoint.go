@@ -96,12 +96,36 @@ type Endpoint struct {
 	dd       dedup
 	backupBy map[string]bool // client: path name -> backup role
 	ticks    int
+
+	lanesOK bool // peer understands TLane frames
+	laneTx  map[uint32]*laneTx
+	laneRx  map[uint32]*laneRx
+
+	pols       map[uint32]*polEnt
+	classify   func(pkt []byte) byte
+	defPol     byte
+	callCopies int
+}
+
+type job struct {
+	send SendFunc
+	b    []byte
+}
+
+// seal builds one datagram for path p (caller holds e.mu).
+func (e *Endpoint) seal(p *path, typ byte, seq uint64, payload []byte) job {
+	p.tx++
+	b := e.c.Seal(&Frame{Type: typ, SID: e.sid, Seq: seq, Path: p.id, PSeq: uint32(p.tx), Payload: payload})
+	p.txBytes += uint64(len(b))
+	p.loadBytes += uint64(len(b))
+	return job{p.send, b}
 }
 
 func NewEndpoint(c *Cipher, sid uint64, optimistic bool, deliver func([]byte)) *Endpoint {
 	e := &Endpoint{c: c, sid: sid, deliver: deliver, byID: map[byte]*path{},
 		optimist: optimistic, done: make(chan struct{}),
-		mode: ModeStreaming, flows: map[uint64]*flowEnt{}, backupBy: map[string]bool{}}
+		mode: ModeStreaming, flows: map[uint64]*flowEnt{}, backupBy: map[string]bool{},
+		laneTx: map[uint32]*laneTx{}, laneRx: map[uint32]*laneRx{}, pols: map[uint32]*polEnt{}}
 	e.ro.buf = map[uint64]roEntry{}
 	go e.loop()
 	return e
@@ -161,15 +185,19 @@ func (e *Endpoint) SetBackup(name string, b bool) {
 }
 
 func (e *Endpoint) sendMode() byte {
+	m := e.peerMode
 	if e.optimist {
-		return e.mode
+		m = e.mode
 	}
-	return e.peerMode
+	if m == ModeLanes && !e.lanesOK {
+		return ModeStreaming // peer is an older build
+	}
+	return m
 }
 
 // trailer rides on every probe / probe-ack: v2 marker, wanted mode, this path's role.
 func (e *Endpoint) trailer(p *path) []byte {
-	var fl byte
+	fl := byte(trailerLanes)
 	if p.backup {
 		fl |= 1
 	}
@@ -181,6 +209,9 @@ func (e *Endpoint) handleTrailer(b []byte, p *path) {
 		return
 	}
 	e.v2 = true
+	if len(b) >= 3 && b[2]&trailerLanes != 0 {
+		e.lanesOK = true
+	}
 	if !e.optimist && len(b) >= 3 { // server: obey the client
 		e.peerMode = b[1]
 		if p != nil {
@@ -267,6 +298,15 @@ func (e *Endpoint) Send(pkt []byte) {
 		return
 	}
 
+	if mode == ModeLanes {
+		jobs := e.sendLanes(pkt, now)
+		e.mu.Unlock()
+		for _, j := range jobs {
+			_ = j.send(j.b)
+		}
+		return
+	}
+
 	e.seq++
 	var targets []*path
 	if mode == ModeRedundant || (mode == ModeStreaming && realtime(pkt)) {
@@ -281,18 +321,9 @@ func (e *Endpoint) Send(pkt []byte) {
 			targets = append(targets, p)
 		}
 	}
-	type job struct {
-		send SendFunc
-		b    []byte
-	}
 	jobs := make([]job, 0, len(targets))
 	for _, p := range targets {
-		p.tx++
-		f := &Frame{Type: TFlow, SID: e.sid, Seq: e.seq, Path: p.id, PSeq: uint32(p.tx), Payload: pkt}
-		b := e.c.Seal(f)
-		p.txBytes += uint64(len(b))
-		p.loadBytes += uint64(len(b))
-		jobs = append(jobs, job{p.send, b})
+		jobs = append(jobs, e.seal(p, TFlow, e.seq, pkt))
 	}
 	e.mu.Unlock()
 	for _, j := range jobs {
@@ -375,6 +406,10 @@ func (e *Endpoint) Receive(f *Frame, wireLen int) {
 		if !e.dd.seen(f.Seq) {
 			out = [][]byte{f.Payload}
 		}
+	case TLane:
+		out = e.receiveLane(f.Payload, now)
+	case TPolicy:
+		e.receivePolicy(f.Payload, now)
 	case TProbe:
 		if p != nil && p.send != nil && len(f.Payload) >= 8 {
 			p.tx++
@@ -539,16 +574,13 @@ func (e *Endpoint) loop() {
 			e.mu.Lock()
 			e.ro.timeout = e.reorderTimeout(now)
 			out := e.ro.expire(now)
+			out = append(out, e.expireLanes(now)...)
 			e.mu.Unlock()
 			for _, pkt := range out {
 				e.deliver(pkt)
 			}
 		case now := <-probe.C:
 			e.mu.Lock()
-			type job struct {
-				send SendFunc
-				b    []byte
-			}
 			var jobs []job
 			rep := e.report()
 			e.housekeep(now)
@@ -577,6 +609,7 @@ func (e *Endpoint) loop() {
 // per-path speeds, and forgetting idle connections.
 func (e *Endpoint) housekeep(now time.Time) {
 	e.ticks++
+	e.housekeepLanes(now)
 	for _, p := range e.paths {
 		p.load = 0.7*p.load + 0.3*float64(p.loadBytes)*10
 		p.loadBytes = 0
@@ -633,7 +666,7 @@ func (e *Endpoint) Stats() string {
 		tw = 1
 	}
 	sort.Slice(ps, func(i, j int) bool { return ps[i].id < ps[j].id })
-	names := []string{"packet", "speed", "streaming", "redundant"}
+	names := []string{"packet", "speed", "streaming", "redundant", "lanes"}
 	m := e.sendMode()
 	mn := "?"
 	if int(m) < len(names) {
