@@ -4,7 +4,10 @@ import UIKit
 /// Reads an mqvpn:// link (what `mqvpn-server-info` prints on the server).
 enum ExitLink {
     static func parse(_ text: String, name: String = "") -> Exit? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Terminals wrap long links and wrap them in quotes: drop both.
+        var t = text.components(separatedBy: .whitespacesAndNewlines).joined()
+        if let r = t.range(of: "mqvpn://", options: .caseInsensitive) { t = String(t[r.lowerBound...]) }
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "'\"`<>"))
         guard let c = URLComponents(string: t), c.scheme?.lowercased() == "mqvpn",
               let host = c.host, !host.isEmpty else { return nil }
         let items = c.queryItems ?? []
