@@ -3,6 +3,7 @@
 package mobile
 
 import (
+	"encoding/json"
 	"runtime/debug"
 	"strings"
 
@@ -58,6 +59,60 @@ func (t *Tunnel) Send(p []byte) {
 	// gomobile only lends us the bytes for the duration of the call
 	t.cl.SendPacket(append([]byte(nil), p...))
 }
+
+// SetConfig applies the text config's profile and rules (see core.Config).
+// profile overrides the config's profile when not empty.
+func (t *Tunnel) SetConfig(text, profile string) error {
+	c, err := core.ParseConfig(text)
+	if err != nil {
+		return err
+	}
+	if err := c.Override(profile, ""); err != nil {
+		return err
+	}
+	t.cl.SetConfig(c)
+	return nil
+}
+
+// StatsJSON returns live per-lane numbers as JSON (core.EndpointStat).
+func (t *Tunnel) StatsJSON() string {
+	b, _ := json.Marshal(t.cl.Snapshot())
+	return string(b)
+}
+
+// Config is a parsed text config, for the tunnel's start-up settings.
+type Config struct{ c *core.Config }
+
+// ParseConfig parses the text config; profile and exit override it when not empty.
+func ParseConfig(text, profile, exit string) (*Config, error) {
+	c, err := core.ParseConfig(text)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Override(profile, exit); err != nil {
+		return nil, err
+	}
+	return &Config{c}, nil
+}
+
+func (c *Config) Profile() string  { return c.c.Profile }
+func (c *Config) KillSwitch() bool { return c.c.KillSwitch }
+
+// DirectCIDRs: comma-separated IPv4 CIDRs that skip the tunnel.
+func (c *Config) DirectCIDRs() string { return strings.Join(c.c.Direct, ",") }
+
+// ExitNames: comma-separated names from [Exit].
+func (c *Config) ExitNames() string {
+	n := make([]string, len(c.c.Exits))
+	for i, e := range c.c.Exits {
+		n[i] = e.Name
+	}
+	return strings.Join(n, ",")
+}
+
+func (c *Config) ExitName() string { e, _ := c.c.ChosenExit(); return e.Name }
+func (c *Config) ExitAddr() string { e, _ := c.c.ChosenExit(); return e.Addr }
+func (c *Config) ExitKey() string  { e, _ := c.c.ChosenExit(); return e.Key }
 
 // PathNames returns attached path names separated by commas.
 func (t *Tunnel) PathNames() string { return strings.Join(t.cl.PathNames(), ",") }

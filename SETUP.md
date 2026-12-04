@@ -37,3 +37,17 @@ Lanes need the new server build. On the Linode, as root:
     curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/update-server.sh | sh
 
 Until the server is updated, the app falls back to Streaming automatically.
+
+## Config (Config tab)
+Surge-style text: `[General]`, `[Exit]` (one line per server/location), `[Rule]`.
+Rules pick how each connection is carried: `SPEED` (all lanes), `SIP` (copied on
+every lane), `MONEY` (one steady lane), `PROFILE`, `DIRECT` (skip the exit, IP-CIDR only).
+The phone learns domains from DNS answers, so DOMAIN rules work without a proxy.
+The profile picked on Home wins over `profile =` in the config.
+
+## Adding a location
+Make a new small Ubuntu server in any region, then as root:
+
+    curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/install-exit.sh | sh -s -- tokyo
+
+Paste the line it prints under `[Exit]`, then pick it under Location on Home.
