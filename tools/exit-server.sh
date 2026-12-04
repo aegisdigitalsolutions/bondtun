@@ -1,0 +1,64 @@
+#!/bin/sh
+# Bondtun 4 exit server: the mqvpn multipath engine on UDP 10020.
+# Run as root on your Linode (or on a fresh Ubuntu server in another region to
+# add a location). Safe to run again: it only fixes what is missing.
+#
+#   curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/exit-server.sh | sh
+#
+# At the end it prints the mqvpn:// link to paste in Bondtun (Location → Paste server link).
+set -eu
+PORT=${PORT:-10020}
+CONF=/etc/mqvpn/server.conf
+
+if ! command -v mqvpn >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
+  echo "Installing the mqvpn engine (server side)..."
+  apt-get install -y -qq libevent-2.1-7t64 </dev/null >/dev/null 2>&1 || apt-get install -y -qq libevent-2.1-7 </dev/null >/dev/null 2>&1 || true
+  curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh -o /tmp/mqvpn-install.sh
+  bash /tmp/mqvpn-install.sh --start --port "$PORT" --subnet 10.8.0.0/24 </dev/null
+fi
+
+# Settings Bondtun's modes rely on: per-client download scheduler (Calls and
+# Money pick their own), TCP streams (Hybrid) and the QUIC reorder buffer.
+python3 - "$CONF" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path).read()
+want = {"Multipath": {"AllowClientScheduler": "true"},
+        "Hybrid": {"Enabled": "true"},
+        "Reorder": {"Enabled": "true"}}
+lines = text.splitlines()
+changed = False
+for sec, kv in want.items():
+    start = next((i for i, l in enumerate(lines) if l.strip().lower() == f"[{sec.lower()}]"), None)
+    if start is None:
+        lines += ["", f"[{sec}]"] + [f"{k} = {v}" for k, v in kv.items()]
+        changed = True
+        continue
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+    for k, v in kv.items():
+        hit = next((i for i in range(start + 1, end) if re.match(rf"\s*#?\s*{k}\s*=", lines[i], re.I)), None)
+        new = f"{k} = {v}"
+        if hit is None:
+            lines.insert(end, new); end += 1; changed = True
+        elif lines[hit].strip() != new:
+            lines[hit] = new; changed = True
+if changed:
+    open(path, "w").write("\n".join(lines) + "\n")
+print("server.conf:", "updated" if changed else "already set")
+PY
+
+# Open the port (some images ship a default-drop firewall).
+nft insert rule inet filter input udp dport "$PORT" accept 2>/dev/null || true
+nft insert rule inet filter forward iifname "mqvpn0" accept 2>/dev/null || true
+nft insert rule inet filter forward oifname "mqvpn0" accept 2>/dev/null || true
+command -v ufw >/dev/null 2>&1 && ufw allow "$PORT"/udp >/dev/null 2>&1 || true
+
+systemctl restart mqvpn-server </dev/null
+sleep 1
+systemctl is-active --quiet mqvpn-server || { journalctl -u mqvpn-server -n 30 --no-pager; exit 1; }
+
+IP=$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
+echo
+echo "OK  engine running on UDP $PORT. Copy this link and paste it in Bondtun → Location → Paste server link:"
+echo
+mqvpn-server-info --host "$IP:$PORT" </dev/null

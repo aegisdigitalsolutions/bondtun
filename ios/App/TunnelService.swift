@@ -200,7 +200,7 @@ final class TunnelService: ObservableObject {
         var rates: [LineRate] = []
         var down = 0.0, up = 0.0
         for l in snap.extras?.lines ?? [] {
-            bytes[l.name] = (l.txBytes, l.rxBytes)
+            bytes[l.name] = (tx: l.txBytes, rx: l.rxBytes)
             var d = 0.0, u = 0.0
             if let prev = previous, let pb = prev.bytes[l.name], now > prev.time {
                 let dt = now - prev.time
@@ -213,7 +213,7 @@ final class TunnelService: ObservableObject {
                                   downMbps: d, upMbps: u,
                                   downMB: Double(l.rxBytes) / 1e6, upMB: Double(l.txBytes) / 1e6))
         }
-        previous = (now, bytes)
+        previous = (time: now, bytes: bytes)
         lines = rates
         totalDownMbps = down
         totalUpMbps = up

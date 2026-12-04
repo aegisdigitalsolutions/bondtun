@@ -175,8 +175,10 @@ run_lender(int argc, char **argv)
     o.listen_fd = udp_socket("127.0.0.1", atoi(argv[2]));
     token_of(argv[3], o.token);
     snprintf(o.name, sizeof(o.name), "%s", argv[4]);
-    o.uplink_ifindex[0] = -1; /* offered, not pinned */
-    o.uplink_ifindex[1] = -1;
+    /* OFFER=1 -> cellular only, 2 -> wi-fi only, default both (offered, not pinned) */
+    int offer = getenv("OFFER") ? atoi(getenv("OFFER")) : 3;
+    o.uplink_ifindex[0] = (offer & 1) ? -1 : 0;
+    o.uplink_ifindex[1] = (offer & 2) ? -1 : 0;
     bt_lender_t *l = bt_lender_start(&o);
     if (!l) return 1;
     fprintf(stderr, "lender up on %s\n", argv[2]);
