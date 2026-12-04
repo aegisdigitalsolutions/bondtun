@@ -5,7 +5,9 @@ name: iOS → build, sign, TestFlight
 on:
   workflow_dispatch:
   push:
-    paths-ignore: ['android/**', 'docs/**', '**.md']
+    # Only changes to the iPhone app build it: Android, Go and tool changes
+    # never send a new build to TestFlight.
+    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock']
 
 jobs:
   ipa:

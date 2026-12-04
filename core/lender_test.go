@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"net"
 	"testing"
 	"time"
@@ -88,5 +89,14 @@ func TestLenderForwardsAfterHello(t *testing.T) {
 	_, _ = c.Write(helloMsg(bad, LendCell, echo))
 	if m := readMsg(t, c); m[1] != 'A' || m[4] != ackBadToken {
 		t.Fatalf("want bad token, got %q", m)
+	}
+
+	var st LenderStats
+	if err := json.Unmarshal([]byte(l.StatsJson()), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Name != "S26" || st.Uplinks != 1 || len(st.Devices) != 1 || st.Flows != 1 ||
+		st.CellUp != 2 || st.CellDown != 7 || st.Refused != 1 {
+		t.Fatalf("stats %+v", st)
 	}
 }

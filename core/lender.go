@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net"
 	"sort"
@@ -334,6 +335,51 @@ func (l *Lender) Stats() string {
 		fmt.Fprintf(&sb, "refused %d hellos with the wrong team key\n", l.badToken)
 	}
 	return sb.String()
+}
+
+// LenderStats is what StatsJson reports. Up is what the borrowing devices
+// sent out through this phone, down what came back to them.
+type LenderStats struct {
+	Addr     string   `json:"addr"`
+	Name     string   `json:"name"`
+	Uplinks  int      `json:"uplinks"` // bit 0 cellular, bit 1 Wi-Fi, as offered now
+	Devices  []string `json:"devices"`
+	Flows    int      `json:"flows"`
+	CellUp   uint64   `json:"cellUp"`
+	CellDown uint64   `json:"cellDown"`
+	WifiUp   uint64   `json:"wifiUp"`
+	WifiDown uint64   `json:"wifiDown"`
+	Refused  uint64   `json:"refused"` // hellos with the wrong team key
+}
+
+// StatsJson is Stats as JSON (LenderStats), for apps that draw their own screen.
+func (l *Lender) StatsJson() string {
+	up := l.uplinks()
+	l.mu.Lock()
+	s := LenderStats{
+		Addr:     l.ln.LocalAddr().String(),
+		Name:     l.name,
+		Uplinks:  up,
+		Devices:  []string{},
+		Flows:    len(l.peers),
+		CellUp:   l.upB[LendCell],
+		CellDown: l.downB[LendCell],
+		WifiUp:   l.upB[LendWiFi],
+		WifiDown: l.downB[LendWiFi],
+		Refused:  l.badToken,
+	}
+	seen := map[string]bool{}
+	for _, p := range l.peers {
+		ip := p.client.IP.String()
+		if !seen[ip] {
+			seen[ip] = true
+			s.Devices = append(s.Devices, ip)
+		}
+	}
+	l.mu.Unlock()
+	sort.Strings(s.Devices)
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 func (l *Lender) Close() {
