@@ -11,20 +11,22 @@ struct MoreView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("1.1.1.1, 1.0.0.1", text: $dnsText)
+                    Toggle("DNS boost: ask on every line at once", isOn: engine.dnsBoost)
+                    TextField("1.1.1.1, 8.8.8.8, …", text: $dnsText, axis: .vertical)
                         .keyboardType(.numbersAndPunctuation)
                         .autocorrectionDisabled(true)
                         .onSubmit(saveDNS)
+                    Button("Save servers", action: saveDNS)
+                        .disabled(dnsText == store.config.engine.dns.joined(separator: ", "))
                     Menu("Use a preset") {
-                        Button("Cloudflare (1.1.1.1)") { setDNS(["1.1.1.1", "1.0.0.1"]) }
-                        Button("Google (8.8.8.8)") { setDNS(["8.8.8.8", "8.8.4.4"]) }
-                        Button("Quad9 (9.9.9.9)") { setDNS(["9.9.9.9", "149.112.112.112"]) }
-                        Button("Cloudflare, blocks malware (1.1.1.2)") { setDNS(["1.1.1.2", "1.0.0.2"]) }
+                        ForEach(DNSPreset.allCases) { p in
+                            Button(p.title) { setDNS(p.servers) }
+                        }
                     }
                 } header: {
                     Text("DNS")
                 } footer: {
-                    Text("Which servers look up website names while you're connected. Lookups travel through the exit server, so your carrier can't see them.")
+                    Text("DNS boost sends each lookup out on every line at the same time and uses whichever answer comes back first, so one slow line never slows down opening a page. List up to 8 servers, fastest first; the rest are backups the phone moves to if one is slow or down. Lookups travel through the exit server, so your carrier can't see them.")
                 }
 
                 Section {
@@ -77,7 +79,7 @@ struct MoreView: View {
                 var a4 = in_addr(), a6 = in6_addr()
                 return inet_pton(AF_INET, s, &a4) == 1 || inet_pton(AF_INET6, s, &a6) == 1
             }
-        if !list.isEmpty { store.config.engine.dns = list }
+        if !list.isEmpty { store.config.engine.dns = Array(list.prefix(8)) }
         dnsText = store.config.engine.dns.joined(separator: ", ")
     }
 
