@@ -1,0 +1,142 @@
+import SwiftUI
+import UIKit
+
+struct LinesView: View {
+    @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
+    @State private var newPeer = ""
+
+    private var lines: Binding<LinesConfig> { $store.config.lines }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(isOn: lines.wifi) { Label("Wi-Fi", systemImage: "wifi") }
+                    Toggle(isOn: lines.cellular) { Label("Cellular", systemImage: "antenna.radiowaves.left.and.right") }
+                } header: {
+                    Text("This device's lines")
+                } footer: {
+                    Text("Each line you leave on becomes a lane. When this device is on the S26 hotspot, Wi-Fi is the S26's connection. In Money mode cellular waits as backup.")
+                }
+
+                Section {
+                    Toggle(isOn: lines.borrow) {
+                        Label("Use lines my other devices share", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    FoundDevices()
+                    ForEach(store.config.lines.peers, id: \.self) { p in
+                        Label(p, systemImage: "number")
+                    }
+                    .onDelete { store.config.lines.peers.remove(atOffsets: $0) }
+                    HStack {
+                        TextField("Add an address, e.g. 192.168.42.1", text: $newPeer)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled(true)
+                        Button("Add") {
+                            let t = newPeer.trimmingCharacters(in: .whitespaces)
+                            if !t.isEmpty && !store.config.lines.peers.contains(t) { store.config.lines.peers.append(t) }
+                            newPeer = ""
+                        }
+                        .disabled(newPeer.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                } header: {
+                    Text("Borrow lines")
+                } footer: {
+                    Text("Bondtun looks on your Wi-Fi network for devices that share their lines (the S26 with Bondtun Share, another iPhone with sharing on) and adds each of their lines as an extra lane. Only devices with the same team key are used. If one isn't found, add its address.")
+                }
+
+                Section {
+                    Toggle(isOn: lines.share) {
+                        Label("Share this device's cellular", systemImage: "square.and.arrow.up.on.square")
+                    }
+                    if let s = tunnel.snapshot?.extras?.sharing {
+                        SharingStatus(s: s)
+                    }
+                } header: {
+                    Text("Share")
+                } footer: {
+                    Text("Lets your other devices on the same Wi-Fi (like the iPad) use this phone's cellular as one of their lanes, while Bondtun is connected here.")
+                }
+
+                Section {
+                    HStack {
+                        TextField("Team key", text: lines.teamKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                            .font(.body.monospaced())
+                        Button {
+                            UIPasteboard.general.string = store.config.lines.teamKey
+                        } label: { Image(systemName: "doc.on.doc") }
+                            .buttonStyle(.borderless)
+                            .disabled(store.config.lines.teamKey.isEmpty)
+                    }
+                    Button("Make a new team key") {
+                        store.config.lines.teamKey = Self.newKey()
+                    }
+                    TextField("This device's name", text: lines.deviceName)
+                } header: {
+                    Text("Team")
+                } footer: {
+                    Text("Use the same team key on every device and in Bondtun Share on the S26. It keeps strangers on the same Wi-Fi from using your lines. The name is what your other devices see.")
+                }
+            }
+            .navigationTitle("Lines")
+        }
+    }
+
+    static func newKey() -> String {
+        let chars = Array("abcdefghjkmnpqrstuvwxyz23456789")
+        return String((0..<16).map { _ in chars.randomElement()! })
+    }
+}
+
+private struct FoundDevices: View {
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        let lenders = tunnel.snapshot?.extras?.lenders ?? []
+        if !tunnel.isRunning {
+            Text("Connect to look for devices.").font(.footnote).foregroundColor(.secondary)
+        } else if lenders.isEmpty {
+            HStack {
+                ProgressView()
+                Text("Looking for devices on this Wi-Fi…").font(.footnote).foregroundColor(.secondary)
+            }
+        }
+        ForEach(lenders, id: \.address) { l in
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Image(systemName: "iphone.radiowaves.left.and.right").foregroundColor(.btAccent)
+                    Text(l.name).font(.body.weight(.medium))
+                    Spacer()
+                    if l.refusedKey {
+                        Pill(text: "Different team key", color: .btBad)
+                    } else {
+                        Pill(text: "\(l.linesInUse) in use", color: l.linesInUse > 0 ? .btGood : .secondary)
+                    }
+                }
+                Text("\(l.address) · shares \(l.lines.isEmpty ? "nothing right now" : l.lines.joined(separator: " + "))")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+        }
+    }
+}
+
+private struct SharingStatus: View {
+    let s: SharingSnapshot
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Pill(text: s.on ? "On" : "Starting", color: s.on ? .btGood : .secondary)
+                Pill(text: s.cellularReady ? "Cellular ready" : "No cellular", color: s.cellularReady ? .btGood : .btWarn)
+            }
+            Text("\(s.devices) device(s) connected · \(s.upBytes / 1_000_000) MB sent · \(s.downBytes / 1_000_000) MB received")
+                .font(.caption).foregroundColor(.secondary)
+            if s.refusedKeys > 0 {
+                Text("Turned away \(s.refusedKeys) request(s) with a different team key.")
+                    .font(.caption).foregroundColor(.btWarn)
+            }
+        }
+    }
+}

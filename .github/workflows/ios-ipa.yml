@@ -1,27 +1,30 @@
 name: iOS → build, sign, TestFlight
 
+# Every push compiles the app (so a branch can be checked before merging);
+# only main is signed and sent to TestFlight.
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    paths-ignore: ['android/**', 'docs/**', '**.md']
 
 jobs:
   ipa:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 90
     env:
       TEAM_ID: ${{ secrets.TEAM_ID }}
       APP_ID: ${{ secrets.APP_ID || 'com.faxe.bonding' }}
       HAS_SIGNING: ${{ secrets.P12_B64 != '' && secrets.PROFILE_APP_B64 != '' && secrets.PROFILE_TUNNEL_B64 != '' }}
       HAS_UPLOAD: ${{ secrets.APPLE_ID != '' && secrets.APP_SPECIFIC_PASSWORD != '' }}
-      BUNDLE_PREFIX: com.faxe
+      RELEASE: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
 
-      # TestFlight only accepts build numbers above the last upload; the
-      # mqvpn builds used 1000+, so Bondtun builds start at 2000+.
-      - name: Build number
-        run: echo "BUILD_NUMBER=$((2000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      # TestFlight only accepts build numbers above the last upload.
+      - name: Build number + engine pin
+        run: |
+          echo "BUILD_NUMBER=$((2000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          cat engine.lock >> "$GITHUB_ENV"
 
       - name: Use newest Xcode (App Store needs the iOS 26 SDK or later)
         run: |
@@ -30,50 +33,69 @@ jobs:
           sudo xcode-select -s "$X"
           xcodebuild -version
 
-      - uses: actions/setup-go@v5
+      - name: Get the engine source (mqvpn, pinned)
+        uses: actions/checkout@v4
         with:
-          go-version: stable
-          cache: false
+          repository: mp0rta/mqvpn
+          ref: ${{ env.MQVPN_REF }}
+          path: engine/mqvpn
+          submodules: recursive
 
-      - name: Build Go core → Bondcore.xcframework
+      - name: Cache engine builds (BoringSSL + xquic)
+        uses: actions/cache@v4
+        with:
+          path: |
+            engine/mqvpn/third_party/xquic/third_party/boringssl/build-ios
+            engine/mqvpn/third_party/xquic/build-ios
+          key: engine-ios-${{ env.MQVPN_REF }}-v1
+
+      - name: Build the engine for iOS (libmqvpn + xquic + lwIP + BoringSSL)
         run: |
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
-          go get golang.org/x/mobile/bind@latest
-          gomobile init
-          gomobile bind -target=ios -iosversion=16.0 -o ios/Frameworks/Bondcore.xcframework ./mobile
+          which ninja || brew install ninja
+          cd engine/mqvpn && ./ios/build-ios.sh all
+          ls -la ios/build
 
       - name: Generate Xcode project
         run: |
           brew install xcodegen
           cd ios && xcodegen generate
 
-      - name: Build app (no signing)
+      - name: Compile app + tunnel (unsigned)
         run: |
+          set +e
           cd ios
           xcodebuild build \
             -project Bondtun.xcodeproj -scheme Bondtun -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO | tee "$RUNNER_TEMP/build.log" | grep -E "error:|BUILD" || true
-          grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log" || { grep -B2 -A6 "error:" "$RUNNER_TEMP/build.log" | head -120; exit 1; }
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$RUNNER_TEMP/build.log" 2>&1
+          if grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log"; then
+            echo "::notice::Bondtun compiles cleanly"
+            exit 0
+          fi
+          # Each compiler error becomes an annotation (readable without logs).
+          grep -E "^/.*:[0-9]+:[0-9]+: error: " "$RUNNER_TEMP/build.log" | sort -u | head -60 | while IFS= read -r line; do
+            f=$(echo "$line" | cut -d: -f1); l=$(echo "$line" | cut -d: -f2); c=$(echo "$line" | cut -d: -f3)
+            m=$(echo "$line" | sed -E 's/^[^:]*:[0-9]+:[0-9]+: error: //')
+            rel=${f#"$GITHUB_WORKSPACE/"}
+            echo "::error file=$rel,line=$l,col=$c::$m"
+          done
+          grep -E "error:|ld: |Undefined symbol" "$RUNNER_TEMP/build.log" | grep -v "^/.*:[0-9]*:[0-9]*: error: " | sort -u | head -20 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          tail -40 "$RUNNER_TEMP/build.log"
+          exit 1
 
-      - name: Embed VPN entitlements + package IPA
+      - name: Package IPA
+        if: env.RELEASE == 'true'
         run: |
           APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Bondtun.app"
           EXT="$APP/PlugIns/BondtunTunnel.appex"
           test -d "$EXT" || { echo "::error::tunnel extension missing from app"; ls -R "$APP" | head -50; exit 1; }
-          # Ad-hoc signature only to carry the entitlements; your signer replaces it.
-          codesign -f -s - --entitlements ios/Tunnel/BondtunTunnel.entitlements "$EXT"
-          codesign -f -s - --entitlements ios/App/Bondtun.entitlements "$APP"
-          codesign -d --entitlements - "$EXT" 2>/dev/null | grep -q packet-tunnel-provider || { echo "::error::entitlement not embedded"; exit 1; }
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
-          cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/Bondtun.ipa" Payload
-          ls -la "$GITHUB_WORKSPACE/Bondtun.ipa"
-          echo "::notice::IPA ready: app $APP_ID + extension $APP_ID.tunnel (packet-tunnel-provider entitlement embedded)"
 
       - name: Sign app + VPN extension (your certificate + both profiles)
-        if: env.HAS_SIGNING == 'true'
+        if: env.RELEASE == 'true' && env.HAS_SIGNING == 'true'
         env:
           P12_B64: ${{ secrets.P12_B64 }}
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
@@ -95,32 +117,33 @@ jobs:
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           IDENT=$(security find-identity -v -p codesigning "$KC" | awk 'NR==1{print $2}')
           [ -n "$IDENT" ] || { echo "::error::No signing identity in the p12 (wrong password?)"; exit 1; }
-          security find-identity -v -p codesigning "$KC"
 
-          # Entitlements: only what Bondtun needs, taken from each profile
+          # Entitlements from each profile, plus the keychain group the app and
+          # the tunnel share to hand over the server key.
           mkent() {
             security cms -D -i "$1" > "$W/p.plist"
-            python3 - "$W/p.plist" "$2" "$3" <<'PYEOF'
+            python3 - "$W/p.plist" "$2" "$3" "$APP_ID" <<'PYEOF'
           import plistlib, sys
           prof = plistlib.load(open(sys.argv[1], 'rb'))
           ent = prof['Entitlements']
-          want = sys.argv[3]
+          want, base = sys.argv[3], sys.argv[4]
           appid = ent['application-identifier']
           if not appid.endswith('.' + want):
               sys.exit(f"profile is for {appid}, expected *.{want}")
-          ne = ent.get('com.apple.developer.networking.networkextension', [])
-          if 'packet-tunnel-provider' not in ne:
+          if 'packet-tunnel-provider' not in ent.get('com.apple.developer.networking.networkextension', []):
               sys.exit(f"profile for {want} lacks Network Extensions / packet-tunnel-provider")
+          team = ent['com.apple.developer.team-identifier']
           out = {
               'application-identifier': appid,
-              'com.apple.developer.team-identifier': ent['com.apple.developer.team-identifier'],
+              'com.apple.developer.team-identifier': team,
               'com.apple.developer.networking.networkextension': ['packet-tunnel-provider'],
+              'keychain-access-groups': [f"{team}.{base}"],
               'get-task-allow': ent.get('get-task-allow', False),
           }
           if ent.get('beta-reports-active'):
-              out['beta-reports-active'] = True   # TestFlight flag from App Store profiles
+              out['beta-reports-active'] = True
           plistlib.dump(out, open(sys.argv[2], 'wb'))
-          print(want, '->', prof['Name'], '| devices:', len(prof.get('ProvisionedDevices', [])), '| get-task-allow:', out['get-task-allow'])
+          print(want, '->', prof['Name'], '| keychain group', out['keychain-access-groups'][0])
           PYEOF
           }
           mkent "$W/app.mobileprovision" "$W/app.ent" "$APP_ID"
@@ -131,40 +154,34 @@ jobs:
           cp "$W/tunnel.mobileprovision" "$EXT/embedded.mobileprovision"
           cp "$W/app.mobileprovision" "$APP/embedded.mobileprovision"
           rm -rf "$EXT/_CodeSignature" "$APP/_CodeSignature"
+          find "$APP" \( -name "*.dylib" -o -name "*.framework" \) | while read -r f; do
+            codesign -f -s "$IDENT" --keychain "$KC" "$f"; done
           codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/tunnel.ent" "$EXT"
           codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/app.ent" "$APP"
           codesign --verify --deep --strict "$APP"
-          codesign -d --entitlements - "$EXT" | grep -q packet-tunnel-provider
 
           rm -f "$GITHUB_WORKSPACE/Bondtun-signed.ipa"
           cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/Bondtun-signed.ipa" Payload
-          echo "::notice::Signed IPA ready (app + VPN extension each with its own profile)"
+          echo "::notice::Signed IPA ready (build $BUILD_NUMBER)"
 
       - name: Upload to TestFlight
-        if: env.HAS_SIGNING == 'true' && env.HAS_UPLOAD == 'true'
+        if: env.RELEASE == 'true' && env.HAS_SIGNING == 'true' && env.HAS_UPLOAD == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APP_SPECIFIC_PASSWORD: ${{ secrets.APP_SPECIFIC_PASSWORD }}
         run: |
-          # App Store profiles carry no device list; Development/Ad Hoc ones can't go to TestFlight.
           security cms -D -i "$RUNNER_TEMP/sign/app.mobileprovision" > "$RUNNER_TEMP/sign/check.plist"
           if /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$RUNNER_TEMP/sign/check.plist" >/dev/null 2>&1; then
-            echo "::warning::These are Development/Ad Hoc profiles - TestFlight needs App Store Connect profiles. Skipping upload; the signed IPA is still in the artifacts."
+            echo "::warning::Development/Ad Hoc profiles can't go to TestFlight. Skipping upload."
             exit 0
           fi
           xcrun altool --upload-app -t ios -f "$GITHUB_WORKSPACE/Bondtun-signed.ipa" \
             -u "$APPLE_ID" -p "$APP_SPECIFIC_PASSWORD" --output-format normal
-          echo "::notice::Uploaded build $BUILD_NUMBER - it shows up in TestFlight after Apple processes it (usually 5-15 min)."
+          echo "::notice::Uploaded Bondtun 4.0 build $BUILD_NUMBER - TestFlight shows it in ~15 min."
 
       - uses: actions/upload-artifact@v4
-        if: env.HAS_SIGNING == 'true'
+        if: env.RELEASE == 'true' && env.HAS_SIGNING == 'true'
         with:
           name: bondtun-signed
           path: Bondtun-signed.ipa
-          retention-days: 30
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bondtun-ipa
-          path: Bondtun.ipa
           retention-days: 30

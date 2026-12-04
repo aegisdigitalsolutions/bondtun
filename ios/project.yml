@@ -1,3 +1,6 @@
+# Bondtun 4: Surge-style app + the mqvpn multipath engine + Bondtun line sharing.
+# The engine (libmqvpn + xquic + lwIP + BoringSSL) is built by CI from the
+# pinned mqvpn commit in ../engine.lock into ../engine/mqvpn/ios/build.
 name: Bondtun
 options:
   deploymentTarget:
@@ -7,15 +10,19 @@ settings:
   base:
     DEVELOPMENT_TEAM: ${TEAM_ID}
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "3.0"
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "4.0"
     CURRENT_PROJECT_VERSION: ${BUILD_NUMBER}
-    SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
   Bondtun:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      # Settings and snapshot types shared with the extension (pure Swift).
+      - path: Shared
+        excludes: ["*.c", "*.h"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${APP_ID}
@@ -24,10 +31,14 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Bondtun
-        ITSAppUsesNonExemptEncryption: false
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Bondtun finds your other devices on this Wi-Fi so they can share their lines.
+        CFBundleURLTypes:
+          - CFBundleURLName: bondtun.links
+            CFBundleURLSchemes: [mqvpn]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:
@@ -40,6 +51,8 @@ targets:
       properties:
         com.apple.developer.networking.networkextension:
           - packet-tunnel-provider
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)${APP_ID}
     dependencies:
       - target: BondtunTunnel
       - sdk: NetworkExtension.framework
@@ -47,17 +60,25 @@ targets:
   BondtunTunnel:
     type: app-extension
     platform: iOS
-    sources: [Tunnel]
+    sources:
+      - Tunnel
+      - Shared
+      - path: ../relay
+        excludes: ["test/**"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${APP_ID}.tunnel
-        OTHER_LDFLAGS: -lresolv
+        SWIFT_OBJC_BRIDGING_HEADER: Tunnel/BridgingHeader.h
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../engine/mqvpn/ios/build
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../engine/mqvpn/include $(SRCROOT)/../engine/mqvpn/src $(SRCROOT)/Shared $(SRCROOT)/../relay
+        OTHER_LDFLAGS: -lmqvpn -llwip_core -lxquic-static -lssl -lcrypto -lc++
     info:
       path: Tunnel/Info.plist
       properties:
         CFBundleDisplayName: Bondtun Tunnel
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSLocalNetworkUsageDescription: Bondtun finds your other devices on this Wi-Fi so they can share their lines.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
@@ -66,7 +87,7 @@ targets:
       properties:
         com.apple.developer.networking.networkextension:
           - packet-tunnel-provider
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)${APP_ID}
     dependencies:
-      - framework: Frameworks/Bondcore.xcframework
-        embed: false
       - sdk: NetworkExtension.framework
