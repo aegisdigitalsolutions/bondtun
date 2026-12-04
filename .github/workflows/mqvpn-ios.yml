@@ -5,11 +5,9 @@ name: mqvpn engine → build, sign, TestFlight
 # with your certificate + profiles, and uploads it to TestFlight. It replaces
 # the Bondtun app in TestFlight (same app IDs, so no new Apple setup).
 
+# Parked: Bondtun is the app. This only runs if started by hand.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/mqvpn-ios.yml']
 
 env:
   MQVPN_REF: fa52f5b6b6272249bd0b6b818f6493c43ee32c45   # pinned upstream commit

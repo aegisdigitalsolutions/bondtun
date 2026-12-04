@@ -15,9 +15,13 @@ jobs:
       HAS_SIGNING: ${{ secrets.P12_B64 != '' && secrets.PROFILE_APP_B64 != '' && secrets.PROFILE_TUNNEL_B64 != '' }}
       HAS_UPLOAD: ${{ secrets.APPLE_ID != '' && secrets.APP_SPECIFIC_PASSWORD != '' }}
       BUNDLE_PREFIX: com.faxe
-      BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+
+      # TestFlight only accepts build numbers above the last upload; the
+      # mqvpn builds used 1000+, so Bondtun builds start at 2000+.
+      - name: Build number
+        run: echo "BUILD_NUMBER=$((2000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
       - name: Use newest Xcode (App Store needs the iOS 26 SDK or later)
         run: |
