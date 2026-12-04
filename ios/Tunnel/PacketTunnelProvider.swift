@@ -23,16 +23,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var config: [String: Any] = [:]
     private let pathQueue = DispatchQueue(label: "bondtun.paths")
     private var pathErrors: [String: String] = [:]
-    private var exitName = ""
-
-    /// "17.0.0.0/8" -> route
-    static func route(_ cidr: String) -> NEIPv4Route? {
-        let parts = cidr.trimmingCharacters(in: .whitespaces).split(separator: "/")
-        guard parts.count == 2, let bits = Int(parts[1]), bits >= 0, bits <= 32 else { return nil }
-        let mask: UInt32 = bits == 0 ? 0 : ~UInt32(0) << UInt32(32 - bits)
-        let m = "\(mask >> 24 & 255).\(mask >> 16 & 255).\(mask >> 8 & 255).\(mask & 255)"
-        return NEIPv4Route(destinationAddress: String(parts[0]), subnetMask: m)
-    }
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         guard let proto = protocolConfiguration as? NETunnelProviderProtocol,
@@ -42,35 +32,18 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         config = cfg
-        let text = cfg["configText"] as? String ?? ""
-        var perr: NSError?
-        guard let conf = MobileParseConfig(text, cfg["profile"] as? String ?? "", cfg["exit"] as? String ?? "", &perr) else {
-            completionHandler(failure("Config: " + (perr?.localizedDescription ?? "could not read it")))
-            return
-        }
-        let server = conf.exitAddr()
-        let psk = conf.exitKey()
-        if server.isEmpty || psk.isEmpty || psk == "PASTE-KEY-HERE" {
-            completionHandler(failure("Config: add your exit under [Exit] as  name = ip:port, key"))
-            return
-        }
-        exitName = conf.exitName()
+        let server = (cfg["server"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        let psk = (cfg["psk"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         let tunIP = cfg["tunIP"] as? String ?? "10.77.0.2"
         let host = server.split(separator: ":").first.map(String.init) ?? server
 
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: host)
         let v4 = NEIPv4Settings(addresses: [tunIP], subnetMasks: ["255.255.255.0"])
         v4.includedRoutes = [NEIPv4Route.default()]
-        var excluded = [
+        v4.excludedRoutes = [
             NEIPv4Route(destinationAddress: "192.168.0.0", subnetMask: "255.255.0.0"),
             NEIPv4Route(destinationAddress: "172.16.0.0", subnetMask: "255.240.0.0"),
         ]
-        // DIRECT rules, plus Apple's 17.0.0.0/8 under Money (Apple Pay / Wallet /
-        // iCloud stay off the datacenter address).
-        for cidr in conf.directCIDRs().split(separator: ",") {
-            if let r = Self.route(String(cidr)) { excluded.append(r) }
-        }
-        v4.excludedRoutes = excluded
         settings.ipv4Settings = v4
         // Capture IPv6 and drop it, so nothing leaks around the tunnel; apps fall back to IPv4.
         let v6 = NEIPv6Settings(addresses: ["fd77::2"], networkPrefixLengths: [64])
@@ -93,15 +66,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(err ?? self.failure("Could not start the bond."))
                 return
             }
-            do {
-                try t.setConfig(text, profile: conf.profile())
-            } catch {
-                t.close()
-                completionHandler(self.failure("Config: " + error.localizedDescription))
-                return
-            }
             self.writer = w
             self.tunnel = t
+            t.setMode(self.config["mode"] as? Int ?? 2)
             t.setPathBackup("cell", backup: (self.config["cellRole"] as? String) == "backup")
             self.pathQueue.async { self.ensurePaths() }
             self.startTimer()
@@ -183,15 +150,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         pathQueue.async { [weak self] in
             guard let self = self else { completionHandler?(nil); return }
-            if String(data: messageData, encoding: .utf8) == "json" {
-                guard let t = self.tunnel,
-                      var obj = (try? JSONSerialization.jsonObject(with: Data(t.statsJSON().utf8))) as? [String: Any]
-                else { completionHandler?(nil); return }
-                if !self.pathErrors.isEmpty { obj["errors"] = self.pathErrors }
-                obj["exit"] = self.exitName
-                completionHandler?(try? JSONSerialization.data(withJSONObject: obj))
-                return
-            }
             var text = self.tunnel?.stats() ?? "not connected"
             if text.isEmpty { text = "no paths attached yet\n" }
             for (k, v) in self.pathErrors.sorted(by: { $0.key < $1.key }) {

@@ -28,20 +28,7 @@ type Client struct {
 	mu      sync.Mutex
 	nextID  byte
 	closers []io.Closer
-
-	dns dnsCache
 }
-
-// SetConfig applies a parsed config: the profile's defaults and the rules
-// that pick how each connection is carried.
-func (cl *Client) SetConfig(c *Config) {
-	d := profiles[c.Profile]
-	cl.ep.SetMode(ModeLanes)
-	cl.ep.SetClassifier(func(pkt []byte) byte { return c.Policy(pkt, cl.dns.name) }, d.pol, d.copies)
-}
-
-// Snapshot returns live per-lane numbers.
-func (cl *Client) Snapshot() EndpointStat { return cl.ep.Snapshot() }
 
 // NewClient creates a client. server is "host:port" (IP preferred).
 func NewClient(psk, server string, sink PacketSink) (*Client, error) {
@@ -56,10 +43,7 @@ func NewClient(psk, server string, sink PacketSink) (*Client, error) {
 	var sb [8]byte
 	_, _ = rand.Read(sb[:])
 	cl := &Client{c: ci, server: ua, sink: sink}
-	cl.ep = NewEndpoint(ci, binary.BigEndian.Uint64(sb[:]), true, func(p []byte) {
-		cl.dns.sniff(p)
-		sink.WritePacket(p)
-	})
+	cl.ep = NewEndpoint(ci, binary.BigEndian.Uint64(sb[:]), true, func(p []byte) { sink.WritePacket(p) })
 	return cl, nil
 }
 
