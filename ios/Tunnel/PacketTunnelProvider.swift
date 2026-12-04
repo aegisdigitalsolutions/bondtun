@@ -65,9 +65,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let packetSize = PacketSizeSettings(providerConfiguration: providerConfig)
         let policy = PathPolicy(providerConfiguration: providerConfig)
         let bt = BondtunTunnelConfig(providerConfiguration: providerConfig)
-        guard policy.anyEnabled else {
+        // Bondtun: a device may bond only lines other devices share (e.g. the
+        // iPad using only the S26's lines, skipping the S26's own VPN).
+        guard policy.anyEnabled || (bt.borrowLines && bt.relayToken != nil) else {
             throw NSError(domain: "org.mqvpn.app", code: 13,
-                          userInfo: [NSLocalizedDescriptionKey: "no connection types enabled"])
+                          userInfo: [NSLocalizedDescriptionKey: "no lines turned on: turn on Wi-Fi or Cellular in Lines, or set a team key to use shared lines"])
         }
         guard let resolved = await Task.detached(priority: .userInitiated, operation: {
             resolveServer(server.host, server.port)
