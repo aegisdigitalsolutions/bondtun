@@ -3,6 +3,8 @@
 package com.faxe.bondtun.ui
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.InetAddresses
@@ -37,11 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.DnsPreset
 import com.faxe.bondtun.EngineConfig
+import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.PacketSize
 import com.mqvpn.sdk.core.MqvpnSdk
 
@@ -68,6 +72,8 @@ fun MoreScreen() {
     val engine = config.engine
     var newDns by remember { mutableStateOf("") }
     var showLicenses by remember { mutableStateOf(false) }
+    var showLog by remember { mutableStateOf(false) }
+    val log by EventLog.entries.collectAsState()
     val unrestricted =
         ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
@@ -182,6 +188,14 @@ fun MoreScreen() {
             )
         }
 
+        Panel(
+            "Log",
+            footer = "What Bondtun and the engine did since the app started. If something doesn't work, " +
+                "Copy and paste it to whoever is helping you. It never includes your server key.",
+        ) {
+            ActionRow("Show log", value = "${log.size} lines", onClick = { showLog = true })
+        }
+
         Panel("About") {
             ActionRow("Bondtun", value = appVersion(ctx))
             RowDivider()
@@ -189,6 +203,27 @@ fun MoreScreen() {
             RowDivider()
             ActionRow("Open-source licenses", value = "View", onClick = { showLicenses = true })
         }
+    }
+
+    if (showLog) {
+        val text = log.joinToString("\n").ifEmpty { "Nothing yet. Tap Connect on Home, then come back." }
+        AlertDialog(
+            onDismissRequest = { showLog = false },
+            title = { Text("Log") },
+            text = {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText("Bondtun log", text))
+                    showLog = false
+                }) { Text("Copy") }
+            },
+            dismissButton = { TextButton(onClick = { showLog = false }) { Text("Close") } },
+        )
     }
 
     if (showLicenses) {

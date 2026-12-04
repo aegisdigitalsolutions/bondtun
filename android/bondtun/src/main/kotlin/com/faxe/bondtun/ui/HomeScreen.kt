@@ -4,8 +4,10 @@ package com.faxe.bondtun.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -36,6 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.faxe.bondtun.ConfigStore
+import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.LaneLive
 import com.faxe.bondtun.Mode
 import com.faxe.bondtun.ShareService
@@ -70,19 +76,55 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
     val share by ShareService.state.collectAsState()
     val ctx = LocalContext.current
 
+    // Android's VPN prompt said no, or never opened (it refuses when another
+    // VPN app is set to Always-on). Shown until the next Connect.
+    var refused by remember { mutableStateOf(false) }
+
+    // One system dialog at a time, chained like the stock mqvpn app:
+    // notifications → VPN permission → connect.
     val askVpn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) Tunnel.connect()
+        if (r.resultCode == Activity.RESULT_OK) {
+            EventLog.add("VPN permission: granted")
+            Tunnel.connect()
+        } else {
+            EventLog.add("VPN permission: declined, or Android never opened the prompt (result ${r.resultCode})")
+            Tunnel.note(null)
+            refused = true
+        }
     }
-    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    fun askVpnThenConnect() {
+        val ask = Tunnel.permissionIntent()
+        if (ask == null) {
+            EventLog.add("VPN permission: already granted")
+            Tunnel.connect()
+            return
+        }
+        EventLog.add("VPN permission: asking Android")
+        Tunnel.note("Asking Android for permission to run the VPN…")
+        try {
+            askVpn.launch(ask)
+        } catch (e: Exception) {
+            EventLog.add("VPN permission: the prompt would not open: ${e.message}")
+            Tunnel.note(null)
+            refused = true
+        }
+    }
+
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        EventLog.add("Notifications: ${if (ok) "allowed" else "not allowed"}")
+        askVpnThenConnect()
+    }
 
     fun connect() {
+        refused = false
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            askVpnThenConnect()
         }
-        val ask = Tunnel.permissionIntent()
-        if (ask != null) askVpn.launch(ask) else Tunnel.connect()
     }
 
     val connected = state is MqvpnState.Connected
@@ -137,6 +179,18 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Warn) }
+        if (refused && !connected && !starting) {
+            Banner(
+                "Android didn't let Bondtun start a VPN. Usually another VPN app (L×Box, sing-box) is set to " +
+                    "Always-on: open VPN settings, tap the gear next to it, turn off Always-on VPN, then tap Connect.",
+                action = "VPN settings",
+                color = Bad,
+            ) {
+                runCatching {
+                    ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+        }
         if (state is MqvpnState.Error) {
             Text(
                 "Check the server in Location. If it keeps failing, run tools/exit-server.sh on the server.",
@@ -168,7 +222,7 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
         }
 
         // MARK: live numbers
-        if (connected || state is MqvpnState.Reconnecting) {
+        if (connected || state is MqvpnState.Reconnecting || state is MqvpnState.Connecting) {
             Panel("Right now") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     BigStat("Download", formatBps(live.downBps), Modifier.weight(1f))

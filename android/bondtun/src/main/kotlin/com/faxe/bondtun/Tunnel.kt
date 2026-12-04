@@ -79,6 +79,11 @@ object Tunnel {
         scope.launch { sample() }
     }
 
+    /** Set (or clear, with null) the note under the Connect button. */
+    fun note(text: String?) {
+        messageState.value = text
+    }
+
     /** Non-null: Android has to ask the user first (launch it, then call [connect]). */
     fun permissionIntent(): Intent? = manager.prepareVpn()
 
@@ -101,6 +106,7 @@ object Tunnel {
     }
 
     fun disconnect() {
+        EventLog.add("Disconnect tapped")
         messageState.value = null
         appliedState.value = null
         manager.disconnect()
@@ -129,17 +135,25 @@ object Tunnel {
         val before = ConfigStore.config.value
         val exit = before.currentExit
         if (exit == null) {
+            EventLog.add("Connect: no exit server yet")
             messageState.value = "Add your exit server in Location first."
             return
         }
-        messageState.value = null
+        messageState.value = "Starting the tunnel…"
         val resolved = if (before.mode == Mode.SECURITY) emptyList() else resolveDirect(before.directDomains())
         ConfigStore.update { it.copy(resolvedDirect = resolved) }
         val cfg = ConfigStore.config.value
+        EventLog.add(
+            "Connect: ${exit.host}:${exit.port}, ${cfg.mode.title} mode, " +
+                "Wi-Fi ${if (cfg.lines.wifi) "on" else "off"}, cellular ${if (cfg.lines.cellular) "on" else "off"}, " +
+                "${cfg.skipApps.size} apps skip, ${resolved.size} looked-up direct addresses",
+        )
         try {
             manager.connect(cfg.engineConfig(exit), BondtunVpnService::class.java)
             appliedState.value = settingsKey(cfg)
+            EventLog.add("Connect: tunnel service asked to start")
         } catch (e: Exception) {
+            EventLog.add("Connect: could not start the tunnel service: ${e.javaClass.simpleName}: ${e.message}")
             messageState.value = "Could not start: ${e.message ?: e.javaClass.simpleName}"
         }
     }
@@ -167,7 +181,7 @@ object Tunnel {
             val dt = (now - lastT).coerceAtLeast(1) / 1000.0
             lastT = now
             val st = manager.vpnState.value
-            if (st !is MqvpnState.Connected && st !is MqvpnState.Reconnecting) {
+            if (st !is MqvpnState.Connected && st !is MqvpnState.Reconnecting && st !is MqvpnState.Connecting) {
                 if (liveState.value != Live()) liveState.value = Live()
                 lastPaths = emptyMap()
                 lastRx = -1

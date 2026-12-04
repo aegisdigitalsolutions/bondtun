@@ -105,15 +105,18 @@ class ShareService : Service() {
                 )
                 lenderKey = key
                 status.value = status.value.copy(running = true, error = null)
+                EventLog.add("Sharing: listening on UDP $PORT as ${lines.deviceName.trim()}")
             } catch (e: Exception) {
                 lenderKey = null
                 status.value = status.value.copy(running = false, error = e.message ?: "could not start")
+                EventLog.add("Sharing: could not start: ${e.message}")
             }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        EventLog.add("Sharing: stopped")
         lender?.close()
         lender = null
         lenderKey = null

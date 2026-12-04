@@ -24,12 +24,22 @@ class BondtunVpnService : MqvpnVpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Foreground first, always: a service started with startForegroundService
+        // that stops before calling startForeground crashes the app.
+        Notifications.foreground(this, Notifications.TUNNEL_ID, notification("Connecting…"))
         // From the app, or (no extra) Android restarting an Always-on VPN with the last config.
         val config = resolveConfig(intent) ?: run {
+            EventLog.add("Tunnel service: started without settings, stopping")
+            Tunnel.note("The tunnel didn't get its settings. Tap Connect again.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        Notifications.foreground(this, Notifications.TUNNEL_ID, notification("Connecting…"))
+        EventLog.add(
+            // the SDK's (internal) MqvpnManager.EXTRA_CONFIG_JSON
+            if (intent?.hasExtra("mqvpn_config_json") == true) "Tunnel service: starting"
+            else "Tunnel service: restarted by Android with the last settings",
+        )
         startTunnel(config)
         return START_STICKY
     }
@@ -101,7 +111,17 @@ class BondtunVpnService : MqvpnVpnService() {
                 this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
             ),
         )
-        return b.establish() ?: throw IllegalStateException("VPN permission denied")
+        val tun = b.establish()
+        if (tun == null) {
+            EventLog.add("Tunnel: Android refused to create the VPN interface (VPN permission was taken away)")
+            throw IllegalStateException("VPN permission denied")
+        }
+        EventLog.add(
+            "Tunnel: interface up, ${info.assignedIp}/${info.prefix}, MTU ${info.mtu}, " +
+                "IPv6 ${if (info.hasV6) "yes" else "no"}, DNS ${config.dnsServers.joinToString()}, " +
+                "${if (strict) 0 else app.skipApps.size} apps skip",
+        )
+        return tun
     }
 
     private fun skip(b: Builder, pkg: String) {
@@ -113,6 +133,17 @@ class BondtunVpnService : MqvpnVpnService() {
     }
 
     override fun onVpnStateChanged(newState: MqvpnState) {
+        EventLog.add(
+            "State: " + when (newState) {
+                is MqvpnState.Connected ->
+                    "connected (server scheduler ${newState.tunnelInfo.serverScheduler ?: "default"})"
+                is MqvpnState.Reconnecting -> "reconnecting in ${newState.info.delaySec}s"
+                is MqvpnState.Error -> "error ${newState.error.javaClass.simpleName}: ${newState.error.message}"
+                is MqvpnState.Connecting -> "connecting"
+                else -> "off"
+            },
+        )
+        if (newState !is MqvpnState.Disconnected) Tunnel.note(null)
         when (newState) {
             is MqvpnState.Connected -> {
                 val app = ConfigStore.config.value
@@ -132,6 +163,7 @@ class BondtunVpnService : MqvpnVpnService() {
     }
 
     override fun onLog(level: Int, message: String) {
+        if (level >= 1) EventLog.add("engine: $message")
         when (level) {
             0 -> Log.d(TAG, message)
             1 -> Log.i(TAG, message)
