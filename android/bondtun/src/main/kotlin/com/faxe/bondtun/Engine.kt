@@ -83,9 +83,11 @@ fun AppConfig.engineConfig(exit: Exit): MqvpnConfig {
     val scheduler = when (mode) {
         Mode.SPEED, Mode.SECURITY -> MqvpnConfig.Scheduler.WLB
         Mode.CALLS -> {
+            // Every outgoing UDP packet is copied onto every line (an empty
+            // list means all UDP). Call audio rides on ports nobody can list
+            // ahead of time (SIP's RTP, WhatsApp, Teams), so copy them all.
             redundant = true
-            // no call ports listed = every UDP packet (DNS included) is copied
-            redundantPorts = if (ports.isEmpty()) emptyList() else copied
+            redundantPorts = emptyList()
             MqvpnConfig.Scheduler.MIN_RTT
         }
         Mode.MONEY -> MqvpnConfig.Scheduler.FAILOVER

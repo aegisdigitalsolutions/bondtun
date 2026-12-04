@@ -21,7 +21,8 @@ enum class Mode(val title: String, val summary: String) {
     ),
     CALLS(
         "Calls",
-        "Lowest delay. Call traffic is copied onto every line, so a line dropping out never drops the call.",
+        "Lowest delay. Everything your calls send (SIP, Wi-Fi calling apps, WhatsApp, video chat) is copied " +
+            "onto every line, so a line dropping out never drops the call.",
     ),
     MONEY(
         "Money",
@@ -65,8 +66,8 @@ enum class RuleKind(val title: String, val tag: String, val placeholder: String,
     ),
     PORT(
         "Port (calls)", "DST-PORT", "5060",
-        "A UDP port your calling app uses (SIP is usually 5060). Packets to it are copied onto every " +
-            "line so calls survive a line dropping. Up to 15 ports.",
+        "A UDP port to protect in Speed, Money and Security (SIP is usually 5060). Packets to it are " +
+            "copied onto every line. Calls mode already copies all call traffic. Up to 15 ports.",
     ),
 }
 
