@@ -22,6 +22,9 @@ android {
         // Same id and key as Bondtun Share, so this installs over it.
         applicationId = "com.faxe.bondrelay"
         minSdk = 29
+        // Stay below 37: from 37 on, line sharing over the hotspot/Wi-Fi needs
+        // the ACCESS_LOCAL_NETWORK runtime permission (Android 17 local
+        // network protection); below it, INTERNET grants it implicitly.
         targetSdk = 36
         versionCode = 1000 + ciRun
         versionName = "4.0.$ciRun"

@@ -74,7 +74,9 @@ fun MoreScreen() {
     Screen("More", "DNS, packet size, engine options and Android settings.") {
         Panel(
             "DNS",
-            footer = "Lookups are asked of these servers in order, through the tunnel. Up to 8.",
+            footer = "Lookups go through the tunnel to these servers, in order. Up to 8. If Android's " +
+                "Private DNS (Settings → Connections → More connection settings) is set to a hostname, " +
+                "Android uses that instead; set it to Off to use this list.",
         ) {
             engine.dns.forEachIndexed { i, server ->
                 if (i > 0) RowDivider()
