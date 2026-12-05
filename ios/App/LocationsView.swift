@@ -9,6 +9,12 @@ struct LocationsView: View {
     @State private var adding = false
     @State private var pasteError: String?
     @State private var pasteNote: String?
+    // Countries (VPN provider)
+    @State private var providerStatus: ServerAgent.Status?
+    @State private var signingIn = false
+    @State private var confirmSignOut = false
+    @State private var providerWorking = false
+    @State private var providerNote: String?
 
     var body: some View {
         List {
@@ -34,7 +40,7 @@ struct LocationsView: View {
                 Text("Your traffic leaves the internet from the location you pick, so websites see that server's address. Tap one to use it. Locations are part of the profile in use ([Location]).")
             }
 
-            ProviderSection()
+            countriesSection
 
             Section {
                 Button {
@@ -75,6 +81,85 @@ struct LocationsView: View {
                     store.config.upsert(saved)
                 }
             }
+        }
+        .sheet(isPresented: $signingIn) {
+            NavigationStack {
+                ProviderSignInSheet(agent: agent) { message in
+                    providerNote = message
+                    Task { await refreshProvider() }
+                }
+            }
+        }
+        .confirmationDialog("Sign out of \(providerStatus?.provider?.name ?? "the provider")?",
+                            isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign out and remove its countries", role: .destructive) { Task { await signOut() } }
+        }
+        .task(id: agent?.host) { await refreshProvider() }
+    }
+
+    // MARK: Countries through a VPN provider
+
+    /// bondtun-agent on your server: reachable only through the tunnel, and
+    /// only from your direct location (signing in restarts the countries).
+    private var agent: ServerAgent? {
+        guard tunnel.isRunning, let exit = store.config.currentExit, exit.relayed != true,
+              let ip = tunnel.snapshot?.tunnel?.assignedIp,
+              let gw = ServerAgent.gateway(forAssigned: ip) else { return nil }
+        return ServerAgent(host: gw, key: exit.key)
+    }
+
+    @ViewBuilder private var countriesSection: some View {
+        Section {
+            if let p = providerStatus?.provider {
+                HStack {
+                    Label(p.name, systemImage: "person.badge.key")
+                    Spacer()
+                    Text("\(providerStatus?.locations.count ?? 0) countries").foregroundColor(.secondary)
+                }
+                Button("Add its countries to this profile") {
+                    if let st = providerStatus { providerNote = "\(Countries.add(st, to: store)) countries in Location." }
+                }
+                Button("Sign out of \(p.name)", role: .destructive) { confirmSignOut = true }
+                    .disabled(agent == nil || providerWorking)
+            }
+            Button {
+                signingIn = true
+            } label: {
+                Label(providerStatus?.provider == nil ? "Sign in to a VPN provider" : "Change provider",
+                      systemImage: "key")
+            }
+            .disabled(agent == nil || providerWorking)
+            if providerWorking { ProgressView() }
+            if let providerNote { Text(providerNote).font(.footnote).foregroundColor(.secondary) }
+        } header: {
+            Text("Countries")
+        } footer: {
+            if !tunnel.isRunning {
+                Text("Connect first: your phone reaches your server's agent through the tunnel.")
+            } else if store.config.currentExit?.relayed == true {
+                Text("Switch to your direct location (not a country) to sign in or out.")
+            } else {
+                Text("Your phones keep bonding to your server; the server carries the traffic on through the provider in the country you pick.")
+            }
+        }
+    }
+
+    private func refreshProvider() async {
+        guard let agent else { return }
+        providerStatus = try? await agent.status()
+    }
+
+    private func signOut() async {
+        guard let agent, let base = store.config.currentExit else { return }
+        providerWorking = true
+        defer { providerWorking = false }
+        do {
+            try await agent.signOut()
+            store.config.exits.removeAll { $0.host == base.host && $0.relayed == true }
+            providerStatus = nil
+            providerNote = "Signed out; its countries were removed."
+        } catch {
+            providerNote = error.localizedDescription
         }
     }
 
@@ -259,93 +344,7 @@ struct ExitEditor: View {
 
 // MARK: - Countries through a VPN provider
 
-/// Countries set up on your server by bondtun-agent from a VPN provider's
-/// files and login (tools/bondtun-agent.py, installed by exit-server.sh).
-private struct ProviderSection: View {
-    @EnvironmentObject var store: ConfigStore
-    @EnvironmentObject var tunnel: TunnelService
-    @State private var status: ServerAgent.Status?
-    @State private var signingIn = false
-    @State private var confirmSignOut = false
-    @State private var working = false
-    @State private var note: String?
-
-    /// Reachable only through the tunnel, and only from your direct location:
-    /// signing in restarts the country locations themselves.
-    private var agent: ServerAgent? {
-        guard tunnel.isRunning, let exit = store.config.currentExit, exit.relayed != true,
-              let ip = tunnel.snapshot?.tunnel?.assignedIp,
-              let gw = ServerAgent.gateway(forAssigned: ip) else { return nil }
-        return ServerAgent(host: gw, key: exit.key)
-    }
-
-    var body: some View {
-        Section {
-            if let p = status?.provider {
-                HStack {
-                    Label(p.name, systemImage: "person.badge.key")
-                    Spacer()
-                    Text("\(status?.locations.count ?? 0) countries").foregroundColor(.secondary)
-                }
-                Button("Add its countries to this profile") {
-                    if let s = status { note = "\(Self.add(s, to: store)) countries in Location." }
-                }
-                Button("Sign out of \(p.name)", role: .destructive) { confirmSignOut = true }
-                    .disabled(agent == nil || working)
-            }
-            Button {
-                signingIn = true
-            } label: {
-                Label(status?.provider == nil ? "Sign in to a VPN provider" : "Change provider", systemImage: "key")
-            }
-            .disabled(agent == nil || working)
-            if working { ProgressView() }
-            if let note { Text(note).font(.footnote).foregroundColor(.secondary) }
-        } header: {
-            Text("Countries")
-        } footer: {
-            if !tunnel.isRunning {
-                Text("Connect first: your phone reaches your server's agent through the tunnel.")
-            } else if store.config.currentExit?.relayed == true {
-                Text("Switch to your direct location (not a country) to sign in or out.")
-            } else {
-                Text("Your phones keep bonding to your server; the server carries the traffic on through the provider in the country you pick.")
-            }
-        }
-        .task(id: agent?.host) { await refresh() }
-        .sheet(isPresented: $signingIn) {
-            NavigationStack {
-                ProviderSignInSheet(agent: agent) { message in
-                    note = message
-                    Task { await refresh() }
-                }
-            }
-        }
-        .confirmationDialog("Sign out of \(status?.provider?.name ?? "the provider")?", isPresented: $confirmSignOut,
-                            titleVisibility: .visible) {
-            Button("Sign out and remove its countries", role: .destructive) { Task { await signOut() } }
-        }
-    }
-
-    private func refresh() async {
-        guard let agent else { return }
-        status = try? await agent.status()
-    }
-
-    private func signOut() async {
-        guard let agent, let base = store.config.currentExit else { return }
-        working = true
-        defer { working = false }
-        do {
-            try await agent.signOut()
-            store.config.exits.removeAll { $0.host == base.host && $0.relayed == true }
-            status = nil
-            note = "Signed out; its countries were removed."
-        } catch {
-            note = error.localizedDescription
-        }
-    }
-
+enum Countries {
     /// Adds (or refreshes) the server's countries as locations; returns how many.
     @MainActor
     static func add(_ s: ServerAgent.Status, to store: ConfigStore) -> Int {
@@ -368,6 +367,7 @@ private struct ProviderSignInSheet: View {
     @State private var name = "Proton VPN"
     @State private var username = ""
     @State private var password = ""
+    @State private var showPassword = false
     @State private var files: [(name: String, data: Data)] = []
     @State private var picking = false
     @State private var oneAtATime = true
@@ -383,9 +383,29 @@ private struct ProviderSignInSheet: View {
             Section {
                 TextField("Provider name", text: $name)
                 TextField("OpenVPN username", text: $username)
+                    .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
-                SecureField("OpenVPN password", text: $password)
+                HStack {
+                    // iOS clears a hidden password when you come back to it and type: show it to edit
+                    if showPassword {
+                        TextField("OpenVPN password", text: $password)
+                            .textContentType(.password)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                    } else {
+                        SecureField("OpenVPN password", text: $password)
+                            .textContentType(.password)
+                    }
+                    Button {
+                        showPassword.toggle()
+                    } label: {
+                        Image(systemName: showPassword ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Button("Paste username and password") { pasteLogin() }
+                    .font(.footnote)
             } header: {
                 Text("Login")
             } footer: {
@@ -452,6 +472,19 @@ private struct ProviderSignInSheet: View {
         }
     }
 
+    /// Proton shows the OpenVPN username and password on one page: copy
+    /// them as two lines (or "username password") and paste both at once.
+    private func pasteLogin() {
+        let parts = (UIPasteboard.general.string ?? "")
+            .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        if parts.count >= 2 {
+            username = parts[0]
+            password = parts[1]
+        } else if let one = parts.first {
+            if username.isEmpty { username = one } else { password = one }
+        }
+    }
+
     /// The agent takes letters, digits, spaces and ._()+- in file names.
     static func safeName(_ n: String) -> String {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._()+-")
@@ -468,7 +501,7 @@ private struct ProviderSignInSheet: View {
             do {
                 let s = try await agent.signIn(name: name, username: username, password: password,
                                                files: files, maxActive: oneAtATime ? 1 : 5)
-                let n = ProviderSection.add(s, to: store)
+                let n = Countries.add(s, to: store)
                 done("Signed in to \(s.provider?.name ?? name): \(n) countries added to Location.")
                 dismiss()
             } catch {
