@@ -19,6 +19,10 @@
 # 3. Copy the block of mqvpn:// links it prints. In Bondtun: Location →
 #    Paste server link (iPhone) or Add from links (S26). All of them at once.
 #
+# The Bondtun app can do steps 1-3 for you: Location → Sign in to a VPN
+# provider sends the files and login through the tunnel to bondtun-agent,
+# which runs this script (BONDTUN_NONINTERACTIVE=1) and adds the locations.
+#
 # A country's VPN starts when a phone connects to that location and stops 5
 # minutes after the last one leaves. Free plans allow one connection, so by
 # default only one country runs at a time: picking another stops an idle one
@@ -34,7 +38,8 @@ MAIN=/etc/mqvpn/server.conf
 BASEPORT=${BASEPORT:-10020}
 TOR=${TOR:-0}
 ALWAYS_ON=${ALWAYS_ON:-0}
-MAX_ACTIVE=${MAX_ACTIVE:-1}
+MAX_ACTIVE=${MAX_ACTIVE:-$(cat /etc/bondtun/exits/max-active 2>/dev/null || echo 1)}
+NONINTERACTIVE=${BONDTUN_NONINTERACTIVE:-0}
 
 [ "$(id -u)" = 0 ] || { echo "Run as root."; exit 1; }
 [ -f "$MAIN" ] || { echo "No $MAIN: run tools/exit-server.sh first."; exit 1; }
@@ -62,7 +67,11 @@ mkdir -p "$DIR" "$LIB"
 chmod 700 "$DIR"
 
 # The provider login, asked once (from the terminal, not the piped script).
-if [ ! -s "$DIR/login" ] || [ "${RELOGIN:-0}" = 1 ]; then
+# From the app (non-interactive) bondtun-agent has already written it.
+if [ "$NONINTERACTIVE" = 1 ] && [ ! -s "$DIR/login" ]; then
+  echo "No provider login was saved."; exit 1
+fi
+if [ "$NONINTERACTIVE" != 1 ] && { [ ! -s "$DIR/login" ] || [ "${RELOGIN:-0}" = 1 ]; }; then
   if [ ! -r /dev/tty ]; then echo "Run this from a terminal: it has to ask for the provider login."; exit 1; fi
   printf "VPN provider OpenVPN username: " >/dev/tty; read -r VUSER </dev/tty
   printf "VPN provider OpenVPN password: " >/dev/tty; stty -echo </dev/tty; read -r VPASS </dev/tty; stty echo </dev/tty; echo >/dev/tty
@@ -257,11 +266,16 @@ def describe(path, text):
     return name, (flag(cc) if cc else "🌐"), proto, is_tor
 
 # Lines the location setup replaces, and options for other platforms.
+# Lines the location setup replaces, options for other platforms, and every
+# option that could run a program or read other files on this server.
 DROP = re.compile(r"^\s*(redirect-gateway|dhcp-option|dev|dev-type|auth-user-pass|route-nopull|"
-                  r"script-security|up|down|route-up|route-pre-down|route|route-ipv6|ifconfig-ipv6|"
+                  r"script-security|up|down|down-pre|route-up|route-pre-down|route|route-ipv6|ifconfig-ipv6|"
                   r"block-outside-dns|pull-filter|user|group|daemon|log|log-append|ncp-ciphers|"
                   r"data-ciphers|data-ciphers-fallback|auth-nocache|status|management|"
-                  r"register-dns|dhcp-renew|dhcp-release|ip-win32|route-method|route-delay)\b", re.I)
+                  r"register-dns|dhcp-renew|dhcp-release|ip-win32|route-method|route-delay|"
+                  r"plugin|ipchange|iproute|setenv|setenv-safe|cd|chroot|config|writepid|tls-verify|"
+                  r"tls-export-cert|client-connect|client-disconnect|learn-address|auth-user-pass-verify|"
+                  r"tls-crypt-v2-verify|askpass|auth-gen-token-secret|persist-tun)\b", re.I)
 
 def provider_lines(text):
     """The provider's config without what we replace; inline blocks
@@ -458,6 +472,16 @@ for i in $(seq 1 "$COUNT"); do
 done
 systemctl enable bondtun-exits >/dev/null 2>&1
 systemctl restart bondtun-exits
+
+# From the app: bondtun-agent reads locations.json itself.
+if [ "$NONINTERACTIVE" = 1 ]; then
+  sleep 2
+  for i in $(seq 1 "$COUNT"); do
+    systemctl is-active --quiet bondtun-entry@"$i" || { echo "Location $i did not start:"; journalctl -u bondtun-entry@"$i" -n 5 --no-pager; exit 1; }
+  done
+  echo "$COUNT locations ready."
+  exit 0
+fi
 
 # ---- the links -------------------------------------------------------------
 

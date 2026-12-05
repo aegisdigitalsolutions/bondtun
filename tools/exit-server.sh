@@ -64,6 +64,56 @@ systemctl restart mqvpn-server </dev/null
 sleep 1
 systemctl is-active --quiet mqvpn-server || { journalctl -u mqvpn-server -n 30 --no-pager; exit 1; }
 
+# Bondtun agent: lets the app sign in to a VPN provider for country locations
+# (Location → Sign in to a VPN provider). It answers only through the tunnel
+# and only to the server key. BONDTUN_REF picks the branch to install from.
+REF=${BONDTUN_REF:-main}
+RAW="https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/$REF/tools"
+LIB=/usr/local/lib/bondtun
+mkdir -p "$LIB"
+curl -fsSL "$RAW/bondtun-agent.py" -o "$LIB/bondtun-agent.py.new" && mv "$LIB/bondtun-agent.py.new" "$LIB/bondtun-agent.py"
+curl -fsSL "$RAW/exit-locations.sh" -o "$LIB/exit-locations.sh.new" && mv "$LIB/exit-locations.sh.new" "$LIB/exit-locations.sh"
+chmod 755 "$LIB/bondtun-agent.py" "$LIB/exit-locations.sh"
+cat >"$LIB/agent-firewall" <<'FW'
+#!/bin/sh
+# The agent's port (TCP 8765) only from the tunnels; everything else is dropped.
+for dev in mqvpn0 btm+; do
+  iptables -C INPUT -p tcp --dport 8765 -i "$dev" -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 8765 -i "$dev" -j ACCEPT
+done
+iptables -C INPUT -p tcp --dport 8765 -j DROP 2>/dev/null || iptables -A INPUT -p tcp --dport 8765 -j DROP
+if nft list chain inet filter input >/dev/null 2>&1; then
+  nft list chain inet filter input | grep -q 'tcp dport 8765' || {
+    nft insert rule inet filter input iifname "mqvpn0" tcp dport 8765 accept
+    nft insert rule inet filter input iifname "btm*" tcp dport 8765 accept
+  }
+fi
+exit 0
+FW
+chmod 755 "$LIB/agent-firewall"
+cat >/etc/systemd/system/bondtun-agent.service <<EOF
+[Unit]
+Description=Bondtun agent (the app's provider sign-in, through the tunnel only)
+After=network-online.target mqvpn-server.service
+
+[Service]
+ExecStartPre=-$LIB/agent-firewall
+ExecStart=/usr/bin/python3 $LIB/bondtun-agent.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable bondtun-agent >/dev/null 2>&1
+systemctl restart bondtun-agent
+sleep 1
+if systemctl is-active --quiet bondtun-agent; then
+  echo "Bondtun agent: running (the app can now sign in to a VPN provider for countries)."
+else
+  echo "Bondtun agent did not start:"; journalctl -u bondtun-agent -n 15 --no-pager
+fi
+
 IP=$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
 echo
 echo "OK  engine running on UDP $PORT. Copy this link and paste it in Bondtun → Location → Paste server link:"
