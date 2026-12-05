@@ -2,51 +2,19 @@ import SwiftUI
 
 struct MoreView: View {
     @EnvironmentObject var store: ConfigStore
-    @State private var dnsText = ""
     @State private var confirmReset = false
-
-    private var engine: Binding<EngineConfig> { $store.config.engine }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("DNS boost: ask on every line at once", isOn: engine.dnsBoost)
-                    TextField("1.1.1.1, 8.8.8.8, …", text: $dnsText, axis: .vertical)
-                        .keyboardType(.numbersAndPunctuation)
-                        .autocorrectionDisabled(true)
-                        .onSubmit(saveDNS)
-                    Button("Save servers", action: saveDNS)
-                        .disabled(dnsText == store.config.engine.dns.joined(separator: ", "))
-                    Menu("Use a preset") {
-                        ForEach(DNSPreset.allCases) { p in
-                            Button(p.title) { setDNS(p.servers) }
-                        }
-                    }
+                    Text("Every setting now lives in your profile: Profile tab → General, Engine, Lines, Rules, or Edit as text.")
+                        .font(.footnote)
+                    Button("Reset this profile to the full default", role: .destructive) { confirmReset = true }
                 } header: {
-                    Text("DNS")
+                    Text("Settings")
                 } footer: {
-                    Text("DNS boost sends each lookup out on every line at the same time and uses whichever answer comes back first, so one slow line never slows down opening a page. List up to 8 servers, fastest first; the rest are backups the phone moves to if one is slow or down. Lookups travel through the exit server, so your carrier can't see them.")
-                }
-
-                Section {
-                    Toggle("Give each TCP connection its own stream", isOn: engine.hybridTCP)
-                    Toggle("Smooth out video and web (QUIC)", isOn: engine.reorderQUIC)
-                } header: {
-                    Text("Engine")
-                } footer: {
-                    Text("The first carries web pages, downloads and uploads as separate streams across the lanes, which keeps uploads steady. The second waits a moment for out-of-order packets so streaming apps don't stutter. Leave both on unless something misbehaves.")
-                }
-
-                Section {
-                    Picker("Packet size", selection: engine.packetSize) {
-                        ForEach(PacketSize.allCases) { Text($0.title).tag($0) }
-                    }
-                    Toggle("Reconnect by itself", isOn: engine.autoReconnect)
-                } header: {
-                    Text("Connection")
-                } footer: {
-                    Text("If pages half-load or hang, try Safe for double tunnels: your S26 already runs its own VPN, and big packets inside two tunnels can get dropped.")
+                    Text("Reset keeps the profile's locations, rules, team key and device name; every other setting goes back to its default.")
                 }
 
                 Section {
@@ -56,36 +24,18 @@ struct MoreView: View {
                         Spacer()
                         Text(Self.version).foregroundColor(.secondary)
                     }
-                    Button("Reset all settings", role: .destructive) { confirmReset = true }
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("Bondtun's multipath engine is mqvpn (Apache-2.0), with Bondtun's own app, line sharing and rules on top.")
+                    Text("Bondtun's multipath engine is mqvpn (Apache-2.0), with Bondtun's own app, profiles, line sharing and rules on top.")
                 }
             }
             .navigationTitle("More")
-            .onAppear { dnsText = store.config.engine.dns.joined(separator: ", ") }
-            .confirmationDialog("Reset every setting, location and rule?", isPresented: $confirmReset,
+            .confirmationDialog("Reset \(store.activeName) to the full default?", isPresented: $confirmReset,
                                 titleVisibility: .visible) {
-                Button("Reset", role: .destructive) { store.config = AppConfig() }
+                Button("Reset", role: .destructive) { store.resetToDefault() }
             }
         }
-    }
-
-    private func saveDNS() {
-        let list = dnsText.split(whereSeparator: { $0 == "," || $0 == " " })
-            .map { String($0) }
-            .filter { s in
-                var a4 = in_addr(), a6 = in6_addr()
-                return inet_pton(AF_INET, s, &a4) == 1 || inet_pton(AF_INET6, s, &a6) == 1
-            }
-        if !list.isEmpty { store.config.engine.dns = Array(list.prefix(8)) }
-        dnsText = store.config.engine.dns.joined(separator: ", ")
-    }
-
-    private func setDNS(_ list: [String]) {
-        store.config.engine.dns = list
-        dnsText = list.joined(separator: ", ")
     }
 
     static var version: String {

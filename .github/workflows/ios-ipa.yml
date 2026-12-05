@@ -5,7 +5,9 @@ name: iOS → build, sign, TestFlight
 on:
   workflow_dispatch:
   push:
-    paths-ignore: ['android/**', 'docs/**', '**.md']
+    # Only changes to the iPhone app build it: Android, Go and tool changes
+    # never send a new build to TestFlight.
+    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh']
 
 jobs:
   ipa:
@@ -33,6 +35,15 @@ jobs:
           sudo xcode-select -s "$X"
           xcodebuild -version
 
+      # The profile parser and writer, and what the tunnel gets from a profile,
+      # built for this Mac and run before the app is built.
+      - name: Profile tests
+        run: |
+          xcrun --sdk macosx swiftc -o "$RUNNER_TEMP/profiletests" \
+            ios/Tests/main.swift ios/App/ProfileKeys.swift ios/App/Profile.swift ios/App/Model.swift \
+            ios/Shared/*.swift
+          "$RUNNER_TEMP/profiletests"
+
       - name: Get the engine source (mqvpn, pinned)
         uses: actions/checkout@v4
         with:
@@ -40,6 +51,9 @@ jobs:
           ref: ${{ env.MQVPN_REF }}
           path: engine/mqvpn
           submodules: recursive
+
+      - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
+        run: tools/engine-patches.sh engine/mqvpn
 
       - name: Cache engine builds (BoringSSL + xquic)
         uses: actions/cache@v4

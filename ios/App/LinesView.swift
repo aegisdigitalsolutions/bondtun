@@ -25,7 +25,7 @@ struct LinesView: View {
                 } header: {
                     Text("This device's lines")
                 } footer: {
-                    Text("Each line you leave on becomes a lane. On the S26 hotspot, this device's Wi-Fi line goes through the S26's own VPN (two tunnels). Turn Wi-Fi off here to use only the lines the S26 shares through Bondtun Share: one tunnel, still sent from the phone itself. In Money mode cellular waits as backup.")
+                    Text("Each line you leave on becomes a lane. On the S26 hotspot, this device's Wi-Fi line goes through the S26's own VPN (two tunnels). Turn Wi-Fi off here to use only the lines the S26 shares: one tunnel, still sent from the phone itself. To make a line a backup, set it to backup in Profile → Lines.")
                 }
 
                 Section {

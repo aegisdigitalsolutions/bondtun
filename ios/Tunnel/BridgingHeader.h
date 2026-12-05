@@ -31,4 +31,8 @@ uint64_t mqvpn_ext_reorder_layout_id(void);
 // Residence-histogram bucket i (0 when out of range); reorder_layout_shim.c.
 uint64_t mqvpn_shim_reorder_bucket(const mqvpn_reorder_stats_t *s, int i);
 
+// Bondtun engine patch (tools/engine-patches.sh): the shared and per-connection
+// upload queue sizes for the next connection; 0 keeps the built-in values.
+void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);
+
 #endif

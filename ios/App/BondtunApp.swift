@@ -4,6 +4,7 @@ import SwiftUI
 struct BondtunApp: App {
     @StateObject private var store = ConfigStore()
     @StateObject private var tunnel = TunnelService()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -11,18 +12,23 @@ struct BondtunApp: App {
                 .environmentObject(store)
                 .environmentObject(tunnel)
                 .task { await tunnel.load() }
+                // settings apply on their own while connected (see TunnelService.applyIfRunning)
+                .onChange(of: store.config) { tunnel.applyIfRunning($0) }
+                .onChange(of: phase) { p in
+                    guard p == .active else { return }
+                    // profiles dropped into Files → On My iPhone → Bondtun, and ones from a link
+                    store.rescan()
+                    Task { await store.refreshManaged(force: false) }
+                }
                 .onOpenURL { url in
+                    if url.isFileURL {
+                        // a .conf shared to Bondtun
+                        if let name = try? store.importFile(url) { store.open(name) }
+                        return
+                    }
                     // mqvpn://host:port?key=…&pin=… opened from Safari / Notes
-                    if var exit = ExitLink.parse(url.absoluteString) {
-                        if let i = store.config.exits.firstIndex(where: { $0.host == exit.host && $0.port == exit.port }) {
-                            exit.id = store.config.exits[i].id
-                            exit.name = store.config.exits[i].name
-                            exit.flag = store.config.exits[i].flag
-                            store.config.exits[i] = exit
-                        } else {
-                            store.config.exits.append(exit)
-                        }
-                        if store.config.activeExit == nil { store.config.activeExit = exit.id }
+                    if let exit = ExitLink.parse(url.absoluteString) {
+                        store.config.upsert(exit)
                     }
                 }
         }
@@ -34,12 +40,12 @@ struct RootView: View {
         TabView {
             HomeView()
                 .tabItem { Label("Home", systemImage: "house.fill") }
-            LinesView()
-                .tabItem { Label("Lines", systemImage: "point.3.connected.trianglepath.dotted") }
-            RulesView()
-                .tabItem { Label("Rules", systemImage: "list.bullet.rectangle") }
+            ProfilesView()
+                .tabItem { Label("Profile", systemImage: "slider.horizontal.3") }
             NavigationStack { LocationsView() }
                 .tabItem { Label("Location", systemImage: "globe") }
+            LinesView()
+                .tabItem { Label("Lines", systemImage: "point.3.connected.trianglepath.dotted") }
             MoreView()
                 .tabItem { Label("More", systemImage: "ellipsis.circle") }
         }

@@ -11,7 +11,7 @@ struct HomeView: View {
                 if store.config.currentExit == nil {
                     FirstRunSection()
                 }
-                ModeSection()
+                ProfileSection()
                 LocationSection()
                 if tunnel.isRunning {
                     LiveSection()
@@ -42,7 +42,7 @@ private struct PowerSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tunnel.stateText).font(.headline)
                     if let exit = store.config.currentExit {
-                        Text("\(store.config.mode.title) · \(exit.flag) \(exit.name)")
+                        Text("\(store.activeName) · \(exit.flag) \(exit.name)")
                             .font(.subheadline).foregroundColor(.secondary)
                     }
                 }
@@ -85,28 +85,41 @@ private struct FirstRunSection: View {
     }
 }
 
-private struct ModeSection: View {
+private struct ProfileSection: View {
     @EnvironmentObject var store: ConfigStore
-    @EnvironmentObject var tunnel: TunnelService
 
     var body: some View {
+        let problems = store.diagnostics.filter(\.isError).count
         Section {
-            Picker("Mode", selection: Binding(
-                get: { store.config.mode },
-                set: { m in
-                    store.config.mode = m
-                    if tunnel.isRunning { Task { await tunnel.connect(store.config) } }
-                })) {
-                ForEach(Mode.allCases) { m in
-                    Label(m.title, systemImage: m.symbol).tag(m)
+            Menu {
+                ForEach(store.profiles) { p in
+                    Button {
+                        store.open(p.name)
+                    } label: {
+                        if p.name == store.activeName {
+                            Label(p.name, systemImage: "checkmark")
+                        } else {
+                            Text(p.name)
+                        }
+                    }
+                }
+            } label: {
+                HStack {
+                    Label(store.activeName, systemImage: "slider.horizontal.3")
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").foregroundColor(.secondary)
                 }
             }
-            .pickerStyle(.segmented)
-            .padding(.vertical, 4)
+            if problems > 0 {
+                Label("\(problems) line\(problems == 1 ? "" : "s") in this profile can't be used: see Profile.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundColor(.btWarn)
+            }
         } header: {
-            Text("Mode")
+            Text("Profile")
         } footer: {
-            Text(store.config.mode.summary)
+            Text("Switching profiles applies right away while connected. Edit them in the Profile tab.")
         }
     }
 }
@@ -187,7 +200,12 @@ private struct PendingChangesSection: View {
     @EnvironmentObject var tunnel: TunnelService
 
     var body: some View {
-        if tunnel.isConnected, let applied = tunnel.appliedConfig, applied != store.config {
+        if tunnel.applying {
+            Section {
+                Label("Applying your changes…", systemImage: "arrow.clockwise")
+                    .foregroundColor(.secondary)
+            }
+        } else if tunnel.isConnected, tunnel.isStale(store.config) {
             Section {
                 Button {
                     Task { await tunnel.connect(store.config) }
@@ -195,7 +213,7 @@ private struct PendingChangesSection: View {
                     Label("Apply changes now (reconnects for a second)", systemImage: "arrow.clockwise")
                 }
             } footer: {
-                Text("You changed settings while connected. They take effect when you reconnect.")
+                Text("Your changes apply on their own in a moment. Tap to apply them right away.")
             }
         }
     }

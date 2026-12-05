@@ -89,6 +89,7 @@ final class MqvpnEngine: NSObject {
                protection: ProtectionSettings = ProtectionSettings(),
                packetSize: PacketSizeSettings = PacketSizeSettings(),
                bondtun: BondtunTunnelConfig = BondtunTunnelConfig(),
+               tuning: EngineTuning = EngineTuning(),
                serverAddr: ResolvedServerAddress) {
         self.serverAddr = serverAddr
         // Provenance-independent ABI guard: the linked libmqvpn.a and this
@@ -118,7 +119,7 @@ final class MqvpnEngine: NSObject {
         perform {
             self.setupClient(server, reorder: reorder, hybrid: hybrid,
                              split: split, protection: protection, packetSize: packetSize,
-                             bondtun: bondtun)
+                             bondtun: bondtun, tuning: tuning)
             ready.signal()
         }
         ready.wait()
@@ -189,7 +190,8 @@ final class MqvpnEngine: NSObject {
 
     private func setupClient(_ server: ServerSettings, reorder: ReorderSettings, hybrid: HybridSettings,
                              split: SplitSettings, protection: ProtectionSettings,
-                             packetSize: PacketSizeSettings, bondtun: BondtunTunnelConfig) {
+                             packetSize: PacketSizeSettings, bondtun: BondtunTunnelConfig,
+                             tuning: EngineTuning = EngineTuning()) {
         let cfg = mqvpn_config_new()
         mqvpn_config_set_server(cfg, server.host, Int32(server.port))
         // "" = unset: the core then uses server.host for SNI / cert verify,
@@ -243,9 +245,11 @@ final class MqvpnEngine: NSObject {
         // failures; mirrors the reorder rules-first pattern above).
         var hybridOK = false
         if hybrid.enabled {
-            let iosTcpMaxFlows: UInt32 = 64      // couples with iOS-profile MEMP_NUM_TCP_PCB=128
-            let iosIdleTimeoutSec: UInt32 = 300  // library default, stated explicitly
-            let iosRecvRateLimit: UInt64 = 125_000_000  // 1 Gbps for the connection, about 250 Mbit/s per hybrid TCP flow
+            // profile: tcp-lane-max-flows (at most 64: iOS-profile MEMP_NUM_TCP_PCB=128)
+            // and tcp-lane-idle-timeout; download-limit-mbps when set
+            let iosTcpMaxFlows = UInt32(min(max(tuning.tcpLaneMaxFlows, 1), 64))
+            let iosIdleTimeoutSec = UInt32(max(tuning.tcpLaneIdleSec, 10))
+            let iosRecvRateLimit: UInt64 = tuning.downloadLimitBytesPerSec ?? 125_000_000  // 1 Gbps default
             let rcs = [
                 mqvpn_config_set_hybrid_tcp_mode(cfg, Int32(hybrid.tcpMode)),
                 mqvpn_config_set_hybrid_limits(cfg, iosTcpMaxFlows, iosIdleTimeoutSec),
@@ -279,14 +283,33 @@ final class MqvpnEngine: NSObject {
         }
         if let sched = split.scheduler {
             mqvpn_config_set_scheduler(cfg, mqvpn_scheduler_t(rawValue: UInt32(sched.rawValue)))
-            mqvpn_config_set_request_server_scheduler(cfg, 1)
+            mqvpn_config_set_request_server_scheduler(cfg, tuning.serverScheduler ? 1 : 0)
         }
-        if split.scheduler != nil || redundantActive {
+        if let cc = tuning.congestion {
+            mqvpn_config_set_cc(cfg, mqvpn_cc_t(rawValue: UInt32(cc)))
+        } else if split.scheduler != nil || redundantActive {
             mqvpn_config_set_cc(cfg, redundantActive ? MQVPN_CC_BBR : MQVPN_CC_BBR2)
         }
+        if let on = tuning.bbr2FastConvergence { mqvpn_config_set_bbr2_fast_convergence(cfg, on ? 1 : 0) }
+        if let on = tuning.bbr2RttvarCompensation { mqvpn_config_set_bbr2_rttvar_compensation(cfg, on ? 1 : 0) }
+        if let level = tuning.logLevel { mqvpn_config_set_log_level(cfg, mqvpn_log_level_t(rawValue: UInt32(level))) }
+        if let wait = tuning.reorderMaxWaitMs, reorderConfigured {
+            let rc = mqvpn_config_set_reorder_wait(cfg, UInt32(wait))
+            log.notice("[bondtun] reorder max wait \(wait) ms rc=\(rc)")
+        }
+        if let mode = tuning.reinjection, hybridOK {
+            mqvpn_config_set_reinjection(cfg, mqvpn_reinjection_t(rawValue: UInt32(mode)))
+        }
+        if !hybridOK, let limit = tuning.downloadLimitBytesPerSec {
+            mqvpn_config_set_recv_rate_limit(cfg, limit)
+        }
+        if !tuning.multipath { mqvpn_config_set_multipath(cfg, 0) }
+        if let mtu = tuning.tunMTU { mqvpn_config_set_tun_mtu(cfg, Int32(mtu)) }
+        // Upload queue sizes (engine-patches.sh): 0 keeps the built-in values.
+        mqvpn_bondtun_set_upload_queue(UInt32(tuning.uploadQueuePackets ?? 0), tuning.fairQueueBytes ?? 0)
         // Paired with the coordinator's reconnectEnabled: the core must never
         // arm a reconnect the coordinator would cancel.
-        mqvpn_config_set_reconnect(cfg, protection.reconnects ? 1 : 0, 5)
+        mqvpn_config_set_reconnect(cfg, protection.reconnects ? 1 : 0, Int32(tuning.reconnectInterval))
         mqvpn_config_set_pmtud(cfg, packetSize.pmtud ? 1 : 0)
         // Bondtun: smaller packets for double-tunnel lines (0 = engine default).
         if bondtun.pathMTU >= 1280 && bondtun.pathMTU <= 1500 {

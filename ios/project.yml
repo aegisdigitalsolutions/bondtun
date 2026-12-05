@@ -39,6 +39,20 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: bondtun.links
             CFBundleURLSchemes: [mqvpn]
+        # Profiles are .conf files in Documents: shown in Files → On My iPhone → Bondtun,
+        # and "Open in Bondtun" imports one.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.aegisdigital.bondtun.profile
+            UTTypeDescription: Bondtun profile
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [conf]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Bondtun profile
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.aegisdigital.bondtun.profile]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:

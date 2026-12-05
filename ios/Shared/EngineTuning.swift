@@ -1,0 +1,93 @@
+// Bondtun: the engine settings a profile can set beyond the original
+// sections (Profile [General] and [Engine] keys). Every optional left nil
+// keeps the engine's own default, so an older app's configuration behaves as
+// before.
+import Foundation
+
+struct EngineTuning: Equatable, ProviderConfigSection {
+    /// Use the IPv6 address the server assigns (off: IPv6 stays blocked inside the tunnel).
+    var ipv6 = false
+    var reconnectInterval = 5
+    /// mqvpn_log_level_t (0 debug ... 3 error).
+    var logLevel: Int?
+    /// mqvpn_cc_t (0 bbr2, 1 bbr, 2 cubic, 3 none); nil = bbr while copying to every line, else bbr2.
+    var congestion: Int?
+    /// Ask the server to use the same scheduler for downloads.
+    var serverScheduler = true
+    var bbr2FastConvergence: Bool?
+    var bbr2RttvarCompensation: Bool?
+    var reorderMaxWaitMs: Int?
+    var tcpLaneMaxFlows = 64
+    var tcpLaneIdleSec = 300
+    /// mqvpn_reinjection_t (0 off, 1 deadline, 2 idle).
+    var reinjection: Int?
+    /// Download cap in bytes per second; 0 = none; nil = 1 Gbit/s while the TCP lane is on.
+    var downloadLimitBytesPerSec: UInt64?
+    var multipath = true
+    var tunMTU: Int?
+    /// Packets in the shared upload queue (engine-patches.sh); nil = built-in.
+    var uploadQueuePackets: Int?
+    /// Bytes in the per-connection upload queue; nil = built-in.
+    var fairQueueBytes: Int?
+
+    private enum Key {
+        static let ipv6 = "tune.ipv6", reconnect = "tune.reconnectInterval", log = "tune.logLevel"
+        static let cc = "tune.congestion", serverSched = "tune.serverScheduler"
+        static let bbr2Fast = "tune.bbr2FastConvergence", bbr2Rttvar = "tune.bbr2RttvarCompensation"
+        static let reorderWait = "tune.reorderMaxWaitMs"
+        static let laneFlows = "tune.tcpLaneMaxFlows", laneIdle = "tune.tcpLaneIdleSec"
+        static let reinjection = "tune.reinjection", download = "tune.downloadLimit"
+        static let multipath = "tune.multipath", tunMTU = "tune.tunMTU"
+        static let uploadQueue = "tune.uploadQueue", fairQueue = "tune.fairQueueBytes"
+    }
+
+    init() {}
+
+    init(providerConfiguration d: [String: Any]?) {
+        func int(_ k: String, _ range: ClosedRange<Int>) -> Int? {
+            guard let n = d?[k] as? NSNumber, let v = ReorderSettings.exactInt(n), range.contains(v) else { return nil }
+            return v
+        }
+        func bool(_ k: String) -> Bool? {
+            guard let n = d?[k] as? NSNumber, ReorderSettings.isBool(n) else { return nil }
+            return n.boolValue
+        }
+        ipv6 = bool(Key.ipv6) ?? false
+        reconnectInterval = int(Key.reconnect, 1...300) ?? 5
+        logLevel = int(Key.log, 0...3)
+        congestion = int(Key.cc, 0...3)
+        serverScheduler = bool(Key.serverSched) ?? true
+        bbr2FastConvergence = bool(Key.bbr2Fast)
+        bbr2RttvarCompensation = bool(Key.bbr2Rttvar)
+        reorderMaxWaitMs = int(Key.reorderWait, 1...2000)
+        tcpLaneMaxFlows = int(Key.laneFlows, 1...64) ?? 64
+        tcpLaneIdleSec = int(Key.laneIdle, 10...3600) ?? 300
+        reinjection = int(Key.reinjection, 0...2)
+        if let n = d?[Key.download] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value >= 0 {
+            downloadLimitBytesPerSec = min(n.uint64Value, 10_000_000_000)
+        }
+        multipath = bool(Key.multipath) ?? true
+        tunMTU = int(Key.tunMTU, 0...9000)
+        uploadQueuePackets = int(Key.uploadQueue, 8...1024)
+        fairQueueBytes = int(Key.fairQueue, 16 * 1024...4 * 1024 * 1024)
+    }
+
+    func merged(into d: inout [String: Any]) {
+        d[Key.ipv6] = NSNumber(value: ipv6)
+        d[Key.reconnect] = NSNumber(value: reconnectInterval)
+        d[Key.serverSched] = NSNumber(value: serverScheduler)
+        d[Key.laneFlows] = NSNumber(value: tcpLaneMaxFlows)
+        d[Key.laneIdle] = NSNumber(value: tcpLaneIdleSec)
+        d[Key.multipath] = NSNumber(value: multipath)
+        if let logLevel { d[Key.log] = NSNumber(value: logLevel) }
+        if let congestion { d[Key.cc] = NSNumber(value: congestion) }
+        if let bbr2FastConvergence { d[Key.bbr2Fast] = NSNumber(value: bbr2FastConvergence) }
+        if let bbr2RttvarCompensation { d[Key.bbr2Rttvar] = NSNumber(value: bbr2RttvarCompensation) }
+        if let reorderMaxWaitMs { d[Key.reorderWait] = NSNumber(value: reorderMaxWaitMs) }
+        if let reinjection { d[Key.reinjection] = NSNumber(value: reinjection) }
+        if let downloadLimitBytesPerSec { d[Key.download] = NSNumber(value: downloadLimitBytesPerSec) }
+        if let tunMTU { d[Key.tunMTU] = NSNumber(value: tunMTU) }
+        if let uploadQueuePackets { d[Key.uploadQueue] = NSNumber(value: uploadQueuePackets) }
+        if let fairQueueBytes { d[Key.fairQueue] = NSNumber(value: fairQueueBytes) }
+    }
+}

@@ -29,3 +29,8 @@ func StartLender(listen, teamKey, name string, host LenderHost) (*Lender, error)
 func (l *Lender) Stats() string { return l.l.Stats() }
 
 func (l *Lender) Close() { l.l.Close() }
+
+// StatsJson is the same as Stats, as JSON: addr, name, uplinks (bit 0
+// cellular, bit 1 Wi-Fi), devices, flows, cellUp, cellDown, wifiUp, wifiDown
+// (bytes) and refused (hellos with the wrong team key).
+func (l *Lender) StatsJson() string { return l.l.StatsJson() }

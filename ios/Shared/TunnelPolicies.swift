@@ -26,7 +26,7 @@ enum TransportKind: String, CaseIterable, Codable {
 
 enum SplitChoice: Equatable { case throughput, lowLatency, redundant, backup }
 
-/// Traffic-split settings. `scheduler` is minrtt, wlb or failover; nil = key absent
+/// Traffic-split settings. `scheduler` is any engine scheduler; nil = key absent
 /// (legacy), which reads as throughput and is never written back until the
 /// user taps a choice.
 struct SplitSettings: Equatable, ProviderConfigSection {
@@ -53,9 +53,11 @@ struct SplitSettings: Equatable, ProviderConfigSection {
 
     init(providerConfiguration dict: [String: Any]?) {
         var sched: Scheduler?
+        // Every scheduler the engine has. (This used to accept only minrtt, wlb
+        // and failover, so wlbUdpPin was silently read as "no scheduler" and
+        // the engine fell back to plain wlb, spraying calls across lines.)
         if let n = dict?[Key.scheduler] as? NSNumber, let v = ReorderSettings.exactInt(n),
-           let s = Int32(exactly: v).flatMap(Scheduler.init(rawValue:)),
-           s == .minrtt || s == .wlb || s == .failover {
+           let s = Int32(exactly: v).flatMap(Scheduler.init(rawValue:)) {
             sched = s
         }
         var enabled = false
@@ -75,9 +77,9 @@ struct SplitSettings: Equatable, ProviderConfigSection {
                   redundantPorts: malformed ? [] : ports, redundantPortsMalformed: malformed)
     }
 
-    /// Only the failover scheduler holds a backup path idle: under it alone
-    /// the Paths cards offer Backup and the provider flags the backup paths.
-    var usesBackupPaths: Bool { scheduler == .failover }
+    /// Failover and backup-FEC hold a backup path idle until the others fail:
+    /// under them the provider flags the backup paths.
+    var usesBackupPaths: Bool { scheduler == .failover || scheduler == .backupFec }
 
     var choice: SplitChoice {
         if redundantEnabled { return .redundant }

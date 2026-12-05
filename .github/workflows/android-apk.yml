@@ -1,15 +1,68 @@
-name: Android → Bondtun Share APK
+name: Android → Bondtun APK
 
+# Every push that touches the Android app builds it, so a branch can be checked
+# before merging. The APK is kept as the run's artifact; on the server,
+# tools/apk-share.sh serves the newest one to the phone.
 on:
   push:
-    paths: ['android/**', 'core/**', 'mobile/**', '.github/workflows/android-apk.yml']
+    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # publish the APK as a release download
+    timeout-minutes: 75
+    env:
+      # keep in step with ndkVersion in the engine's android/sdk-native/build.gradle.kts
+      NDK_VERSION: "28.2.13676358"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Engine pin
+        run: cat engine.lock >> "$GITHUB_ENV"
+
+      - name: Get the engine source (mqvpn, pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: mp0rta/mqvpn
+          ref: ${{ env.MQVPN_REF }}
+          path: engine/mqvpn
+          submodules: recursive
+
+      - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
+        run: tools/engine-patches.sh engine/mqvpn
+
+      - name: Android NDK (the engine's version)
+        run: |
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          fi
+          [ -d "$NDK" ] || { echo "::error::NDK $NDK_VERSION did not install"; exit 1; }
+          echo "NDK=$NDK" >> "$GITHUB_ENV"
+
+      # Restore and save separately, so the engine build is kept even when a
+      # later step fails.
+      - name: Restore the engine's Android libraries
+        id: enginecache
+        uses: actions/cache/restore@v4
+        with:
+          path: engine/mqvpn/android/sdk-native/prebuilt
+          key: engine-android-arm64-${{ env.MQVPN_REF }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/engine-patches.sh') }}
+
+      - name: Build the engine for Android (BoringSSL, xquic, mqvpn; arm64)
+        if: steps.enginecache.outputs.cache-hit != 'true'
+        working-directory: engine/mqvpn
+        run: scripts/build_android.sh --abi arm64-v8a --ndk "$NDK"
+
+      - name: Save the engine's Android libraries
+        if: steps.enginecache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: engine/mqvpn/android/sdk-native/prebuilt
+          key: engine-android-arm64-${{ env.MQVPN_REF }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/engine-patches.sh') }}
 
       - uses: actions/setup-go@v5
         with:
@@ -21,32 +74,99 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Build Go core → bondcore.aar
+      - name: Line-sharing library (Go → bondtun-mobile.aar)
         run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          echo "NDK: $ANDROID_NDK_HOME"
+          export ANDROID_NDK_HOME="$NDK"
           go install golang.org/x/mobile/cmd/gomobile@latest
           go install golang.org/x/mobile/cmd/gobind@latest
           go get golang.org/x/mobile/bind@latest
           gomobile init
-          mkdir -p android/app/libs
-          gomobile bind -target=android -androidapi 26 -o android/app/libs/bondcore.aar ./mobile
+          mkdir -p out
+          gomobile bind -target=android/arm64 -androidapi 29 -o out/bondtun-mobile.aar ./mobile
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          cache-read-only: false
 
-      - name: Build APK
-        run: gradle -p android assembleRelease --no-daemon --stacktrace
+      - name: Put the app next to the engine's Android SDK
+        run: |
+          A=engine/mqvpn/android
+          cp -r android/bondtun "$A/bondtun"
+          mkdir -p "$A/bondtun/libs"
+          cp out/bondtun-mobile.aar "$A/bondtun/libs/"
+          printf '\ninclude(":bondtun")\n' >> "$A/settings.gradle.kts"
+          # license texts shipped in the APK (Apache-2.0 §4, BSD notices)
+          L="$A/bondtun/src/main/assets/licenses"
+          mkdir -p "$L"
+          cp engine/mqvpn/LICENSE "$L/mqvpn.txt"
+          [ -f engine/mqvpn/NOTICE ] && cp engine/mqvpn/NOTICE "$L/mqvpn-notice.txt"
+          cp engine/mqvpn/third_party/xquic/LICENSE "$L/xquic.txt"
+          cp engine/mqvpn/third_party/xquic/third_party/boringssl/LICENSE "$L/boringssl.txt"
+          cp engine/mqvpn/third_party/lwip/LICENSE "$L/lwip.txt" 2>/dev/null || cp engine/mqvpn/third_party/lwip/COPYING "$L/lwip.txt"
+          cp "$(go env GOROOT)/LICENSE" "$L/go.txt"
+
+      - name: Compile
+        id: compile
+        working-directory: engine/mqvpn/android
+        run: |
+          set -o pipefail
+          ./gradlew :bondtun:compileReleaseKotlin --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/compile.log"
+
+      - name: Build the APK
+        working-directory: engine/mqvpn/android
+        run: |
+          set -o pipefail
+          ./gradlew :bondtun:assembleRelease --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      # Turn compiler errors into annotations (readable from the run page and the API).
+      - name: Report errors
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP/compile.log" "$RUNNER_TEMP/build.log"; do
+            [ -f "$f" ] || continue
+            grep -E '^e: ' "$f" | head -60 | sed -E 's#^e: (file://)?[^ ]*/bondtun/src/#android/bondtun/src/#' | while IFS= read -r line; do
+              echo "::error::${line//%/%25}"
+            done
+            grep -E -A4 'AAPT: error|error: resource|Manifest merger failed|What went wrong' "$f" | head -40 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::${line//%/%25}"
+            done
+          done
+          exit 1
 
       - name: Name the APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/release/*.apk out/BondtunShare.apk
+          cp engine/mqvpn/android/bondtun/build/outputs/apk/release/bondtun-release.apk out/Bondtun.apk
           ls -la out
-          echo "- Bondtun Share APK ready (run $GITHUB_RUN_NUMBER). On the server: sh ~/bondtun/tools/apk-share.sh" >> $GITHUB_STEP_SUMMARY
+          echo "- Bondtun APK ready (run $GITHUB_RUN_NUMBER, branch ${GITHUB_REF_NAME}). On the server: sh ~/bondtun/tools/apk-share.sh ${GITHUB_REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: bondtun-relay-apk
-          path: out/BondtunShare.apk
+          name: bondtun-android-apk
+          path: out/Bondtun.apk
+
+      # A fixed link the phone can open in Chrome, no login needed:
+      # main → releases/download/android-latest/Bondtun.apk,
+      # any other branch → releases/download/android-test/Bondtun.apk.
+      - name: Publish the download link
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            TAG=android-latest; TITLE="Bondtun for Android"; PRE=""
+          else
+            TAG=android-test; TITLE="Bondtun for Android (test build)"; PRE="--prerelease"
+          fi
+          R="$GITHUB_REPOSITORY"
+          NOTES="Built from $GITHUB_REF_NAME at ${GITHUB_SHA::7} (run $GITHUB_RUN_NUMBER). Open the Bondtun.apk link on the phone to install."
+          gh release view "$TAG" -R "$R" > /dev/null 2>&1 \
+            || gh release create "$TAG" -R "$R" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" $PRE
+          gh release upload "$TAG" out/Bondtun.apk -R "$R" --clobber
+          gh release edit "$TAG" -R "$R" --notes "$NOTES"
+          echo "- On the phone: https://github.com/$R/releases/download/$TAG/Bondtun.apk" >> "$GITHUB_STEP_SUMMARY"
