@@ -1,38 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Reads an mqvpn:// link (what `mqvpn-server-info` prints on the server).
-enum ExitLink {
-    /// One mqvpn://host:port?key=…&pin=… link. Bondtun's server also adds
-    /// name=, flag= and relay=1 (a location it reaches through another VPN).
-    static func parse(_ text: String, name: String = "") -> Exit? {
-        // Terminals wrap long links and wrap them in quotes: drop both.
-        var t = text.components(separatedBy: .whitespacesAndNewlines).joined()
-        if let r = t.range(of: "mqvpn://", options: .caseInsensitive) { t = String(t[r.lowerBound...]) }
-        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "'\"`<>,;"))
-        guard let c = URLComponents(string: t), c.scheme?.lowercased() == "mqvpn",
-              let host = c.host, !host.isEmpty else { return nil }
-        let items = c.queryItems ?? []
-        func value(_ n: String) -> String? {
-            guard let v = items.first(where: { $0.name == n })?.value, !v.isEmpty else { return nil }
-            return v
-        }
-        guard let key = value("key") else { return nil }
-        let pin = value("pin") ?? ""
-        let port = c.port ?? 443
-        let shown = name.isEmpty ? (value("name") ?? host) : name
-        return Exit(name: shown, flag: value("flag") ?? "🌐", host: host, port: port, key: key, pin: pin,
-                    relayed: value("relay") == "1" ? true : nil)
-    }
-
-    /// Every link in a pasted block (the server prints one per location).
-    static func parseAll(_ text: String) -> [Exit] {
-        let joined = text.components(separatedBy: .whitespacesAndNewlines).joined()
-        return joined.components(separatedBy: "mqvpn://").dropFirst()
-            .compactMap { $0.isEmpty ? nil : parse("mqvpn://" + $0) }
-    }
-}
-
 struct LocationsView: View {
     @EnvironmentObject var store: ConfigStore
     @EnvironmentObject var tunnel: TunnelService
@@ -52,10 +20,8 @@ struct LocationsView: View {
                     }
                 }
                 .onDelete { idx in
+                    // the profile then uses its first location (or the one [General] location names)
                     store.config.exits.remove(atOffsets: idx)
-                    if !store.config.exits.contains(where: { $0.id == store.config.activeExit }) {
-                        store.config.activeExit = store.config.exits.first?.id
-                    }
                 }
                 .onMove { from, to in store.config.exits.move(fromOffsets: from, toOffset: to) }
                 if store.config.exits.isEmpty {
@@ -64,7 +30,7 @@ struct LocationsView: View {
             } header: {
                 Text("Exit servers")
             } footer: {
-                Text("Your traffic leaves the internet from the location you pick, so websites see that server's address. Tap one to use it.")
+                Text("Your traffic leaves the internet from the location you pick, so websites see that server's address. Tap one to use it. Locations are part of the profile in use ([Location]).")
             }
 
             Section {
@@ -96,17 +62,14 @@ struct LocationsView: View {
         .sheet(item: $editing) { exit in
             NavigationStack {
                 ExitEditor(original: exit) { saved in
-                    if let i = store.config.exits.firstIndex(where: { $0.id == saved.id }) {
-                        store.config.exits[i] = saved
-                    }
+                    store.config.update(saved)
                 }
             }
         }
         .sheet(isPresented: $adding) {
             NavigationStack {
                 ExitEditor(original: nil) { saved in
-                    store.config.exits.append(saved)
-                    if store.config.activeExit == nil { store.config.activeExit = saved.id }
+                    store.config.upsert(saved)
                 }
             }
         }
@@ -114,7 +77,7 @@ struct LocationsView: View {
 
     private func select(_ exit: Exit) {
         guard exit.id != store.config.currentExit?.id else { return }
-        store.config.activeExit = exit.id
+        store.config.select(exit)
         if tunnel.isRunning { Task { await tunnel.connect(store.config) } }
     }
 
@@ -131,21 +94,9 @@ struct LocationsView: View {
             return
         }
         var last: Exit?
-        var firstID: UUID?
-        for var exit in found {
-            if let i = store.config.exits.firstIndex(where: { $0.host == exit.host && $0.port == exit.port }) {
-                exit.id = store.config.exits[i].id
-                // keep a name you gave it, unless the server named it
-                if exit.name == exit.host { exit.name = store.config.exits[i].name }
-                if exit.flag == "🌐" { exit.flag = store.config.exits[i].flag }
-                store.config.exits[i] = exit
-            } else {
-                store.config.exits.append(exit)
-            }
-            last = exit
-            if firstID == nil { firstID = exit.id }
-        }
-        if store.config.activeExit == nil { store.config.activeExit = firstID }
+        var config = store.config
+        for exit in found { last = config.upsert(exit) }
+        store.config = config
         if found.count == 1, let one = last, one.name == one.host {
             editing = one   // a bare link: let them name it
         } else if found.count > 1 {

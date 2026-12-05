@@ -1,44 +1,6 @@
-// Bondtun app settings: everything the screens edit, saved on the device, and
-// turned into the tunnel's configuration when connecting.
+// Bondtun app settings: what a profile holds (Profile.swift reads and writes
+// the text), and how it becomes the tunnel's configuration when connecting.
 import Foundation
-
-// MARK: - Modes
-
-enum Mode: String, Codable, CaseIterable, Identifiable {
-    case speed, calls, money, security
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .speed: return "Speed"
-        case .calls: return "Calls"
-        case .money: return "Money"
-        case .security: return "Security"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .speed: return "bolt.fill"
-        case .calls: return "phone.fill"
-        case .money: return "creditcard.fill"
-        case .security: return "lock.shield.fill"
-        }
-    }
-
-    var summary: String {
-        switch self {
-        case .speed:
-            return "Every line works at once. Each connection and each call stays in its own lane, and many connections spread across all of them."
-        case .calls:
-            return "Lowest delay. Everything your calls send (SIP, WhatsApp, FaceTime, Wi-Fi calling apps) is copied onto every line, so a line dropping out never drops the call."
-        case .money:
-            return "One steady line at a time, the others wait as backup, so banks and payment apps see a stable connection. Apple Pay, Wallet and your Go direct rules skip the exit server."
-        case .security:
-            return "Everything goes through the exit server, nothing skips it, and a kill switch blocks all traffic if the tunnel drops. Go direct rules are ignored."
-        }
-    }
-}
 
 // MARK: - Locations (exit servers)
 
@@ -217,50 +179,8 @@ struct LinesConfig: Codable, Equatable {
     var peers: [String] = []
 }
 
-enum PacketSize: String, Codable, CaseIterable, Identifiable {
-    case standard, safe, small
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .standard: return "Standard"
-        case .safe: return "Safe for double tunnels"
-        case .small: return "Small"
-        }
-    }
-    var pathMTU: Int {
-        switch self {
-        case .standard: return 0
-        case .safe: return 1350
-        case .small: return 1300
-        }
-    }
-}
 
-struct EngineConfig: Codable, Equatable {
-    /// The TCP lane: stored under a new name so it starts off for everyone,
-    /// including phones that saved it on. It parks each upload in a large
-    /// buffer on the phone (upload ping climbed to seconds), and side-by-side
-    /// tests showed no gain.
-    var tcpLaneSetting: Bool?
-    var hybridTCP: Bool {
-        get { tcpLaneSetting ?? false }
-        set { tcpLaneSetting = newValue }
-    }
-    var reorderQUIC = true
-    var packetSize: PacketSize = .standard
-    var autoReconnect = true
-    var dns: [String] = DNSPreset.fastest.servers
-    // New settings are optional in storage so older saved settings still load.
-    var dnsBoostSetting: Bool?
-
-    /// Every DNS lookup goes out on every line at once; the fastest answer wins.
-    var dnsBoost: Bool {
-        get { dnsBoostSetting ?? true }
-        set { dnsBoostSetting = newValue }
-    }
-}
-
-/// DNS server sets offered in More → DNS.
+/// DNS server sets offered next to the dns-server setting.
 enum DNSPreset: String, CaseIterable, Identifiable {
     case fastest, fastestBackups, blockAds, blockMalware, controlD
     var id: String { rawValue }
@@ -286,118 +206,282 @@ enum DNSPreset: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Everything together
+// MARK: - Server links
 
-struct AppConfig: Codable, Equatable {
-    var mode: Mode = .speed
-    var exits: [Exit] = []
-    var activeExit: UUID?
-    var rules: [Rule] = RulePresets.calls
-    var lines = LinesConfig()
-    var engine = EngineConfig()
-
-    var currentExit: Exit? {
-        exits.first { $0.id == activeExit } ?? exits.first
+/// Reads and writes mqvpn:// links (what `mqvpn-server-info` prints on the server).
+enum ExitLink {
+    /// One mqvpn://host:port?key=…&pin=… link. Bondtun's server also adds
+    /// name=, flag= and relay=1 (a location it reaches through another VPN).
+    static func parse(_ text: String, name: String = "") -> Exit? {
+        // Terminals wrap long links and wrap them in quotes: drop both.
+        var t = text.components(separatedBy: .whitespacesAndNewlines).joined()
+        if let r = t.range(of: "mqvpn://", options: .caseInsensitive) { t = String(t[r.lowerBound...]) }
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "'\"`<>,;"))
+        guard let c = URLComponents(string: t), c.scheme?.lowercased() == "mqvpn",
+              let host = c.host, !host.isEmpty else { return nil }
+        let items = c.queryItems ?? []
+        func value(_ n: String) -> String? {
+            guard let v = items.first(where: { $0.name == n })?.value, !v.isEmpty else { return nil }
+            return v
+        }
+        guard let key = value("key") else { return nil }
+        let pin = value("pin") ?? ""
+        let port = c.port ?? 443
+        let shown = name.isEmpty ? (value("name") ?? host) : name
+        return Exit(name: shown, flag: value("flag") ?? "🌐", host: host, port: port, key: key, pin: pin,
+                    insecure: value("insecure") == "1",
+                    relayed: value("relay") == "1" ? true : nil)
     }
 
+    /// Every link in a pasted block (the server prints one per location).
+    static func parseAll(_ text: String) -> [Exit] {
+        let joined = text.components(separatedBy: .whitespacesAndNewlines).joined()
+        return joined.components(separatedBy: "mqvpn://").dropFirst()
+            .compactMap { $0.isEmpty ? nil : parse("mqvpn://" + $0) }
+    }
+
+    private static let safe = CharacterSet(charactersIn:
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func enc(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: safe) ?? s
+    }
+
+    /// The link for a location, as a profile's [Location] line holds it.
+    static func make(_ e: Exit) -> String {
+        let host = e.host.contains(":") && !e.host.hasPrefix("[") ? "[\(e.host)]" : e.host
+        var link = "mqvpn://\(host):\(e.port)?key=\(enc(e.key))"
+        if !e.pin.isEmpty { link += "&pin=\(enc(e.pin))" }
+        if e.flag != "🌐" && !e.flag.isEmpty { link += "&flag=\(enc(e.flag))" }
+        if e.relayed == true { link += "&relay=1" }
+        if e.insecure { link += "&insecure=1" }
+        return link
+    }
+}
+
+// MARK: - One profile's settings
+
+extension Scheduler {
+    init?(profileName: String) {
+        switch profileName.lowercased() {
+        case "minrtt": self = .minrtt
+        case "wlb": self = .wlb
+        case "wlb-udp-pin": self = .wlbUdpPin
+        case "failover": self = .failover
+        case "backup-fec": self = .backupFec
+        default: return nil
+        }
+    }
+}
+
+/// Everything one profile holds. `values` has the [General], [Engine] and
+/// [Lines] settings the profile sets (key ids from ProfileKeys, raw text as
+/// written); anything it leaves out uses the table's default.
+struct AppConfig: Codable, Equatable {
+    var values: [String: String] = [:]
+    var rules: [Rule] = []
+    var exits: [Exit] = []
+
+    func isSet(_ id: String) -> Bool { values[id] != nil }
+
+    /// The setting as text: the profile's value, else the default, else "".
+    func string(_ id: String) -> String {
+        (values[id] ?? ProfileKeys.byID[id]?.defaultValue ?? "").trimmingCharacters(in: .whitespaces)
+    }
+
+    func bool(_ id: String) -> Bool { ProfileKey.bool(string(id)) ?? false }
+
+    /// nil when neither the profile nor the defaults give a number.
+    func int(_ id: String) -> Int? { Int(string(id)) }
+
+    func list(_ id: String) -> [String] { ProfileKey.split(string(id)) }
+
+    /// Sets a setting; nil goes back to the default.
+    mutating func set(_ id: String, _ value: String?) { values[id] = value }
+
+    var currentExit: Exit? {
+        let name = string(K.location)
+        return exits.first { $0.name == name } ?? exits.first
+    }
+
+    mutating func select(_ exit: Exit) { values[K.location] = exit.name }
+
+    /// A name no other location has.
+    func uniqueExitName(_ wanted: String, except id: UUID? = nil) -> String {
+        let base = wanted.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "=", with: "-")
+        var name = base.isEmpty ? "Server" : base
+        var n = 2
+        while exits.contains(where: { $0.name == name && $0.id != id }) {
+            name = "\(base) \(n)"
+            n += 1
+        }
+        return name
+    }
+
+    /// Adds a location, or updates the one with the same address (keeping the
+    /// name and flag you gave it unless the link brings its own).
+    @discardableResult
+    mutating func upsert(_ incoming: Exit) -> Exit {
+        var exit = incoming
+        if let i = exits.firstIndex(where: { $0.host == exit.host && $0.port == exit.port }) {
+            let old = exits[i]
+            exit.id = old.id
+            if exit.name == exit.host { exit.name = old.name }
+            if exit.flag == "🌐" { exit.flag = old.flag }
+            exit.name = uniqueExitName(exit.name, except: exit.id)
+            if string(K.location) == old.name && old.name != exit.name { values[K.location] = exit.name }
+            exits[i] = exit
+        } else {
+            exit.name = uniqueExitName(exit.name)
+            exits.append(exit)
+        }
+        return exit
+    }
+
+    /// Saves an edited location; a renamed one stays selected.
+    mutating func update(_ edited: Exit) {
+        guard let i = exits.firstIndex(where: { $0.id == edited.id }) else { return }
+        var e = edited
+        e.name = uniqueExitName(e.name, except: e.id)
+        if string(K.location) == exits[i].name && exits[i].name != e.name { values[K.location] = e.name }
+        exits[i] = e
+    }
+
+    /// The [Lines] settings as the Lines screen edits them.
+    var lines: LinesConfig {
+        get {
+            LinesConfig(wifi: string(K.wifi) != "off", cellular: string(K.cellular) != "off",
+                        borrow: bool(K.borrow), share: bool(K.share), teamKey: string(K.teamKey),
+                        deviceName: string(K.deviceName), peers: list(K.peers))
+        }
+        set {
+            let old = lines
+            // switching a line on keeps it as backup if it was one
+            if newValue.wifi != old.wifi { values[K.wifi] = newValue.wifi ? "on" : "off" }
+            if newValue.cellular != old.cellular { values[K.cellular] = newValue.cellular ? "on" : "off" }
+            if newValue.borrow != old.borrow { values[K.borrow] = newValue.borrow ? "true" : "false" }
+            if newValue.share != old.share { values[K.share] = newValue.share ? "true" : "false" }
+            if newValue.teamKey != old.teamKey { values[K.teamKey] = newValue.teamKey }
+            if newValue.deviceName != old.deviceName { values[K.deviceName] = newValue.deviceName }
+            if newValue.peers != old.peers { values[K.peers] = newValue.peers.joined(separator: ", ") }
+        }
+    }
+
+    /// DST-PORT …,BOOST rules that are on.
     var callPorts: [UInt16] {
         var out: [UInt16] = []
         for r in rules where r.enabled && r.kind == .port && r.action == .callBoost {
             if let p = UInt16(r.value.trimmingCharacters(in: .whitespaces)), !out.contains(p) { out.append(p) }
         }
-        return Array(out.prefix(16))
+        return out
     }
 
-    /// The tunnel's configuration for the current mode, location and rules.
+    /// iOS VPN options that live on the VPN configuration itself rather than
+    /// in the tunnel (TunnelService applies them).
+    struct SystemOptions: Equatable {
+        var includeAllNetworks = false
+        var excludeLocalNetworks = true
+        var excludeAPNs = true
+        var excludeCellularServices = true
+        var excludeDeviceCommunication = true
+        var enforceRoutes = false
+        var disconnectOnSleep = false
+        var onDemand = false
+        var pauseOnWifi: [String] = []
+        var pauseOnCellular = false
+    }
+
+    var systemOptions: SystemOptions {
+        SystemOptions(includeAllNetworks: bool(K.includeAllNetworks) || bool(K.killSwitch),
+                      excludeLocalNetworks: bool(K.excludeLocalNetworks),
+                      excludeAPNs: bool(K.excludeAPNs),
+                      excludeCellularServices: bool(K.excludeCellularServices),
+                      excludeDeviceCommunication: bool(K.excludeDeviceCommunication),
+                      enforceRoutes: bool(K.enforceRoutes),
+                      disconnectOnSleep: bool(K.disconnectOnSleep),
+                      onDemand: bool(K.onDemand),
+                      pauseOnWifi: list(K.pauseOnWifi),
+                      pauseOnCellular: bool(K.pauseOnCellular))
+    }
+
+    /// The tunnel's configuration for this profile and location.
     func providerConfiguration(for exit: Exit) -> [String: Any] {
         var d: [String: Any] = [:]
         ServerSettings(host: exit.host, port: exit.port, serverName: "", authKey: exit.key,
                        insecure: exit.insecure, pin: exit.pin).merged(into: &d)
 
-        // Copied onto every line: call ports, plus DNS (port 53) with DNS boost on.
-        let ports = Array(callPorts.prefix(15))
-        var copied = ports
-        if engine.dnsBoost && !copied.contains(53) { copied.append(53) }
-        var scheduler: Scheduler = .wlbUdpPin
-        var redundant = !copied.isEmpty
-        var redundantPorts = copied
-        switch mode {
-        case .speed, .security:
-            // Every line carries traffic, but each connection and each call
-            // stays on one line. Spraying a call's packets across lines with
-            // different delays is what made voices sound robotic.
-            scheduler = .wlbUdpPin
-        case .calls:
-            scheduler = .minrtt
-            redundant = true
-            // Every outgoing UDP packet is copied onto every line (an empty
-            // list means all UDP). Call audio rides on ports nobody can list
-            // ahead of time (SIP's RTP, WhatsApp, FaceTime), so copy them all.
-            redundantPorts = []
-        case .money: scheduler = .failover
-        }
-        SplitSettings(scheduler: scheduler, redundantEnabled: redundant, redundantPorts: redundantPorts,
+        // Copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost.
+        let copy = string(K.copyToEveryLine).lowercased()
+        let allUDP = copy == "all-udp"
+        var ports: [UInt16] = (copy == "off" || allUDP) ? [] : ProfileKey.split(copy).compactMap { UInt16($0) }
+        for p in callPorts where !ports.contains(p) { ports.append(p) }
+        if bool(K.dnsBoost) && !ports.contains(53) { ports.append(53) }
+        let redundant = allUDP || !ports.isEmpty
+        let copied = allUDP ? [] : Array(ports.prefix(SplitSettings.maxRedundantPorts))
+        SplitSettings(scheduler: Scheduler(profileName: string(K.scheduler)) ?? .wlbUdpPin,
+                      redundantEnabled: redundant, redundantPorts: copied,
                       redundantPortsMalformed: false).merged(into: &d)
-        ReorderSettings(enabled: engine.reorderQUIC && mode != .calls,
-                        profile: ReorderSettings.profileCellularBond, ports: [443]).merged(into: &d)
+
+        let reorderPorts = list(K.reorderPorts).compactMap { Int($0) }
+        ReorderSettings(enabled: bool(K.reorder) && !reorderPorts.isEmpty,
+                        profile: string(K.reorderProfile) == "fiber-lte" ? ReorderSettings.profileFiberLTE
+                                                                          : ReorderSettings.profileCellularBond,
+                        ports: reorderPorts).merged(into: &d)
         // Locations reached through your server exit via another VPN, and the
-        // TCP lane would leave from the server itself: keep it off there.
-        HybridSettings(enabled: engine.hybridTCP && exit.relayed != true,
-                       tcpMode: HybridSettings.modeAuto).merged(into: &d)
-        ProtectionSettings(killSwitch: mode == .security, autoReconnect: engine.autoReconnect).merged(into: &d)
-        PacketSizeSettings(pmtud: false).merged(into: &d)
-        PathPolicy(wifi: lines.wifi, cellular: lines.cellular, backup: [.cellular]).merged(into: &d)
+        // TCP lane would leave from the server itself: it stays off there.
+        let laneMode = ["stream": HybridSettings.modeStream, "raw": HybridSettings.modeRaw][string(K.tcpLaneMode)]
+            ?? HybridSettings.modeAuto
+        HybridSettings(enabled: bool(K.tcpLane) && exit.relayed != true, tcpMode: laneMode).merged(into: &d)
+        let kill = bool(K.killSwitch)
+        ProtectionSettings(killSwitch: kill, autoReconnect: bool(K.autoReconnect)).merged(into: &d)
+        PacketSizeSettings(pmtud: bool(K.pmtud)).merged(into: &d)
+        var backup: Set<TransportKind> = []
+        if string(K.wifi) == "backup" { backup.insert(.wifi) }
+        if string(K.cellular) == "backup" { backup.insert(.cellular) }
+        PathPolicy(wifi: string(K.wifi) != "off", cellular: string(K.cellular) != "off",
+                   backup: backup).merged(into: &d)
 
         var bt = BondtunTunnelConfig()
         let active = rules.filter { $0.enabled }
-        if mode != .security {
-            bt.directCIDRs = active.filter { $0.kind == .ipRange && $0.action == .direct }
-                .compactMap { CIDR.normalize($0.value) }
-            bt.directDomains = active.filter { ($0.kind == .domain || $0.kind == .domainSuffix) && $0.action == .direct }
-                .map { $0.value.trimmingCharacters(in: .whitespaces).lowercased() }
-            if mode == .money && !bt.directCIDRs.contains("17.0.0.0/8") {
-                bt.directCIDRs.append("17.0.0.0/8")   // Apple Pay, Wallet, iCloud
-            }
-        }
+        bt.directCIDRs = active.filter { $0.kind == .ipRange && $0.action == .direct }
+            .compactMap { CIDR.normalize($0.value) }
+        bt.directDomains = active.filter { ($0.kind == .domain || $0.kind == .domainSuffix) && $0.action == .direct }
+            .map { $0.value.trimmingCharacters(in: .whitespaces).lowercased() }
         bt.rejectCIDRs = active.filter { $0.kind == .ipRange && $0.action == .block }
             .compactMap { CIDR.normalize($0.value) }
         bt.rejectDomains = active.filter { ($0.kind == .domain || $0.kind == .domainSuffix) && $0.action == .block }
             .map { $0.value.trimmingCharacters(in: .whitespaces).lowercased() }
-        bt.dns = engine.dns.isEmpty ? ["1.1.1.1", "1.0.0.1"] : engine.dns
-        bt.teamKey = lines.teamKey
-        bt.borrowLines = lines.borrow
-        bt.shareCellular = lines.share
-        bt.peers = lines.peers
-        bt.deviceName = lines.deviceName.isEmpty ? "iPhone" : lines.deviceName
-        bt.pathMTU = engine.packetSize.pathMTU
-        bt.killSwitch = mode == .security
+        let dns = list(K.dnsServer)
+        bt.dns = dns.isEmpty ? ["1.1.1.1", "1.0.0.1"] : dns
+        bt.teamKey = string(K.teamKey)
+        bt.borrowLines = bool(K.borrow)
+        bt.shareCellular = bool(K.share)
+        bt.peers = list(K.peers)
+        let name = string(K.deviceName)
+        bt.deviceName = name.isEmpty ? "iPhone" : name
+        bt.pathMTU = int(K.pathMTU) ?? 0
+        bt.borrowedAsBackup = string(K.borrowedLines) == "backup"
+        bt.killSwitch = kill
         bt.merged(into: &d)
+
+        var t = EngineTuning()
+        t.ipv6 = bool(K.ipv6)
+        t.reconnectInterval = int(K.reconnectInterval) ?? 5
+        t.logLevel = ["debug": 0, "info": 1, "warn": 2, "error": 3][string(K.logLevel)]
+        t.congestion = ["bbr2": 0, "bbr": 1, "cubic": 2, "none": 3][string(K.congestion)]
+        t.serverScheduler = bool(K.serverScheduler)
+        t.bbr2FastConvergence = isSet(K.bbr2FastConvergence) ? bool(K.bbr2FastConvergence) : nil
+        t.bbr2RttvarCompensation = isSet(K.bbr2RttvarCompensation) ? bool(K.bbr2RttvarCompensation) : nil
+        t.reorderMaxWaitMs = int(K.reorderMaxWait)
+        t.tcpLaneMaxFlows = int(K.tcpLaneMaxFlows) ?? 64
+        t.tcpLaneIdleSec = int(K.tcpLaneIdle) ?? 300
+        t.reinjection = ["off": 0, "deadline": 1, "idle": 2][string(K.reinjection)]
+        t.downloadLimitBytesPerSec = int(K.downloadLimit).map { UInt64($0) * 125_000 }
+        t.multipath = bool(K.multipath)
+        t.tunMTU = int(K.tunMTU)
+        t.uploadQueuePackets = int(K.uploadQueue)
+        t.fairQueueBytes = int(K.fairQueueKB).map { $0 * 1024 }
+        t.merged(into: &d)
         return d
-    }
-}
-
-// MARK: - Storage
-
-@MainActor
-final class ConfigStore: ObservableObject {
-    @Published var config: AppConfig {
-        didSet { if config != oldValue { save() } }
-    }
-
-    private static let key = "bondtun.config.v4"
-
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
-           let c = try? JSONDecoder().decode(AppConfig.self, from: data) {
-            config = c
-        } else {
-            config = AppConfig()
-        }
-    }
-
-    private func save() {
-        if let data = try? JSONEncoder().encode(config) {
-            UserDefaults.standard.set(data, forKey: Self.key)
-        }
     }
 }

@@ -6,10 +6,9 @@ struct RulesView: View {
     @State private var adding = false
 
     var body: some View {
-        NavigationStack {
             List {
                 Section {
-                    Hint("Rules decide what skips the exit server, what gets blocked, and which call ports get copied onto every line. They apply in every mode except Security (which sends everything through the exit). Changes apply on their own while you are connected.")
+                    Hint("Rules decide what skips your server (DIRECT), what gets blocked (REJECT), and which call ports get copied onto every line (BOOST). They are the profile's [Rule] section, in the order shown. Changes apply on their own while you are connected.")
                 }
                 Section {
                     ForEach(store.config.rules) { rule in
@@ -37,15 +36,17 @@ struct RulesView: View {
                 } header: {
                     Text("Add a ready-made set")
                 } footer: {
-                    Text("Money mode already sends Apple Pay and Wallet direct. Sets skip rules you already have.")
+                    Text("Sets skip rules you already have.")
                 }
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Rules")
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) { EditButton() }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { adding = true } label: { Image(systemName: "plus") }
+                    HStack {
+                        EditButton()
+                        Button { adding = true } label: { Image(systemName: "plus") }
+                    }
                 }
             }
             .sheet(item: $editing) { rule in
@@ -62,7 +63,6 @@ struct RulesView: View {
                     RuleEditor(original: nil) { store.config.rules.append($0) }
                 }
             }
-        }
     }
 }
 

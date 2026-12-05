@@ -1,0 +1,198 @@
+// Profile tests: CI compiles this with the app's model files and the shared
+// files for macOS and runs it before building the app (see ios-ipa.yml).
+import Foundation
+
+var failures = 0
+func check(_ ok: Bool, _ what: String, file: String = #file, line: Int = #line) {
+    if !ok {
+        failures += 1
+        print("FAIL line \(line): \(what)")
+    }
+}
+
+// 1. The default profile reads back clean, with the defaults in force.
+let template = ProfileCodec.template()
+let t = ProfileCodec.parse(template)
+check(t.diagnostics.filter { $0.isError }.isEmpty, "template has no errors: \(t.diagnostics)")
+check(t.config.string(K.scheduler) == "wlb-udp-pin", "default scheduler")
+check(t.config.bool(K.dnsBoost), "dns-boost on by default")
+check(!t.config.bool(K.tcpLane), "tcp lane off by default")
+check(t.config.int(K.uploadQueue) == 32, "upload queue 32")
+check(t.config.rules.count == RulePresets.calls.count, "default BOOST rules: \(t.config.rules.count)")
+check(t.config.exits.isEmpty, "no locations in the template")
+check(!t.config.isSet(K.logLevel), "advanced keys start as notes")
+for key in ProfileKeys.all {
+    check(template.contains("\(key.name) ="), "template lists \(key.id)")
+}
+
+// 2. A setting changed on a screen is written in place; everything else stays.
+var old = t.config
+var new = old
+new.set(K.scheduler, "minrtt")
+new.set(K.logLevel, "debug")          // was a note: becomes a setting in place
+new.set(K.dnsBoost, nil)              // back to the default: the line becomes a note
+let written = ProfileCodec.write(config: new, previous: old, into: template)
+let w = ProfileCodec.parse(written)
+check(w.config.string(K.scheduler) == "minrtt", "scheduler written")
+check(w.config.string(K.logLevel) == "debug", "log-level uncommented")
+check(!w.config.isSet(K.dnsBoost) && w.config.bool(K.dnsBoost), "dns-boost back to default")
+check(written.contains("scheduler = minrtt") && !written.contains("scheduler = wlb-udp-pin"), "scheduler line replaced")
+check(written.contains("# dns-boost = true"), "reset key kept as a note")
+let before = template.components(separatedBy: "\n").count
+let after = written.components(separatedBy: "\n").count
+check(before == after, "no lines added or lost (\(before) -> \(after))")
+check(written.contains("# Bondtun profile"), "notes kept")
+
+// 3. Hand-written profile: unknown things warn, bad values fail, the rest works.
+let hand = """
+#!MANAGED-CONFIG https://example.com/p.conf interval=3600 strict=false
+# my profile
+[General]
+dns-server = 9.9.9.9, 1.1.1.1
+location = Japan
+mystery = 1
+kill-switch = maybe
+[Engine]
+copy-to-every-line = 5060, 3478   # calls
+path-mtu = 1350
+upload-queue = 4
+[Lines]
+cellular = backup
+team-key = abc def
+[Rule]
+# Banks
+DOMAIN-SUFFIX,chase.com,DIRECT
+# IP-CIDR,17.0.0.0/8,DIRECT
+DST-PORT,5060,BOOST
+DOMAIN,ads.example.com,REJECT
+DST-PORT,5060,DIRECT
+nonsense
+[Location]
+Miami = mqvpn://203.0.113.5:10020?key=a%2Bb/c%3D&pin=PIN1
+Japan = mqvpn://203.0.113.5:10021?key=a%2Bb/c%3D&pin=PIN1&flag=%F0%9F%87%AF%F0%9F%87%B5&relay=1
+[Proxy]
+x = y
+"""
+let h = ProfileCodec.parse(hand)
+check(h.managed?.url.absoluteString == "https://example.com/p.conf" && h.managed?.interval == 3600, "managed header")
+check(h.config.list(K.dnsServer) == ["9.9.9.9", "1.1.1.1"], "dns list")
+check(h.config.string(K.copyToEveryLine) == "5060, 3478", "inline note stripped")
+check(h.config.int(K.pathMTU) == 1350, "path-mtu")
+check(!h.config.isSet(K.uploadQueue) && h.config.int(K.uploadQueue) == 32, "bad upload-queue falls back")
+check(!h.config.isSet(K.killSwitch), "bad bool rejected")
+check(h.config.string(K.teamKey) == "abc def", "text with spaces")
+check(h.config.rules.count == 4, "rules incl. switched-off one: \(h.config.rules.count)")
+check(h.config.rules.filter { !$0.enabled }.count == 1, "one rule off")
+check(h.config.rules.first?.kind == .domainSuffix && h.config.rules.first?.action == .direct, "first rule")
+check(h.config.exits.count == 2, "two locations")
+check(h.config.currentExit?.name == "Japan", "location picks Japan")
+check(h.config.currentExit?.relayed == true, "relay flag")
+check(h.config.currentExit?.flag == "🇯🇵", "flag decoded")
+check(h.config.exits.first?.key == "a+b/c=", "key decoded with + kept: \(h.config.exits.first?.key ?? "nil")")
+let errors = h.diagnostics.filter { $0.isError }.map { $0.line }
+let warnings = h.diagnostics.filter { !$0.isError }.map { $0.line }
+check(errors.contains(7), "kill-switch = maybe is an error (line 7): \(errors)")
+check(errors.contains(11), "upload-queue = 4 is an error (line 11)")
+check(errors.contains(21) && errors.contains(22), "bad rules are errors (21, 22): \(errors)")
+check(warnings.contains(6), "unknown key warns (line 6): \(warnings)")
+check(warnings.contains(26), "unknown section warns (line 26): \(warnings)")
+check(h.diagnostics.filter { $0.isError }.count == 4, "exactly 4 errors: \(h.diagnostics)")
+
+// 4. Same text, same ids (lists keep their rows across reloads).
+let h2 = ProfileCodec.parse(hand)
+check(h.config.exits.map { $0.id } == h2.config.exits.map { $0.id }, "stable location ids")
+check(h.config.rules.map { $0.id } == h2.config.rules.map { $0.id }, "stable rule ids")
+
+// 5. Rules and locations written back read the same.
+var r1 = h.config
+var r2 = r1
+r2.rules.append(Rule(kind: .ipRange, value: "2001:db8::/32", action: .block))
+r2.rules[0].enabled = false
+var tokyo = Exit(name: "Tokyo", flag: "🗼", host: "198.51.100.7", port: 10030, key: "k&y=1 2", pin: "", insecure: true)
+tokyo.relayed = true
+r2.upsert(tokyo)
+r2.update({ var e = r2.exits[1]; e.name = "Japan East"; return e }())
+let rw = ProfileCodec.write(config: r2, previous: r1, into: hand)
+let rp = ProfileCodec.parse(rw)
+check(rp.config.rules.count == 5, "rule added: \(rp.config.rules.count)")
+check(rp.config.rules.first?.enabled == false, "rule switched off")
+check(rw.contains("IP-CIDR6,2001:db8::/32,REJECT"), "IPv6 range written as IP-CIDR6")
+check(rw.contains("# Banks"), "rule notes kept")
+check(rp.config.exits.map { $0.name } == ["Miami", "Japan East", "Tokyo"], "locations: \(rp.config.exits.map { $0.name })")
+check(rp.config.currentExit?.name == "Japan East", "renamed location stays selected")
+let tk = rp.config.exits.last
+check(tk?.key == "k&y=1 2" && tk?.insecure == true && tk?.relayed == true && tk?.flag == "🗼", "location fields round-trip")
+check(rw.contains("x = y"), "unknown section left alone")
+
+// 6. What the tunnel gets.
+var c = ProfileCodec.parse(template).config
+c.exits = [Exit(name: "Miami", host: "203.0.113.5", key: "k")]
+let d = c.providerConfiguration(for: c.exits[0])
+let split = SplitSettings(providerConfiguration: d)
+check(split.scheduler == .wlbUdpPin, "the tunnel reads wlb-udp-pin")
+check(split.redundantEnabled, "BOOST ports and DNS copied")
+check(Set(split.redundantPorts) == Set([5060, 5061, 3478, 4500, 53]), "copied ports: \(split.redundantPorts)")
+let tune = EngineTuning(providerConfiguration: d)
+check(tune.uploadQueuePackets == 32 && tune.fairQueueBytes == 256 * 1024, "queue sizes reach the tunnel")
+check(!tune.ipv6 && tune.serverScheduler && tune.congestion == nil, "tuning defaults")
+check(HybridSettings(providerConfiguration: d)?.enabled == false, "tcp lane off")
+check(ReorderSettings(providerConfiguration: d)?.ports == [443], "reorder 443")
+check(PathPolicy(providerConfiguration: d).backup.isEmpty, "no backup lines by default")
+var allUDP = c
+allUDP.set(K.copyToEveryLine, "all-udp")
+let s2 = SplitSettings(providerConfiguration: allUDP.providerConfiguration(for: c.exits[0]))
+check(s2.redundantEnabled && s2.redundantPorts.isEmpty, "all-udp = every UDP packet")
+var noCopy = c
+noCopy.rules = []
+noCopy.set(K.dnsBoost, "false")
+check(!SplitSettings(providerConfiguration: noCopy.providerConfiguration(for: c.exits[0])).redundantEnabled, "nothing copied")
+var tuned = c
+tuned.set(K.congestion, "cubic")
+tuned.set(K.downloadLimit, "50")
+tuned.set(K.cellular, "backup")
+tuned.set(K.scheduler, "failover")
+let td = tuned.providerConfiguration(for: c.exits[0])
+check(EngineTuning(providerConfiguration: td).congestion == 2, "cubic")
+check(EngineTuning(providerConfiguration: td).downloadLimitBytesPerSec == 6_250_000, "50 Mbit/s cap")
+check(PathPolicy(providerConfiguration: td).backup == [.cellular], "cellular backup")
+check(SplitSettings(providerConfiguration: td).usesBackupPaths, "failover uses backup lines")
+check(c.systemOptions == AppConfig.SystemOptions(), "default iPhone options")
+var ks = c
+ks.set(K.killSwitch, "true")
+check(ks.systemOptions.includeAllNetworks, "kill switch includes all networks")
+
+// 7. Settings saved before profiles become the first profile.
+let legacyJSON = """
+{"mode":"money","activeExit":"11111111-1111-1111-1111-111111111111",
+ "exits":[{"id":"11111111-1111-1111-1111-111111111111","name":"Mia=mi","flag":"🇺🇸","host":"203.0.113.5","port":10020,"key":"k1","pin":"p","insecure":false}],
+ "rules":[{"id":"22222222-2222-2222-2222-222222222222","kind":"domainSuffix","value":"chase.com","action":"direct","enabled":true}],
+ "lines":{"wifi":true,"cellular":true,"borrow":false,"share":true,"teamKey":"tk","deviceName":"Jeff 15","peers":["192.168.42.1"]},
+ "engine":{"reorderQUIC":true,"packetSize":"safe","autoReconnect":true,"dns":["1.1.1.1"],"dnsBoostSetting":false}}
+"""
+let legacy = try! JSONDecoder().decode(LegacyConfigV4.self, from: Data(legacyJSON.utf8))
+let migrated = ProfileCodec.migrate(legacy)
+let m = ProfileCodec.parse(migrated)
+check(m.diagnostics.filter { $0.isError }.isEmpty, "migrated profile is clean: \(m.diagnostics)")
+check(m.config.string(K.scheduler) == "failover" && m.config.string(K.cellular) == "backup", "money mode")
+check(m.config.rules.contains { $0.kind == .ipRange && $0.value == "17.0.0.0/8" }, "Apple Pay rule added")
+check(m.config.currentExit?.name == "Mia-mi", "location kept (name made safe): \(m.config.currentExit?.name ?? "nil")")
+check(m.config.int(K.pathMTU) == 1350, "packet size safe -> 1350")
+check(!m.config.bool(K.dnsBoost) && !m.config.bool(K.borrow) && m.config.bool(K.share), "flags kept")
+check(m.config.string(K.teamKey) == "tk" && m.config.string(K.deviceName) == "Jeff 15", "team")
+check(m.config.list(K.peers) == ["192.168.42.1"], "peers")
+
+// 8. A profile built from settings has them all.
+let rendered = ProfileCodec.render(h.config)
+let rr = ProfileCodec.parse(rendered)
+check(h.config.values.allSatisfy { rr.config.values[$0.key] == $0.value }, "render keeps every value")
+check(ProfileKeys.all.allSatisfy { rr.config.string($0.id) == h.config.string($0.id) }, "render: same effective settings")
+check(rr.config.exits.map { $0.name } == h.config.exits.map { $0.name }, "render keeps locations")
+check(rr.diagnostics.filter { $0.isError }.isEmpty, "rendered profile is clean")
+
+// 9. Every key's default passes its own check.
+for key in ProfileKeys.all {
+    if let v = key.defaultValue { check(key.problem(v) == nil, "default of \(key.id) is valid") }
+}
+
+print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
+exit(failures == 0 ? 0 : 1)
