@@ -194,5 +194,44 @@ for key in ProfileKeys.all {
     if let v = key.defaultValue { check(key.problem(v) == nil, "default of \(key.id) is valid") }
 }
 
+// 10. A profile from a link keeps this phone's locations, team key and name.
+let remote = """
+#!MANAGED-CONFIG https://example.com/b.conf interval=86400
+[General]
+location =
+scheduler-typo = 1
+[Engine]
+scheduler = minrtt
+[Lines]
+team-key =
+device-name =
+[Location]
+# none here
+"""
+let localText = hand   // has Miami and Japan, location = Japan, team-key "abc def"
+let merged = ProfileCodec.keepLocal(remote: remote, local: localText)
+let mg = ProfileCodec.parse(merged)
+check(mg.config.string(K.scheduler) == "minrtt", "the link's settings win")
+check(mg.config.exits.map { $0.name } == ["Miami", "Japan"], "local locations kept: \(mg.config.exits.map { $0.name })")
+check(mg.config.currentExit?.name == "Japan", "local location choice kept")
+check(mg.config.string(K.teamKey) == "abc def", "local team key kept")
+check(mg.managed?.url.absoluteString == "https://example.com/b.conf", "managed header kept")
+let withOwn = ProfileCodec.keepLocal(remote: hand, local: template)
+check(ProfileCodec.parse(withOwn).config.exits.count == 2, "a link with its own locations keeps them")
+
+// 11. The profile published in the repo reads clean and matches the defaults.
+if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) {
+    let pp = ProfileCodec.parse(published)
+    check(pp.diagnostics.filter { $0.isError }.isEmpty, "published profile is clean: \(pp.diagnostics)")
+    check(pp.managed?.url.absoluteString.hasSuffix("/profiles/Bondtun.conf") == true, "published profile updates itself")
+    check(pp.config.exits.isEmpty && pp.config.string(K.teamKey).isEmpty, "published profile holds no keys")
+    let tp = ProfileCodec.parse(template).config
+    for key in ProfileKeys.all {
+        check(pp.config.string(key.id) == tp.string(key.id), "published \(key.id) matches the default")
+    }
+} else {
+    check(false, "profiles/Bondtun.conf is missing")
+}
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
