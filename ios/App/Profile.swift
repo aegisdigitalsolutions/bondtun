@@ -347,6 +347,32 @@ enum ProfileCodec {
         return doc.text
     }
 
+    // MARK: Profiles from a link
+
+    /// Settings that belong to this phone rather than to a shared profile.
+    static let deviceKeys = [K.location, K.teamKey, K.deviceName, K.peers]
+
+    /// A profile downloaded from a link keeps this phone's own parts where the
+    /// download leaves them out (or empty): its [Location] lines, and the
+    /// location in use, team key, device name and peers. Profiles kept at a
+    /// link therefore never need to hold server keys.
+    static func keepLocal(remote: String, local: String) -> String {
+        let r = parse(remote).config
+        let l = parse(local).config
+        var doc = ProfileDocument(remote)
+        if r.exits.isEmpty && !l.exits.isEmpty {
+            doc.replaceBody(section: "Location", with: l.exits.map(ProfileLines.locationLine)) { line in
+                ProfileDocument.isComment(line)
+            }
+        }
+        for id in deviceKeys where (r.values[id] ?? "").isEmpty {
+            if let v = l.values[id], !v.isEmpty, let key = ProfileKeys.byID[id] {
+                doc.set(section: key.section, key: key.name, value: v)
+            }
+        }
+        return doc.text
+    }
+
     // MARK: The full default profile
 
     static let ruleNotes = [

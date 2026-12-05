@@ -219,7 +219,9 @@ final class ConfigStore: ObservableObject {
     func addFromLink(_ link: URL, name: String, interval: TimeInterval) async throws -> String {
         let body = try await download(link)
         let head = "#!MANAGED-CONFIG \(link.absoluteString) interval=\(Int(interval)) strict=false"
-        let t = body.hasPrefix("#!MANAGED-CONFIG") ? body : head + "\n" + body
+        // this phone's locations and team key come along (the link has none of its own)
+        let t = ProfileCodec.keepLocal(remote: body.hasPrefix("#!MANAGED-CONFIG") ? body : head + "\n" + body,
+                                       local: text)
         let n = create(name: name.isEmpty ? (link.deletingPathExtension().lastPathComponent) : name,
                        text: t, open: false)
         var stamps = updated
@@ -254,6 +256,7 @@ final class ConfigStore: ObservableObject {
                 if !body.hasPrefix("#!MANAGED-CONFIG") {
                     body = "#!MANAGED-CONFIG \(m.url.absoluteString) interval=\(Int(m.interval)) strict=false\n" + body
                 }
+                body = ProfileCodec.keepLocal(remote: body, local: read(p.name) ?? "")
                 var stamps = updated
                 stamps[p.name] = Date()
                 updated = stamps

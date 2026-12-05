@@ -27,17 +27,31 @@ It prints an `mqvpn://` link: in the app, Location → Paste server link.
   `sh ~/bondtun/tools/apk-share.sh [BRANCH]`, which needs `gh` logged in.)
   Then Location → paste the server link, Lines → paste the team key → Share on.
 
-## Modes
-| Mode | Engine | Extras |
-|---|---|---|
-| Speed | wlb scheduler, TCP streams, QUIC reorder | Call ports copied on every line |
-| Calls | minrtt, every UDP packet copied on every line | |
-| Money | failover (one line, others standby) | iPhone: Apple 17.0.0.0/8 + Go direct rules skip the exit. Android: skip-the-VPN apps + Go direct |
-| Security | wlb + kill switch | Go direct rules (and Android's skip list) ignored |
+## Profiles (iPhone)
+Every setting lives in a profile: a `.conf` text file (Surge-style
+`[General]`, `[Engine]`, `[Lines]`, `[Rule]`, `[Location]`). Edit it in the
+Profile tab (forms for every key, or Edit as text), switch profiles there or
+on Home, and drop `.conf` files into Files → On My iPhone → Bondtun. Changes
+apply on their own while connected. The default profile lists every setting
+with a note; `ios/App/ProfileKeys.swift` is the full table.
 
-On Android, Wi-Fi and cellular both carry traffic from the first packet in
-Speed, Calls and Security (the stock mqvpn app keeps cellular as standby).
-IPv6 always goes into the tunnel; private ranges and the hotspot stay outside.
+Profiles from a link update themselves (`#!MANAGED-CONFIG <url> interval=…`
+as the first line) and keep the phone's own locations, team key and device
+name, so a shared profile never holds server keys. The recommended one:
+
+    https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/profiles/Bondtun.conf
+
+Profile → Add from a link.
+
+## Countries (VPN provider)
+Location → Countries → Sign in to a VPN provider (connected, on your direct
+location): the provider's OpenVPN login and its `.ovpn` files (or the
+`.zip`). The server's agent (installed by `exit-server.sh`, reachable only
+through the tunnel with the server key) runs `tools/exit-locations.sh` and the
+countries appear in Location. Free plans: one country at a time. From a
+terminal instead: put the files in `/root/exits` and run `exit-locations.sh`.
+
+The S26 stays one fixed setup: one switch, lends its lines.
 
 ## Tests (Linux)
 `relay/test/harness.c` runs the real engine (server + client) with one direct
