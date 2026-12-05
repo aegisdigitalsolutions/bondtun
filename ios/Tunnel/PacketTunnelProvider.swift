@@ -37,6 +37,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var directV4: [NEIPv4Route] = []
     private var directV6: [NEIPv6Route] = []
     private var dnsServers: [String] = ["1.1.1.1", "1.0.0.1"]
+    /// Profile ipv6: use the server's IPv6 address (off: IPv6 stays blocked inside the tunnel).
+    private var allowIPv6 = false
     private var blockFilter = BlockFilter([])
 
     // Written once before the continuation closure runs; read by every
@@ -65,6 +67,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let packetSize = PacketSizeSettings(providerConfiguration: providerConfig)
         let policy = PathPolicy(providerConfiguration: providerConfig)
         let bt = BondtunTunnelConfig(providerConfiguration: providerConfig)
+        let tuning = EngineTuning(providerConfiguration: providerConfig)
+        allowIPv6 = tuning.ipv6
         // Bondtun: a device may bond only lines other devices share (e.g. the
         // iPad using only the S26's lines, skipping the S26's own VPN).
         guard policy.anyEnabled || (bt.borrowLines && bt.relayToken != nil) else {
@@ -160,7 +164,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             engine.start(server: server, reorder: reorder, hybrid: hybrid,
                          split: split, protection: protection, packetSize: packetSize,
-                         bondtun: bt, serverAddr: resolved)
+                         bondtun: bt, tuning: tuning, serverAddr: resolved)
             binder.start()
             relays.start()
 
@@ -225,7 +229,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             // tunnelRemoteAddress must be an IP literal (NE rejects
             // hostnames); the engine/TLS side still gets server.host/SNI.
             let settings = Self.makeSettings(from: info, server: resolvedIP, directV4: directV4,
-                                             directV6: directV6, dns: dnsServers)
+                                             directV6: directV6, dns: dnsServers, ipv6: allowIPv6)
             setTunnelNetworkSettings(settings) { [weak self] err in
                 engine?.perform {
                     self?.feed(.settingsApplied(err), engine: engine,
@@ -302,7 +306,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     static func makeSettings(from info: mqvpn_tunnel_info_t, server: String,
                              directV4: [NEIPv4Route] = [], directV6: [NEIPv6Route] = [],
-                             dns: [String] = ["1.1.1.1", "8.8.8.8"]) -> NEPacketTunnelNetworkSettings {
+                             dns: [String] = ["1.1.1.1", "8.8.8.8"],
+                             ipv6: Bool = true) -> NEPacketTunnelNetworkSettings {
         let s = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: server)
         let v4 = NEIPv4Settings(
             addresses: [MqvpnEngine.ip4String(info.assigned_ip)],
@@ -322,7 +327,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // Always claim the v6 default route so no v6 traffic bypasses the
         // tunnel. Unassigned: placeholder ULA — a blackhole (the core drops
         // v6 TUN ingress when no v6 address was assigned).
-        let v6 = MqvpnEngine.assignedV6(info)
+        // Profile ipv6 = false: the server's IPv6 address is not used either.
+        let v6 = ipv6 ? MqvpnEngine.assignedV6(info) : nil
         let v6s = NEIPv6Settings(addresses: [v6?.ip ?? "fd76:7670:6e00::2"],
                                  networkPrefixLengths: [NSNumber(value: v6?.prefix ?? 64)])
         v6s.includedRoutes = [NEIPv6Route.default()]
