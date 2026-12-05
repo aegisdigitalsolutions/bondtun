@@ -237,7 +237,15 @@ enum PacketSize: String, Codable, CaseIterable, Identifiable {
 }
 
 struct EngineConfig: Codable, Equatable {
-    var hybridTCP = true
+    /// The TCP lane: stored under a new name so it starts off for everyone,
+    /// including phones that saved it on. It parks each upload in a large
+    /// buffer on the phone (upload ping climbed to seconds), and side-by-side
+    /// tests showed no gain.
+    var tcpLaneSetting: Bool?
+    var hybridTCP: Bool {
+        get { tcpLaneSetting ?? false }
+        set { tcpLaneSetting = newValue }
+    }
     var reorderQUIC = true
     var packetSize: PacketSize = .standard
     var autoReconnect = true

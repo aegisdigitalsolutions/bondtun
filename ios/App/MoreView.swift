@@ -35,7 +35,7 @@ struct MoreView: View {
                 } header: {
                     Text("Engine")
                 } footer: {
-                    Text("The first carries web pages, downloads and uploads as separate streams across the lanes, which keeps uploads steady. The second waits a moment for out-of-order packets so streaming apps don't stutter. Leave both on unless something misbehaves.")
+                    Text("The first is off by default: it holds each upload in a big buffer on this phone, which made the delay during uploads climb to seconds, and tests showed no speed gain. The second waits a moment for out-of-order packets so streaming apps don't stutter; leave it on.")
                 }
 
                 Section {
