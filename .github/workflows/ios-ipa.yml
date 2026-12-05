@@ -7,7 +7,7 @@ on:
   push:
     # Only changes to the iPhone app build it: Android, Go and tool changes
     # never send a new build to TestFlight.
-    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock']
+    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh']
 
 jobs:
   ipa:
@@ -42,6 +42,9 @@ jobs:
           ref: ${{ env.MQVPN_REF }}
           path: engine/mqvpn
           submodules: recursive
+
+      - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
+        run: tools/engine-patches.sh engine/mqvpn
 
       - name: Cache engine builds (BoringSSL + xquic)
         uses: actions/cache@v4
