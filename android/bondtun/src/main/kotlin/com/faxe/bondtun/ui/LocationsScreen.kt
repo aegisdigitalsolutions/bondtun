@@ -31,34 +31,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.faxe.bondtun.AppConfig
 import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.Exit
+import com.faxe.bondtun.ServerLink
 import com.faxe.bondtun.Tunnel
-import com.mqvpn.sdk.core.MqvpnSdk
-import com.mqvpn.sdk.core.model.LinkParse
 
-/** Links copied out of a terminal arrive with quotes, spaces and line breaks. */
-fun cleanLink(raw: String): String {
-    val s = raw.filterNot { it.isWhitespace() || it == '"' || it == '\'' || it == '`' }
-    val at = s.indexOf("mqvpn://")
-    return if (at >= 0) s.substring(at) else s
-}
-
-/** The exit server in an mqvpn:// link, or what is wrong with the link. */
-fun exitFromLink(raw: String, name: String): Pair<Exit?, String?> {
-    val link = cleanLink(raw)
-    if (!link.startsWith("mqvpn://")) return null to "That isn't a server link. It starts with mqvpn://"
-    return when (val r = runCatching { MqvpnSdk.parseLink(link) }.getOrNull()) {
-        is LinkParse.Ok -> Exit(
-            name = name.trim().ifEmpty { r.link.host },
-            host = r.link.host,
-            port = r.link.port,
-            key = r.link.authKey,
-            pin = r.link.pin,
-        ) to null
-        is LinkParse.UnusableKey -> null to "The key in this link can't be used. Make a new link on the server."
-        else -> null to "This link is damaged. Copy it again from the server (mqvpn-server-info)."
+/** Adds (or refreshes) every location in a pasted block; returns how many. */
+fun addLocations(found: List<Exit>): Int {
+    if (found.isEmpty()) return 0
+    ConfigStore.update { c ->
+        var exits = c.exits
+        var first: String? = null
+        for (e in found) {
+            val i = exits.indexOfFirst { it.host == e.host && it.port == e.port }
+            val merged = if (i >= 0) {
+                val old = exits[i]
+                // keep a name you gave it, unless the server named it
+                e.copy(
+                    id = old.id,
+                    name = if (e.name == e.host) old.name else e.name,
+                    flag = if (e.flag == "🌐") old.flag else e.flag,
+                )
+            } else {
+                e
+            }
+            exits = if (i >= 0) exits.toMutableList().also { it[i] = merged } else exits + merged
+            if (first == null) first = merged.id
+        }
+        c.copy(exits = exits, activeExit = c.activeExit ?: first)
     }
+    return found.size
 }
 
 @Composable
@@ -76,53 +79,32 @@ fun LocationsScreen() {
 
     Screen(
         "Location",
-        "Your exit server decides the address and location websites see. Add servers in other places to switch.",
+        "Pick where your traffic comes out. You always bond to your own server; countries go on from there.",
     ) {
-        Panel("Exit servers", footer = "Switching while connected reconnects through the new server.") {
+        Panel("Locations", footer = "Switching while on reconnects through the new location.") {
             if (config.exits.isEmpty()) {
                 ActionRow(
-                    "No servers yet",
-                    "On the server, run: mqvpn-server-info --host YOUR_IP:10020 and paste the link it prints.",
+                    "No locations yet",
+                    "On the server run the Bondtun locations script, or  mqvpn-server-info, and paste what it prints.",
                 )
             }
             config.exits.forEachIndexed { i, e ->
                 if (i > 0) RowDivider()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (e.id != current?.id) {
-                                ConfigStore.update { it.copy(activeExit = e.id) }
-                                Tunnel.reconnect("Switching to ${e.name}…")
-                            }
-                        }
-                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = e.id == current?.id, onClick = null)
-                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                        Text(e.name, style = MaterialTheme.typography.bodyLarge, color = Ink)
-                        Text(
-                            "${e.host}:${e.port}" + if (e.pin.isNotEmpty()) " · pinned" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Dim,
-                        )
-                    }
-                    IconButton(onClick = { renaming = e }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Rename", tint = Dim)
-                    }
-                    IconButton(onClick = { deleting = e }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Dim)
-                    }
-                }
+                LocationRow(
+                    e,
+                    selected = e.id == current?.id,
+                    onSelect = { choose(config, e) },
+                    onRename = { renaming = e },
+                    onDelete = { deleting = e },
+                )
             }
             RowDivider()
-            ActionRow("Add a server from its link", titleColor = Accent, onClick = { adding = true })
+            ActionRow("Add from links", "Paste one link or the whole block", titleColor = Accent, onClick = { adding = true })
         }
     }
 
     if (adding) {
-        AddExitDialog(
+        AddDialog(
             initial = link,
             onDismiss = {
                 adding = false
@@ -130,9 +112,7 @@ fun LocationsScreen() {
             },
         )
     }
-    renaming?.let { e ->
-        RenameDialog(e, onDismiss = { renaming = null })
-    }
+    renaming?.let { e -> RenameDialog(e, onDismiss = { renaming = null }) }
     deleting?.let { e ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -154,17 +134,47 @@ fun LocationsScreen() {
     }
 }
 
+private fun choose(config: AppConfig, e: Exit) {
+    if (e.id == config.currentExit?.id) return
+    ConfigStore.update { it.copy(activeExit = e.id) }
+    Tunnel.reconnect("Switching to ${e.name}…")
+}
+
 @Composable
-private fun AddExitDialog(initial: String?, onDismiss: () -> Unit) {
+private fun LocationRow(e: Exit, selected: Boolean, onSelect: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(e.flag, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 6.dp, end = 10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(e.name, style = MaterialTheme.typography.bodyLarge, color = Ink)
+            Text(
+                if (e.relayed) "Through your server" else "${e.host}:${e.port}",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dim,
+            )
+        }
+        IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, contentDescription = "Rename", tint = Dim) }
+        IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Dim) }
+    }
+}
+
+@Composable
+private fun AddDialog(initial: String?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var text by remember {
-        mutableStateOf(initial ?: clipboardText(ctx)?.takeIf { it.contains("mqvpn://") }?.let(::cleanLink) ?: "")
+        mutableStateOf(initial ?: clipboardText(ctx)?.takeIf { it.contains("mqvpn://") } ?: "")
     }
-    var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val found = ServerLink.parseAll(text)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add a server") },
+        title = { Text("Add locations") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -173,36 +183,32 @@ private fun AddExitDialog(initial: String?, onDismiss: () -> Unit) {
                         text = it
                         error = null
                     },
-                    label = { Text("Server link (mqvpn://…)") },
-                    minLines = 2,
-                    maxLines = 4,
+                    label = { Text("Server links (mqvpn://…)") },
+                    minLines = 3,
+                    maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(onClick = { clipboardText(ctx)?.let { text = cleanLink(it) } }) { Text("Paste") }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(24) },
-                    label = { Text("Name, e.g. Miami") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                TextButton(onClick = { clipboardText(ctx)?.let { text = it } }) { Text("Paste") }
+                Text(
+                    when {
+                        found.isEmpty() -> "Paste the link from  mqvpn-server-info, or the whole block the locations script prints."
+                        else -> "Found: " + found.joinToString { "${it.flag} ${it.name}" }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Dim,
                 )
                 error?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                val (exit, problem) = exitFromLink(text, name)
-                if (exit == null) {
-                    error = problem
+                if (found.isEmpty()) {
+                    error = "No server link found. It starts with mqvpn:// and includes key=…"
                 } else {
-                    ConfigStore.update { c ->
-                        val others = c.exits.filterNot { it.host == exit.host && it.port == exit.port }
-                        c.copy(exits = others + exit, activeExit = exit.id)
-                    }
-                    Tunnel.reconnect("Switching to ${exit.name}…")
+                    addLocations(found)
                     onDismiss()
                 }
-            }) { Text("Add") }
+            }) { Text(if (found.size > 1) "Add ${found.size}" else "Add") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

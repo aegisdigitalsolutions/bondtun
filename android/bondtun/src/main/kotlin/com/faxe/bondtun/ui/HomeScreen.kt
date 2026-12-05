@@ -23,10 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Wifi
@@ -44,48 +40,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.LaneLive
-import com.faxe.bondtun.Mode
 import com.faxe.bondtun.ShareService
 import com.faxe.bondtun.Tunnel
 import com.mqvpn.sdk.core.model.MqvpnState
 import java.util.Locale
 
-val Mode.icon: ImageVector
-    get() = when (this) {
-        Mode.SPEED -> Icons.Filled.Bolt
-        Mode.CALLS -> Icons.Filled.Call
-        Mode.MONEY -> Icons.Filled.CreditCard
-        Mode.SECURITY -> Icons.Filled.Lock
-    }
-
 @Composable
-fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
+fun HomeScreen(openSetup: () -> Unit, openLocation: () -> Unit) {
     val config by ConfigStore.config.collectAsState()
     val state by Tunnel.state.collectAsState()
     val live by Tunnel.live.collectAsState()
     val busy by Tunnel.busy.collectAsState()
     val message by Tunnel.message.collectAsState()
-    val applied by Tunnel.applied.collectAsState()
     val share by ShareService.state.collectAsState()
     val ctx = LocalContext.current
 
     // Android's VPN prompt said no, or never opened (it refuses when another
-    // VPN app is set to Always-on). Shown until the next Connect.
+    // VPN app is set to Always-on). Shown until the next tap on the switch.
     var refused by remember { mutableStateOf(false) }
 
-    // One system dialog at a time, chained like the stock mqvpn app:
-    // notifications → VPN permission → connect.
+    // One system dialog at a time: notifications → VPN permission → on.
     val askVpn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) {
             EventLog.add("VPN permission: granted")
-            Tunnel.connect()
+            Tunnel.turnOn(ctx)
         } else {
             EventLog.add("VPN permission: declined, or Android never opened the prompt (result ${r.resultCode})")
             Tunnel.note(null)
@@ -93,11 +77,10 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
         }
     }
 
-    fun askVpnThenConnect() {
+    fun askVpnThenTurnOn() {
         val ask = Tunnel.permissionIntent()
         if (ask == null) {
-            EventLog.add("VPN permission: already granted")
-            Tunnel.connect()
+            Tunnel.turnOn(ctx)
             return
         }
         EventLog.add("VPN permission: asking Android")
@@ -113,24 +96,24 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
 
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         EventLog.add("Notifications: ${if (ok) "allowed" else "not allowed"}")
-        askVpnThenConnect()
+        askVpnThenTurnOn()
     }
 
-    fun connect() {
+    fun turnOn() {
         refused = false
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            askVpnThenConnect()
+            askVpnThenTurnOn()
         }
     }
 
     val connected = state is MqvpnState.Connected
     val starting = busy || state is MqvpnState.Connecting || state is MqvpnState.Reconnecting
+    val on = connected || starting
     val exit = config.currentExit
-    val pending = connected && applied != null && applied != Tunnel.settingsKey(config)
 
     val subtitle = when (val s = state) {
         is MqvpnState.Connected -> {
@@ -146,43 +129,54 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
     }
 
     Screen("Bondtun", subtitle) {
-        // MARK: connect
+        // MARK: the switch
         Surface(
-            onClick = { if (connected || starting) Tunnel.disconnect() else connect() },
-            shape = RoundedCornerShape(22.dp),
+            onClick = { if (on) Tunnel.turnOff(ctx) else turnOn() },
+            shape = RoundedCornerShape(26.dp),
             color = if (connected) Accent else PanelHigh,
-            border = if (starting && !connected) BorderStroke(1.dp, Accent) else null,
-            modifier = Modifier.fillMaxWidth().height(76.dp),
+            border = if (on && !connected) BorderStroke(1.dp, Accent) else null,
+            modifier = Modifier.fillMaxWidth().height(96.dp),
         ) {
             Row(
-                Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.Center,
+                Modifier.fillMaxSize().padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     Icons.Filled.PowerSettingsNew,
                     contentDescription = null,
                     tint = if (connected) Color(0xFF00210F) else Accent,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(34.dp),
                 )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    when {
-                        connected -> "Disconnect"
-                        starting -> "Connecting… (tap to stop)"
-                        else -> "Connect"
-                    },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (connected) Color(0xFF00210F) else Ink,
-                )
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            connected -> "On"
+                            on -> "Turning on…"
+                            else -> "Off"
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (connected) Color(0xFF00210F) else Ink,
+                    )
+                    Text(
+                        when {
+                            connected && share.running -> "Bonding this phone and sharing its lines"
+                            connected -> "Bonding this phone"
+                            on -> "Tap to turn off"
+                            else -> "Tap to bond this phone and share its lines"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (connected) Color(0xFF00210F) else Dim,
+                    )
+                }
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Warn) }
         if (refused && !connected && !starting) {
             Banner(
                 "Android didn't let Bondtun start a VPN. Usually another VPN app (L×Box, sing-box) is set to " +
-                    "Always-on: open VPN settings, tap the gear next to it, turn off Always-on VPN, then tap Connect.",
+                    "Always-on: open VPN settings, tap the gear next to it, turn off Always-on VPN, then try again.",
                 action = "VPN settings",
                 color = Bad,
             ) {
@@ -193,31 +187,17 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
         }
         if (state is MqvpnState.Error) {
             Text(
-                "Check the server in Location. If it keeps failing, run tools/exit-server.sh on the server.",
+                "Check the server in Location. More → Log shows each step.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Dim,
             )
         }
-        if (pending) {
-            Banner("Settings changed. Reconnect to use them.", action = "Reconnect") {
-                Tunnel.reconnect("Reconnecting with your new settings…")
-            }
-        }
         if (exit == null) {
             Banner("No exit server yet.", action = "Add one", color = Sky) { openLocation() }
         }
-
-        // MARK: modes
-        Panel("Mode", footer = config.mode.summary) {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeTile(Mode.SPEED, config.mode, Modifier.weight(1f))
-                    ModeTile(Mode.CALLS, config.mode, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeTile(Mode.MONEY, config.mode, Modifier.weight(1f))
-                    ModeTile(Mode.SECURITY, config.mode, Modifier.weight(1f))
-                }
+        if (!config.canShare) {
+            Banner("Set the team key so your iPhones and iPad can use this phone's lines.", action = "Setup", color = Sky) {
+                openSetup()
             }
         }
 
@@ -239,21 +219,10 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
                     SmallStat("Delay", "${live.rttMs} ms", Modifier.weight(1f))
                     SmallStat("Total", "↓${formatBytes(live.rxBytes)} ↑${formatBytes(live.txBytes)}", Modifier.weight(1.4f))
                 }
-                RowDivider()
-                Text(
-                    "Packets ${live.sent} sent · ${live.recv} received · ${live.lost} lost",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Dim,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                )
             }
 
             val total = live.lanes.sumOf { it.downBps + it.upBps }
-            Panel(
-                "Lanes",
-                footer = "Each line is a lane. Speed spreads traffic over every Active lane; Standby lanes wait " +
-                    "until another drops.",
-            ) {
+            Panel("Lines", footer = "Every line carries traffic. Each connection and each call stays on one line.") {
                 if (live.lanes.isEmpty()) {
                     ActionRow("Waiting for lines…", "Wi-Fi and cellular join as soon as Android hands them over.")
                 }
@@ -265,78 +234,46 @@ fun HomeScreen(openLines: () -> Unit, openLocation: () -> Unit) {
         }
 
         // MARK: location + sharing
-        Panel("Exit") {
+        Panel("Location") {
             ActionRow(
-                exit?.name ?: "No exit server",
-                exit?.let { "${it.host}:${it.port}" } ?: "Tap to add the server link",
+                exit?.let { "${it.flag}  ${it.name}" } ?: "No exit server",
+                exit?.let { if (it.relayed) "Through your server" else "${it.host}:${it.port}" }
+                    ?: "Tap to add the server link",
                 value = "Change",
                 onClick = openLocation,
             )
         }
         Panel("Sharing with your devices") {
+            val st = share.stats
             when {
-                !config.lines.share -> ActionRow(
-                    "Off",
-                    "Turn it on so your iPhones and iPad can bond this phone's lines too.",
-                    value = "Set up",
-                    onClick = openLines,
+                !config.canShare -> ActionRow("Needs the team key", "Setup → Team key", onClick = openSetup)
+                share.error != null -> ActionRow("Not running", share.error, titleColor = Bad, onClick = openSetup)
+                !share.running -> ActionRow(
+                    if (on) "Starting…" else "Off",
+                    "Turns on with the switch.",
                 )
-                share.error != null -> ActionRow("Not running", share.error, titleColor = Bad, onClick = openLines)
                 else -> {
-                    val st = share.stats
-                    val who = if (st.devices.isEmpty()) "No device using it yet" else
-                        "${st.devices.size} ${if (st.devices.size == 1) "device" else "devices"}: ${st.devices.joinToString()}"
                     ActionRow(
                         "On as “${config.lines.deviceName}”",
-                        who,
-                        value = "Lines",
-                        onClick = openLines,
+                        if (st.devices.isEmpty()) "No device using it yet" else
+                            "${st.devices.size} ${if (st.devices.size == 1) "device" else "devices"}: ${st.devices.joinToString()}",
                     )
                     RowDivider()
-                    ActionRow(
-                        "Lent through cellular",
-                        "↑ ${formatBytes(st.cellUp)}  ↓ ${formatBytes(st.cellDown)}",
-                    )
+                    ActionRow("Lent through cellular", "↑ ${formatBytes(st.cellUp)}  ↓ ${formatBytes(st.cellDown)}")
                     if (config.lines.shareWifi) {
                         RowDivider()
+                        ActionRow("Lent through Wi-Fi", "↑ ${formatBytes(st.wifiUp)}  ↓ ${formatBytes(st.wifiDown)}")
+                    }
+                    if (st.refused > 0) {
+                        RowDivider()
                         ActionRow(
-                            "Lent through Wi-Fi",
-                            "↑ ${formatBytes(st.wifiUp)}  ↓ ${formatBytes(st.wifiDown)}",
+                            "Refused ${st.refused} requests",
+                            "A device tried with a different team key.",
+                            titleColor = Warn,
                         )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ModeTile(mode: Mode, current: Mode, modifier: Modifier) {
-    val selected = mode == current
-    Surface(
-        onClick = {
-            if (!selected) {
-                ConfigStore.update { it.copy(mode = mode) }
-                Tunnel.reconnect("Switching to ${mode.title}…")
-            }
-        },
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) AccentSoft else PanelHigh,
-        border = if (selected) BorderStroke(1.dp, Accent) else null,
-        modifier = modifier.height(64.dp),
-    ) {
-        Row(
-            Modifier.fillMaxSize().padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(mode.icon, contentDescription = null, tint = if (selected) Accent else Dim)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                mode.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = Ink,
-            )
         }
     }
 }

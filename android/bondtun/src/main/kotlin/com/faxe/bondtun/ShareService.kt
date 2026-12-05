@@ -90,8 +90,9 @@ class ShareService : Service() {
                 "Your other Bondtun devices can bond its lines",
             ),
         )
-        val lines = ConfigStore.config.value.lines
-        if (!lines.share || lines.teamKey.isBlank()) {
+        val config = ConfigStore.config.value
+        val lines = config.lines
+        if (!config.on || !config.canShare) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -149,7 +150,7 @@ class ShareService : Service() {
         override fun uplinks(): Long {
             val lines = ConfigStore.config.value.lines
             var mask = 0L
-            if (lines.shareCellular && cell != null) mask = mask or 1L
+            if (cell != null) mask = mask or 1L
             if (lines.shareWifi && wifi != null) mask = mask or 2L
             return mask
         }
@@ -213,11 +214,11 @@ class ShareService : Service() {
         private val status = MutableStateFlow(ShareStatus())
         val state: StateFlow<ShareStatus> = status.asStateFlow()
 
-        /** Start or stop sharing to match the settings. */
+        /** Start or stop sharing to match the switch and the team key. */
         fun sync(ctx: Context) {
-            val lines = ConfigStore.config.value.lines
+            val config = ConfigStore.config.value
             val intent = Intent(ctx, ShareService::class.java)
-            if (lines.share && lines.teamKey.isNotBlank()) {
+            if (config.on && config.canShare) {
                 ctx.startForegroundService(intent)
             } else {
                 ctx.stopService(intent)

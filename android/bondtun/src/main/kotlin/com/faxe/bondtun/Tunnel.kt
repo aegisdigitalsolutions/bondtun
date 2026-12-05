@@ -9,6 +9,7 @@ import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.PathInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +78,7 @@ object Tunnel {
     fun init(context: Context) {
         manager = MqvpnManager(context.applicationContext)
         scope.launch { sample() }
+        scope.launch { ConfigStore.config.collect { applyIfRunning() } }
     }
 
     /** Set (or clear, with null) the note under the Connect button. */
@@ -93,6 +95,25 @@ object Tunnel {
             else -> false
         }
 
+    /**
+     * The one switch, after Android allowed the VPN: share this phone's lines
+     * (when a team key is set) and bond its own traffic.
+     */
+    fun turnOn(ctx: Context) {
+        EventLog.add("Switch: on")
+        ConfigStore.update { it.copy(on = true) }
+        ShareService.sync(ctx)
+        connect()
+    }
+
+    /** The one switch off: stop bonding and stop sharing. */
+    fun turnOff(ctx: Context) {
+        EventLog.add("Switch: off")
+        ConfigStore.update { it.copy(on = false) }
+        ShareService.sync(ctx)
+        disconnect()
+    }
+
     fun connect() {
         if (busyState.value) return
         scope.launch {
@@ -106,7 +127,7 @@ object Tunnel {
     }
 
     fun disconnect() {
-        EventLog.add("Disconnect tapped")
+        applyJob?.cancel()
         messageState.value = null
         appliedState.value = null
         manager.disconnect()
@@ -140,13 +161,11 @@ object Tunnel {
             return
         }
         messageState.value = "Starting the tunnel…"
-        val resolved = if (before.mode == Mode.SECURITY) emptyList() else resolveDirect(before.directDomains())
-        ConfigStore.update { it.copy(resolvedDirect = resolved) }
-        val cfg = ConfigStore.config.value
+        val cfg = before
         EventLog.add(
-            "Connect: ${exit.host}:${exit.port}, ${cfg.mode.title} mode, " +
+            "Connect: ${exit.name} (${exit.host}:${exit.port}${if (exit.relayed) ", via your server" else ""}), " +
                 "Wi-Fi ${if (cfg.lines.wifi) "on" else "off"}, cellular ${if (cfg.lines.cellular) "on" else "off"}, " +
-                "${cfg.skipApps.size} apps skip, ${resolved.size} looked-up direct addresses",
+                "${cfg.skipApps.size} apps skip",
         )
         try {
             manager.connect(cfg.engineConfig(exit), BondtunVpnService::class.java)
@@ -161,13 +180,33 @@ object Tunnel {
     /** The parts of the settings the tunnel uses; when they change, a reconnect applies them. */
     fun settingsKey(c: AppConfig): String = ConfigStore.json.encodeToString(
         AppConfig.serializer(),
-        c.copy(
-            exits = listOfNotNull(c.currentExit),
-            activeExit = null,
+        AppConfig(
+            on = true,
+            exits = listOfNotNull(c.currentExit?.copy(name = "", flag = "")),
+            skipApps = c.skipApps.sorted(),
             lines = LinesConfig(wifi = c.lines.wifi, cellular = c.lines.cellular),
-            resolvedDirect = emptyList(),
         ),
     )
+
+    private var applyJob: Job? = null
+
+    /**
+     * Changes apply on their own: while connected, a change the tunnel uses
+     * reconnects it once the edits settle, so what the screens show is always
+     * what is running.
+     */
+    fun applyIfRunning() {
+        val applied = appliedState.value ?: return
+        if (!isOn || settingsKey(ConfigStore.config.value) == applied) return
+        applyJob?.cancel()
+        applyJob = scope.launch {
+            delay(1500)
+            while (busyState.value) delay(200)
+            if (isOn && settingsKey(ConfigStore.config.value) != appliedState.value) {
+                reconnect("Applying your changes…")
+            }
+        }
+    }
 
     private suspend fun sample() {
         var lastT = SystemClock.elapsedRealtime()

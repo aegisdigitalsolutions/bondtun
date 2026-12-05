@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -63,9 +62,8 @@ class MainActivity : ComponentActivity() {
 
 private enum class Tab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Filled.Home),
-    LINES("Lines", Icons.Filled.SignalCellularAlt),
-    RULES("Rules", Icons.Filled.Tune),
     LOCATION("Location", Icons.Filled.Public),
+    SETUP("Setup", Icons.Filled.Tune),
     MORE("More", Icons.Filled.MoreHoriz),
 }
 
@@ -94,12 +92,11 @@ private fun Root() {
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
                 Tab.HOME -> HomeScreen(
-                    openLines = { tab = Tab.LINES },
+                    openSetup = { tab = Tab.SETUP },
                     openLocation = { tab = Tab.LOCATION },
                 )
-                Tab.LINES -> LinesScreen()
-                Tab.RULES -> RulesScreen()
                 Tab.LOCATION -> LocationsScreen()
+                Tab.SETUP -> SetupScreen()
                 Tab.MORE -> MoreScreen()
             }
         }

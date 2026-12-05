@@ -46,7 +46,6 @@ class BondtunVpnService : MqvpnVpnService() {
 
     override fun onCreateTun(info: TunnelInfo, config: MqvpnConfig): ParcelFileDescriptor {
         val app = ConfigStore.config.value
-        val strict = app.mode == Mode.SECURITY
         val b = Builder()
             .setSession("Bondtun")
             .addAddress(info.assignedIp, info.prefix)
@@ -76,17 +75,11 @@ class BondtunVpnService : MqvpnVpnService() {
         // This app's own sockets (line sharing) are pinned to a line and never
         // belong in the tunnel.
         skip(b, packageName)
-        if (!strict) app.skipApps.forEach { skip(b, it) }
+        app.skipApps.forEach { skip(b, it) }
 
         if (Build.VERSION.SDK_INT >= 33) {
-            val outside = buildList {
-                if (app.engine.lanBypass) addAll(LOCAL_RANGES)
-                if (!strict) {
-                    addAll(app.directCidrs())
-                    addAll(app.resolvedDirect)
-                }
-            }.distinct()
-            for (c in outside) {
+            // printers, casting and this phone's hotspot stay outside the tunnel
+            for (c in LOCAL_RANGES) {
                 val (addr, len) = Cidr.parse(c) ?: continue
                 try {
                     b.excludeRoute(IpPrefix(addr, len))
@@ -95,7 +88,7 @@ class BondtunVpnService : MqvpnVpnService() {
                 }
             }
             // the tunnel's own subnet stays inside even when private ranges skip it
-            if (app.engine.lanBypass && info.prefix in 8..30) {
+            if (info.prefix in 8..30) {
                 Cidr.parse("${info.assignedIp}/${info.prefix}")?.let { (addr, len) ->
                     try {
                         b.addRoute(IpPrefix(addr, len))
@@ -119,7 +112,7 @@ class BondtunVpnService : MqvpnVpnService() {
         EventLog.add(
             "Tunnel: interface up, ${info.assignedIp}/${info.prefix}, MTU ${info.mtu}, " +
                 "IPv6 ${if (info.hasV6) "yes" else "no"}, DNS ${config.dnsServers.joinToString()}, " +
-                "${if (strict) 0 else app.skipApps.size} apps skip",
+                "${app.skipApps.size} apps skip",
         )
         return tun
     }
@@ -148,7 +141,7 @@ class BondtunVpnService : MqvpnVpnService() {
             is MqvpnState.Connected -> {
                 val app = ConfigStore.config.value
                 val exit = app.currentExit?.name ?: "exit server"
-                Notifications.post(this, Notifications.TUNNEL_ID, notification("${app.mode.title} · through $exit"))
+                Notifications.post(this, Notifications.TUNNEL_ID, notification("Bonding · through $exit"))
             }
             is MqvpnState.Reconnecting ->
                 Notifications.post(this, Notifications.TUNNEL_ID, notification("Reconnecting…"))
