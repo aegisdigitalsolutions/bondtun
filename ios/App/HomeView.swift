@@ -187,7 +187,12 @@ private struct PendingChangesSection: View {
     @EnvironmentObject var tunnel: TunnelService
 
     var body: some View {
-        if tunnel.isConnected, let applied = tunnel.appliedConfig, applied != store.config {
+        if tunnel.applying {
+            Section {
+                Label("Applying your changes…", systemImage: "arrow.clockwise")
+                    .foregroundColor(.secondary)
+            }
+        } else if tunnel.isConnected, tunnel.isStale(store.config) {
             Section {
                 Button {
                     Task { await tunnel.connect(store.config) }
@@ -195,7 +200,7 @@ private struct PendingChangesSection: View {
                     Label("Apply changes now (reconnects for a second)", systemImage: "arrow.clockwise")
                 }
             } footer: {
-                Text("You changed settings while connected. They take effect when you reconnect.")
+                Text("Your changes apply on their own in a moment. Tap to apply them right away.")
             }
         }
     }

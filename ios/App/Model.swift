@@ -29,9 +29,9 @@ enum Mode: String, Codable, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .speed:
-            return "Every line works at once. Each connection gets a lane, and big transfers spread across all of them."
+            return "Every line works at once. Each connection and each call stays in its own lane, and many connections spread across all of them."
         case .calls:
-            return "Lowest delay. Call traffic is copied onto every line, so a line dropping out never drops the call."
+            return "Lowest delay. Everything your calls send (SIP, WhatsApp, FaceTime, Wi-Fi calling apps) is copied onto every line, so a line dropping out never drops the call."
         case .money:
             return "One steady line at a time, the others wait as backup, so banks and payment apps see a stable connection. Apple Pay, Wallet and your Go direct rules skip the exit server."
         case .security:
@@ -51,6 +51,9 @@ struct Exit: Codable, Identifiable, Hashable {
     var key: String
     var pin: String = ""
     var insecure: Bool = false
+    /// A location your server reaches through another VPN (link has relay=1).
+    /// Optional so configs saved before it existed still load.
+    var relayed: Bool? = nil
 
     var address: String { "\(host):\(port)" }
 }
@@ -307,23 +310,32 @@ struct AppConfig: Codable, Equatable {
         let ports = Array(callPorts.prefix(15))
         var copied = ports
         if engine.dnsBoost && !copied.contains(53) { copied.append(53) }
-        var scheduler: Scheduler = .wlb
+        var scheduler: Scheduler = .wlbUdpPin
         var redundant = !copied.isEmpty
         var redundantPorts = copied
         switch mode {
-        case .speed, .security: scheduler = .wlb
+        case .speed, .security:
+            // Every line carries traffic, but each connection and each call
+            // stays on one line. Spraying a call's packets across lines with
+            // different delays is what made voices sound robotic.
+            scheduler = .wlbUdpPin
         case .calls:
             scheduler = .minrtt
             redundant = true
-            // no call ports listed = every UDP packet (DNS included) is copied
-            redundantPorts = ports.isEmpty ? [] : copied
+            // Every outgoing UDP packet is copied onto every line (an empty
+            // list means all UDP). Call audio rides on ports nobody can list
+            // ahead of time (SIP's RTP, WhatsApp, FaceTime), so copy them all.
+            redundantPorts = []
         case .money: scheduler = .failover
         }
         SplitSettings(scheduler: scheduler, redundantEnabled: redundant, redundantPorts: redundantPorts,
                       redundantPortsMalformed: false).merged(into: &d)
         ReorderSettings(enabled: engine.reorderQUIC && mode != .calls,
                         profile: ReorderSettings.profileCellularBond, ports: [443]).merged(into: &d)
-        HybridSettings(enabled: engine.hybridTCP, tcpMode: HybridSettings.modeAuto).merged(into: &d)
+        // Locations reached through your server exit via another VPN, and the
+        // TCP lane would leave from the server itself: keep it off there.
+        HybridSettings(enabled: engine.hybridTCP && exit.relayed != true,
+                       tcpMode: HybridSettings.modeAuto).merged(into: &d)
         ProtectionSettings(killSwitch: mode == .security, autoReconnect: engine.autoReconnect).merged(into: &d)
         PacketSizeSettings(pmtud: false).merged(into: &d)
         PathPolicy(wifi: lines.wifi, cellular: lines.cellular, backup: [.cellular]).merged(into: &d)

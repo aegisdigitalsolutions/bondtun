@@ -9,7 +9,7 @@ struct RulesView: View {
         NavigationStack {
             List {
                 Section {
-                    Hint("Rules decide what skips the exit server, what gets blocked, and which call ports get copied onto every line. They apply in every mode except Security (which sends everything through the exit). Changes take effect when you reconnect.")
+                    Hint("Rules decide what skips the exit server, what gets blocked, and which call ports get copied onto every line. They apply in every mode except Security (which sends everything through the exit). Changes apply on their own while you are connected.")
                 }
                 Section {
                     ForEach(store.config.rules) { rule in

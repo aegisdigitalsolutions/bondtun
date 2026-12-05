@@ -26,6 +26,11 @@ final class TunnelService: ObservableObject {
     @Published private(set) var busy = false
     /// The configuration the running tunnel was started with.
     @Published private(set) var appliedConfig: AppConfig?
+    /// A settings change is being applied (the tunnel reconnects for a second).
+    @Published private(set) var applying = false
+
+    private var applyTask: Task<Void, Never>?
+    private static let appliedKey = "bondtun.applied.v4"
 
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
@@ -53,6 +58,13 @@ final class TunnelService: ObservableObject {
             manager = all.first
             watch()
             setStatus(manager?.connection.status ?? .invalid)
+            // Reopened while connected: remember what the running tunnel uses,
+            // so changes made now are applied too.
+            if isRunning, appliedConfig == nil,
+               let data = UserDefaults.standard.data(forKey: Self.appliedKey),
+               let saved = try? JSONDecoder().decode(AppConfig.self, from: data) {
+                appliedConfig = saved
+            }
         } catch {
             lastError = "Couldn't read VPN settings: \(error.localizedDescription)"
         }
@@ -98,6 +110,12 @@ final class TunnelService: ObservableObject {
     }
 
     private static func explain(_ err: Error) -> String {
+        let ns = err as NSError
+        // MQVPN_ERR_INVALID_ARG (-1) closing the tunnel: the server hands out
+        // IPv6 and the packet size leaves less than 1280 bytes for it.
+        if ns.domain == "org.mqvpn.app" && ns.code == -1 {
+            return "The tunnel refused this packet size because your server hands out IPv6. Run the server update (tools/exit-server.sh), or set More → Packet size back to Standard."
+        }
         let msg = err.localizedDescription
         if msg.contains("TLS") { return "The server's certificate didn't match the pin. Check the location's pin, or paste its link again." }
         if msg.contains("unresolved") { return "Couldn't find the server address. Check the location's address." }
@@ -125,13 +143,52 @@ final class TunnelService: ObservableObject {
             }
             try m.connection.startVPNTunnel()
             appliedConfig = config
+            if let data = try? JSONEncoder().encode(config) {
+                UserDefaults.standard.set(data, forKey: Self.appliedKey)
+            }
         } catch {
             lastError = "Couldn't start: \(error.localizedDescription)"
         }
     }
 
     func disconnect() {
+        applyTask?.cancel()
         manager?.connection.stopVPNTunnel()
+    }
+
+    /// The parts of `config` the tunnel actually uses, comparable as a whole.
+    static func tunnelSettings(_ config: AppConfig) -> NSDictionary {
+        guard let exit = config.currentExit else { return NSDictionary() }
+        var d = config.providerConfiguration(for: exit)
+        d["bondtun.exit"] = exit.address
+        return d as NSDictionary
+    }
+
+    /// True when the running tunnel was started with different settings.
+    func isStale(_ config: AppConfig) -> Bool {
+        guard isRunning, let applied = appliedConfig else { return false }
+        return Self.tunnelSettings(applied) != Self.tunnelSettings(config)
+    }
+
+    /// Changes apply on their own: while connected, a change the tunnel uses
+    /// reconnects it once the edits settle (1.5 s), so what the screens show
+    /// is always what is running.
+    func applyIfRunning(_ config: AppConfig) {
+        guard isStale(config) else { return }
+        applyTask?.cancel()
+        applyTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            // a reconnect already under way (switching location or mode) goes first
+            for _ in 0..<50 {
+                guard let self, !Task.isCancelled else { return }
+                if !self.busy { break }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            guard !Task.isCancelled, let self, self.isStale(config) else { return }
+            self.applying = true
+            await self.connect(config)
+            self.applying = false
+        }
     }
 
     private func save(_ config: AppConfig, exit: Exit) async throws {

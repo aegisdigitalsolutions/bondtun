@@ -3,19 +3,33 @@ import UIKit
 
 /// Reads an mqvpn:// link (what `mqvpn-server-info` prints on the server).
 enum ExitLink {
+    /// One mqvpn://host:port?key=…&pin=… link. Bondtun's server also adds
+    /// name=, flag= and relay=1 (a location it reaches through another VPN).
     static func parse(_ text: String, name: String = "") -> Exit? {
         // Terminals wrap long links and wrap them in quotes: drop both.
         var t = text.components(separatedBy: .whitespacesAndNewlines).joined()
         if let r = t.range(of: "mqvpn://", options: .caseInsensitive) { t = String(t[r.lowerBound...]) }
-        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "'\"`<>"))
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "'\"`<>,;"))
         guard let c = URLComponents(string: t), c.scheme?.lowercased() == "mqvpn",
               let host = c.host, !host.isEmpty else { return nil }
         let items = c.queryItems ?? []
-        guard let key = items.first(where: { $0.name == "key" })?.value, !key.isEmpty else { return nil }
-        let pin = items.first(where: { $0.name == "pin" })?.value ?? ""
+        func value(_ n: String) -> String? {
+            guard let v = items.first(where: { $0.name == n })?.value, !v.isEmpty else { return nil }
+            return v
+        }
+        guard let key = value("key") else { return nil }
+        let pin = value("pin") ?? ""
         let port = c.port ?? 443
-        let shown = name.isEmpty ? host : name
-        return Exit(name: shown, flag: "🌐", host: host, port: port, key: key, pin: pin)
+        let shown = name.isEmpty ? (value("name") ?? host) : name
+        return Exit(name: shown, flag: value("flag") ?? "🌐", host: host, port: port, key: key, pin: pin,
+                    relayed: value("relay") == "1" ? true : nil)
+    }
+
+    /// Every link in a pasted block (the server prints one per location).
+    static func parseAll(_ text: String) -> [Exit] {
+        let joined = text.components(separatedBy: .whitespacesAndNewlines).joined()
+        return joined.components(separatedBy: "mqvpn://").dropFirst()
+            .compactMap { $0.isEmpty ? nil : parse("mqvpn://" + $0) }
     }
 }
 
@@ -25,6 +39,7 @@ struct LocationsView: View {
     @State private var editing: Exit?
     @State private var adding = false
     @State private var pasteError: String?
+    @State private var pasteNote: String?
 
     var body: some View {
         List {
@@ -66,10 +81,13 @@ struct LocationsView: View {
                 if let pasteError {
                     Text(pasteError).font(.footnote).foregroundColor(.btBad)
                 }
+                if let pasteNote {
+                    Text(pasteNote).font(.footnote).foregroundColor(.secondary)
+                }
             } header: {
                 Text("Add a location")
             } footer: {
-                Text("On your server (Termius), run  mqvpn-server-info  and copy the mqvpn:// link it prints. To add another country, make a small server there and run the Bondtun exit installer; it prints a link too.")
+                Text("On your server (Termius), run  mqvpn-server-info  and copy the mqvpn:// link it prints. For countries, run the Bondtun locations script on the server and paste the whole block of links it prints: every country is added at once.")
             }
         }
         .listStyle(.insetGrouped)
@@ -102,24 +120,37 @@ struct LocationsView: View {
 
     private func pasteLink() {
         pasteError = nil
+        pasteNote = nil
         guard let text = UIPasteboard.general.string else {
             pasteError = "The clipboard is empty. Copy the mqvpn:// link first."
             return
         }
-        guard var exit = ExitLink.parse(text) else {
+        let found = ExitLink.parseAll(text)
+        guard !found.isEmpty else {
             pasteError = "That isn't a server link. It should start with mqvpn:// and include key=…"
             return
         }
-        if let i = store.config.exits.firstIndex(where: { $0.host == exit.host && $0.port == exit.port }) {
-            exit.id = store.config.exits[i].id
-            exit.name = store.config.exits[i].name
-            exit.flag = store.config.exits[i].flag
-            store.config.exits[i] = exit
-        } else {
-            store.config.exits.append(exit)
+        var last: Exit?
+        var firstID: UUID?
+        for var exit in found {
+            if let i = store.config.exits.firstIndex(where: { $0.host == exit.host && $0.port == exit.port }) {
+                exit.id = store.config.exits[i].id
+                // keep a name you gave it, unless the server named it
+                if exit.name == exit.host { exit.name = store.config.exits[i].name }
+                if exit.flag == "🌐" { exit.flag = store.config.exits[i].flag }
+                store.config.exits[i] = exit
+            } else {
+                store.config.exits.append(exit)
+            }
+            last = exit
+            if firstID == nil { firstID = exit.id }
         }
-        if store.config.activeExit == nil { store.config.activeExit = exit.id }
-        editing = exit   // let them name it
+        if store.config.activeExit == nil { store.config.activeExit = firstID }
+        if found.count == 1, let one = last, one.name == one.host {
+            editing = one   // a bare link: let them name it
+        } else if found.count > 1 {
+            pasteNote = "Added \(found.count) locations. Tap one to use it."
+        }
     }
 }
 
