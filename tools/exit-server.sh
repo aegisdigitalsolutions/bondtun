@@ -42,6 +42,13 @@ for sec, kv in want.items():
             lines.insert(end, new); end += 1; changed = True
         elif lines[hit].strip() != new:
             lines[hit] = new; changed = True
+# No IPv6 inside the tunnel: the engine refuses IPv6 unless every packet has
+# room for 1280 bytes inside, so with it on the apps' smaller packet sizes
+# (Safe, Small) close the tunnel. The apps keep IPv6 from leaking anyway.
+for i, l in enumerate(lines):
+    if re.match(r"\s*Subnet6\s*=", l, re.I):
+        lines[i] = "# " + l.strip() + "   # off: Bondtun keeps IPv6 out of the tunnel"
+        changed = True
 if changed:
     open(path, "w").write("\n".join(lines) + "\n")
 print("server.conf:", "updated" if changed else "already set")
