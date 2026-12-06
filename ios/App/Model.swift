@@ -487,6 +487,23 @@ struct AppConfig: Codable, Equatable {
         t.fairQueueBytes = int(K.fairQueueKB).map { $0 * 1024 }
         t.holdLimitMB = int(K.holdLimit)
         t.memoryGuardMB = int(K.memoryGuard)
+        // [BBR2] / [BBR]: only the numbers set; the rest keep the protocol's.
+        for (section, algo) in [("BBR2", "bbr2"), ("BBR", "bbr")] {
+            for key in ProfileKeys.keys(in: section) where isSet(key.id) {
+                let v = string(key.id)
+                guard key.problem(v) == nil else { continue }
+                switch key.kind {
+                case .bool:
+                    t.ccValues["\(algo).\(key.name)"] = bool(key.id) ? 1 : 0
+                case .decimals:
+                    for (i, item) in ProfileKey.split(v).enumerated() {
+                        if let d = Double(item) { t.ccValues["\(algo).pacing-gain-\(i + 1)"] = d }
+                    }
+                default:
+                    if let d = Double(v) { t.ccValues["\(algo).\(key.name)"] = d }
+                }
+            }
+        }
         if faxe {
             let size = int(K.faxeMTU).flatMap { (1280...9000).contains($0) ? $0 : nil } ?? EngineTuning.iPhoneFaxeMTU
             t.faxeMTU = min(size, EngineTuning.iPhoneFaxeMTU)

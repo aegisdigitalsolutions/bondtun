@@ -320,6 +320,10 @@ let badCC = ProfileCodec.parse("[BBR2]\nloss-threshold = 200\npacing-gains = 1, 
 check(badCC.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3, 4], "BBR2 numbers checked: \(badCC.diagnostics)")
 check(ProfileKey(section: "BBR2", name: "x", kind: .decimal(0.1...10), defaultValue: nil, note: "").problem("2.885") == nil,
       "decimals accepted")
+let keptCC = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                       local: "[BBR2]\nloss-threshold = 12\n[BBR]\ncwnd-gain = 3\n")).config
+check(keptCC.string("bbr2.loss-threshold") == "12" && keptCC.string("bbr.cwnd-gain") == "3",
+      "a profile from a link keeps this phone's BBR2 and BBR numbers")
 
 if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) {
     let pp = ProfileCodec.parse(published)

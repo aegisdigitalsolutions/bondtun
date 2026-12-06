@@ -312,6 +312,14 @@ final class MqvpnEngine: NSObject {
         let holdMB = tuning.holdLimitMB ?? EngineTuning.iPhoneHoldLimitMB
         let held = EngineTuning.heldPackets(megabytes: holdMB)
         mqvpn_bondtun_set_hold_limit(UInt32(held))
+        // [BBR2] / [BBR] (engine-patches.sh): the protocol's numbers first, then the profile's.
+        mqvpn_bondtun_reset_cc_values()
+        for (k, v) in tuning.ccValues.sorted(by: { $0.key < $1.key }) {
+            let parts = k.split(separator: ".", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let rc = mqvpn_bondtun_set_cc_value(parts[0], parts[1], v)
+            log.notice("[bondtun] \(k, privacy: .public) = \(v, privacy: .public)\(rc == 0 ? "" : " refused (\(rc))", privacy: .public)")
+        }
         log.notice("[bondtun] hold limit \(holdMB, privacy: .public) MB (\(held, privacy: .public) packets)")
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
         // on, at most what iOS takes; set on every connect, so Bond Tun resets it.

@@ -28,6 +28,12 @@ struct ProfilesView: View {
                     NavigationLink { KeyFormView(section: "Lines") } label: {
                         Label("Lines", systemImage: "point.3.connected.trianglepath.dotted")
                     }
+                    NavigationLink { KeyFormView(section: "BBR2") } label: {
+                        Label("BBR2", systemImage: "slider.horizontal.3")
+                    }
+                    NavigationLink { KeyFormView(section: "BBR") } label: {
+                        Label("BBR", systemImage: "slider.horizontal.3")
+                    }
                     NavigationLink { RulesView() } label: {
                         HStack {
                             Label("Rules", systemImage: "list.bullet.rectangle")
@@ -222,6 +228,12 @@ struct KeyFormView: View {
         Form {
             Section {
                 ForEach(keys.filter { !$0.advanced }) { KeyRow(key: $0) }
+            } header: {
+                if section == "BBR2" || section == "BBR" {
+                    Text("How this phone sends (uploads) while congestion is \(section.lowercased()). "
+                         + "Nothing is preset: a number you leave unset keeps the protocol's own, shown in grey.")
+                        .textCase(nil)
+                }
             } footer: {
                 Text("Long-press a setting to put it back to its default.")
             }
@@ -256,7 +268,8 @@ private struct KeyRow: View {
         .padding(.vertical, 2)
         .contextMenu {
             if store.config.isSet(key.id) {
-                Button("Use the default" + (key.defaultValue.map { $0.isEmpty ? "" : " (\($0))" } ?? "")) {
+                Button(key.protocolValue.map { "Use the protocol's (\($0))" }
+                       ?? "Use the default" + (key.defaultValue.map { $0.isEmpty ? "" : " (\($0))" } ?? "")) {
                     store.config.set(key.id, nil)
                     draft = shown
                     error = nil
@@ -268,7 +281,7 @@ private struct KeyRow: View {
     private var title: some View {
         HStack(spacing: 6) {
             Text(key.name).font(.body.monospaced())
-            if !store.config.isSet(key.id) { Pill(text: "default", color: .secondary) }
+            if !store.config.isSet(key.id) { Pill(text: key.protocolValue == nil ? "default" : "protocol", color: .secondary) }
         }
     }
 
@@ -317,6 +330,7 @@ private struct KeyRow: View {
     }
 
     private var placeholder: String {
+        if let p = key.protocolValue { return p }
         switch key.kind {
         case .int(let r, let zero): return zero ? "0 or \(r.lowerBound)-\(r.upperBound)" : "\(r.lowerBound)-\(r.upperBound)"
         case .ips: return "1.1.1.1, 8.8.8.8"
@@ -329,14 +343,21 @@ private struct KeyRow: View {
 
     private var keyboard: UIKeyboardType {
         switch key.kind {
-        case .int, .ports, .ips: return .numbersAndPunctuation
+        case .int, .ports, .ips, .decimal, .decimals: return .numbersAndPunctuation
         default: return .default
         }
     }
 
+    /// An empty number goes back to the default (or the protocol's own).
+    private var clearsToDefault: Bool {
+        if key.protocolValue != nil { return true }
+        if case .int = key.kind { return true }
+        return false
+    }
+
     private func commit() {
         let v = draft.trimmingCharacters(in: .whitespaces)
-        if v.isEmpty, case .int = key.kind {
+        if v.isEmpty, clearsToDefault {
             store.config.set(key.id, nil)   // empty number: back to the default
             error = nil
             draft = shown

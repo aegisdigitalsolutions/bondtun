@@ -33,6 +33,8 @@ struct ProfileKey: Identifiable {
     let defaultValue: String?
     let note: String
     var advanced = false
+    /// The protocol's own value, for keys with no default (BBR2 / BBR): shown, never set.
+    var protocolValue: String? = nil
 
     var id: String { "\(section.lowercased()).\(name)" }
 
@@ -72,7 +74,17 @@ struct ProfileKey: Identifiable {
             return items.count > 16 ? "\(name): at most 16 ports" : nil
         case .names, .text:
             return nil
-        case .decimal, .decimals:
+        case .decimal(let r):
+            guard let d = Double(v), d.isFinite else { return "\(name) takes a number" }
+            return r.contains(d) ? nil : "\(name) must be \(ProfileKey.num(r.lowerBound))-\(ProfileKey.num(r.upperBound))"
+        case .decimals(let count, let r):
+            let items = ProfileKey.split(v)
+            guard items.count == count else { return "\(name) takes \(count) numbers, comma-separated" }
+            for item in items {
+                guard let d = Double(item), d.isFinite, r.contains(d) else {
+                    return "\(name): \(item) must be \(ProfileKey.num(r.lowerBound))-\(ProfileKey.num(r.upperBound))"
+                }
+            }
             return nil
         }
     }
@@ -83,6 +95,11 @@ struct ProfileKey: Identifiable {
         case "false", "no", "off", "0": return false
         default: return nil
         }
+    }
+
+    /// 10.0 as "10", 0.1 as "0.1".
+    static func num(_ d: Double) -> String {
+        d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : String(d)
     }
 
     static func split(_ v: String) -> [String] {
@@ -156,7 +173,7 @@ enum K {
 
 enum ProfileKeys {
     /// Sections that hold key = value settings, in the order a profile lists them.
-    static let sections = ["General", "Engine", "Lines"]
+    static let sections = ["General", "Engine", "Lines", "BBR2", "BBR"]
 
     static let all: [ProfileKey] = [
         // MARK: General
@@ -260,6 +277,149 @@ enum ProfileKeys {
         ProfileKey(section: "Engine", name: "memory-guard", kind: .int(16...48, zero: true),
                    defaultValue: String(EngineTuning.iPhoneMemoryGuardMB),
                    note: "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off."),
+
+        // MARK: BBR2 — how this phone sends (uploads) when congestion is bbr2.
+        // No presets: a number left out keeps the protocol's own (protocolValue).
+        ProfileKey(section: "BBR2", name: "startup-gain", kind: .decimal(0.1...10.0), defaultValue: nil,
+                   note: "Start-up: sends at its speed estimate × this, to find the line's top speed fast. Protocol: 2.885.", protocolValue: "2.885"),
+        ProfileKey(section: "BBR2", name: "startup-cwnd-gain", kind: .decimal(0.1...10.0), defaultValue: nil,
+                   note: "Start-up: data allowed in flight, × speed × round trip. Protocol: 2.", protocolValue: "2"),
+        ProfileKey(section: "BBR2", name: "startup-gain-on-loss", kind: .decimal(0.1...10.0), defaultValue: nil,
+                   note: "Start-up, while recovering from a loss: sends at speed × this. Protocol: 1.5.", protocolValue: "1.5"),
+        ProfileKey(section: "BBR2", name: "startup-loss-events", kind: .int(0...15, zero: false), defaultValue: nil,
+                   note: "Start-up ends early after this many losses in one round trip, if loss is also over loss-threshold. 0: loss never ends start-up. Protocol: 8.", protocolValue: "8"),
+        ProfileKey(section: "BBR2", name: "full-growth", kind: .decimal(1.0...5.0), defaultValue: nil,
+                   note: "Start-up goes on while the speed it measures grows by this factor each round trip (1.25 = 25%). Protocol: 1.25.", protocolValue: "1.25"),
+        ProfileKey(section: "BBR2", name: "full-rounds", kind: .int(1...100, zero: false), defaultValue: nil,
+                   note: "Start-up ends after this many round trips without that growth. Protocol: 3.", protocolValue: "3"),
+        ProfileKey(section: "BBR2", name: "drain-gain", kind: .decimal(0.05...2.0), defaultValue: nil,
+                   note: "Right after start-up: sends at speed × this to empty the queue start-up built. Protocol: 0.75.", protocolValue: "0.75"),
+        ProfileKey(section: "BBR2", name: "cwnd-gain", kind: .decimal(0.5...20.0), defaultValue: nil,
+                   note: "After start-up: data allowed in flight, × speed × round trip. Protocol: 2.", protocolValue: "2"),
+        ProfileKey(section: "BBR2", name: "pacing-gains", kind: .decimals(count: 8, 0.1...5.0), defaultValue: nil,
+                   note: "The 8-step cycle after start-up, speed × each step: over 1 probes for more, under 1 drains, 1 cruises. Protocol: 1.25, 0.75, 1, 1, 1.1, 1, 1, 1.", protocolValue: "1.25, 0.75, 1, 1, 1.1, 1, 1, 1"),
+        ProfileKey(section: "BBR2", name: "probe-up-gain", kind: .decimal(1.0...5.0), defaultValue: nil,
+                   note: "While probing for more speed: sends at speed × this. Protocol: 1.25.", protocolValue: "1.25"),
+        ProfileKey(section: "BBR2", name: "probe-wait-ms", kind: .int(0...600000, zero: false), defaultValue: nil,
+                   note: "Shortest wait between probes for more speed, ms. Protocol: 2000.", protocolValue: "2000"),
+        ProfileKey(section: "BBR2", name: "probe-wait-random-ms", kind: .int(1...600000, zero: false), defaultValue: nil,
+                   note: "Plus up to this many ms more, at random. Protocol: 1000.", protocolValue: "1000"),
+        ProfileKey(section: "BBR2", name: "probe-max-rounds", kind: .int(1...10000, zero: false), defaultValue: nil,
+                   note: "Probes at least every this many round trips. Protocol: 63.", protocolValue: "63"),
+        ProfileKey(section: "BBR2", name: "probe-random-rounds", kind: .int(1...10000, zero: false), defaultValue: nil,
+                   note: "Starts each wait a random 0 to this−1 round trips in, so probes don't line up. Protocol: 2.", protocolValue: "2"),
+        ProfileKey(section: "BBR2", name: "probe-reno-gain", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "Also probes as often as Reno would refill the line, × this (whole numbers). 0: off. Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR2", name: "loss-threshold", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "Loss (%) during a probe that it treats as a full line and backs off for. Loss from radio noise above this holds it down. Protocol: 2.", protocolValue: "2"),
+        ProfileKey(section: "BBR2", name: "loss-backoff", kind: .decimal(0.0...1.0), defaultValue: nil,
+                   note: "On loss, cuts its speed and in-flight limits by this share (0.3 = 30%). Protocol: 0.3.", protocolValue: "0.3"),
+        ProfileKey(section: "BBR2", name: "headroom", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "Stays this % under the in-flight level where loss began, leaving room for other traffic. Protocol: 15.", protocolValue: "15"),
+        ProfileKey(section: "BBR2", name: "refill-and-increase", kind: .int(0...100000000, zero: false), defaultValue: nil,
+                   note: "Bytes added to its in-flight ceiling each time it refills before probing. Protocol: 0.", protocolValue: "0"),
+        ProfileKey(section: "BBR2", name: "min-rtt-window-ms", kind: .int(1...600000, zero: false), defaultValue: nil,
+                   note: "How long the lowest delay it saw stays its baseline, ms. Protocol: 2500.", protocolValue: "2500"),
+        ProfileKey(section: "BBR2", name: "probe-rtt-every-ms", kind: .int(1...600000, zero: false), defaultValue: nil,
+                   note: "How often it slows down to measure the lowest delay again, ms. Protocol: 2500.", protocolValue: "2500"),
+        ProfileKey(section: "BBR2", name: "probe-rtt-ms", kind: .int(0...60000, zero: false), defaultValue: nil,
+                   note: "How long each of those slow-downs lasts, ms. Protocol: 200.", protocolValue: "200"),
+        ProfileKey(section: "BBR2", name: "probe-rtt-gain", kind: .decimal(0.05...1.0), defaultValue: nil,
+                   note: "Data in flight during that slow-down, × the usual amount. Protocol: 0.75.", protocolValue: "0.75"),
+        ProfileKey(section: "BBR2", name: "initial-cwnd", kind: .int(2...100000, zero: false), defaultValue: nil,
+                   note: "Packets it sends before the first answer comes back. Protocol: 32.", protocolValue: "32"),
+        ProfileKey(section: "BBR2", name: "min-cwnd", kind: .int(1...100000, zero: false), defaultValue: nil,
+                   note: "Fewest packets it ever keeps in flight. Protocol: 4.", protocolValue: "4"),
+        ProfileKey(section: "BBR2", name: "extra-ack-gain", kind: .int(0...100, zero: false), defaultValue: nil,
+                   note: "Extra in-flight room for answers that arrive in bursts (common on Wi-Fi and cellular), × the burst it measures. 0: none. Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR2", name: "extra-ack-max-ms", kind: .decimal(0.0...10000.0), defaultValue: nil,
+                   note: "Most extra room for bursty answers, in ms of sending. Protocol: 100.", protocolValue: "100"),
+        ProfileKey(section: "BBR2", name: "extra-ack-rounds", kind: .int(1...100, zero: false), defaultValue: nil,
+                   note: "Round trips that burst measurement covers. Protocol: 5.", protocolValue: "5"),
+        ProfileKey(section: "BBR2", name: "extra-ack-rounds-startup", kind: .int(1...100, zero: false), defaultValue: nil,
+                   note: "The same, while starting up. Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR2", name: "extra-ack-in-startup", kind: .bool, defaultValue: nil,
+                   note: "Allows that extra room while starting up. Protocol: true.", protocolValue: "true"),
+        ProfileKey(section: "BBR2", name: "ack-epoch-reset", kind: .int(1...2000000000, zero: false), defaultValue: nil,
+                   note: "Bytes after which the burst measurement starts over. Protocol: 1048580.", protocolValue: "1048580"),
+        ProfileKey(section: "BBR2", name: "pacing-margin", kind: .decimal(0.0...50.0), defaultValue: nil,
+                   note: "Sends this % under its speed estimate. Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR2", name: "max-rtt-rounds", kind: .int(1...1000, zero: false), defaultValue: nil,
+                   note: "Round trips its highest-delay measurement covers (for delay compensation). Protocol: 5.", protocolValue: "5"),
+        ProfileKey(section: "BBR2", name: "rtt-comp-startup", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "Delay compensation, start-up: adds in-flight room once delay passes the lowest delay × (1 + this). Needs bbr2-rttvar-compensation on. Protocol: 2.", protocolValue: "2"),
+        ProfileKey(section: "BBR2", name: "rtt-comp", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "Delay compensation after start-up: the same, × (1 + this). Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR2", name: "rtt-comp-cwnd", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "How much room delay compensation adds, × the delay swing. Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR2", name: "fast-conv-rounds", kind: .int(0...1000, zero: false), defaultValue: nil,
+                   note: "Fast convergence: waits this many round trips plus 1 between probes. Needs bbr2-fast-convergence on. Protocol: 4.", protocolValue: "4"),
+        ProfileKey(section: "BBR2", name: "fast-conv-random-rounds", kind: .int(1...1000, zero: false), defaultValue: nil,
+                   note: "Fast convergence: plus up to this many more at random. Protocol: 4.", protocolValue: "4"),
+        ProfileKey(section: "BBR2", name: "fast-conv-rtt", kind: .decimal(1.0...100.0), defaultValue: nil,
+                   note: "Fast convergence: a delay this × the lowest delay counts as a queue forming. Protocol: 1.25.", protocolValue: "1.25"),
+        ProfileKey(section: "BBR2", name: "fast-conv-jitter-us", kind: .decimal(0.0...1000000.0), defaultValue: nil,
+                   note: "Fast convergence: delay jitter it ignores, µs. Protocol: 2000.", protocolValue: "2000"),
+        ProfileKey(section: "BBR2", name: "fast-conv-again", kind: .decimal(1.0...100.0), defaultValue: nil,
+                   note: "Fast convergence: a speed rise of this × the last one starts a new probe right away. Protocol: 1.2.", protocolValue: "1.2"),
+
+        // MARK: BBR — the same for congestion bbr.
+        ProfileKey(section: "BBR", name: "startup-gain", kind: .decimal(0.1...10.0), defaultValue: nil,
+                   note: "Start-up: sends at its speed estimate × this, to find the line's top speed fast. Protocol: 2.885.", protocolValue: "2.885"),
+        ProfileKey(section: "BBR", name: "startup-cwnd-gain", kind: .decimal(0.1...10.0), defaultValue: nil,
+                   note: "Start-up: data allowed in flight, × speed × round trip. Protocol: 2.885.", protocolValue: "2.885"),
+        ProfileKey(section: "BBR", name: "slow-startup-on-loss", kind: .bool, defaultValue: nil,
+                   note: "Start-up slows to startup-gain-on-loss while it recovers from a loss. Protocol: false.", protocolValue: "false"),
+        ProfileKey(section: "BBR", name: "startup-gain-on-loss", kind: .decimal(0.1...10.0), defaultValue: nil,
+                   note: "Start-up while recovering from a loss, with slow-startup-on-loss on: sends at speed × this. Protocol: 1.5.", protocolValue: "1.5"),
+        ProfileKey(section: "BBR", name: "full-growth", kind: .decimal(1.0...5.0), defaultValue: nil,
+                   note: "Start-up goes on while the speed it measures grows by this factor each round trip (1.1 = 10%). Protocol: 1.1.", protocolValue: "1.1"),
+        ProfileKey(section: "BBR", name: "full-rounds", kind: .int(1...100, zero: false), defaultValue: nil,
+                   note: "Start-up ends after this many round trips without that growth. Protocol: 3.", protocolValue: "3"),
+        ProfileKey(section: "BBR", name: "drain-gain", kind: .decimal(0.05...2.0), defaultValue: nil,
+                   note: "Right after start-up: sends at speed × this to empty the queue start-up built. Protocol: 0.3466.", protocolValue: "0.3466"),
+        ProfileKey(section: "BBR", name: "cwnd-gain", kind: .decimal(0.5...20.0), defaultValue: nil,
+                   note: "After start-up: data allowed in flight, × speed × round trip. Protocol: 2.5.", protocolValue: "2.5"),
+        ProfileKey(section: "BBR", name: "pacing-gains", kind: .decimals(count: 8, 0.1...5.0), defaultValue: nil,
+                   note: "The 8-step cycle after start-up, speed × each step: over 1 probes for more, under 1 drains, 1 cruises. Protocol: 1.25, 0.75, 1, 1, 1, 1, 1, 1.", protocolValue: "1.25, 0.75, 1, 1, 1, 1, 1, 1"),
+        ProfileKey(section: "BBR", name: "bw-window-rounds", kind: .int(1...1000, zero: false), defaultValue: nil,
+                   note: "Round trips its top-speed measurement covers. Protocol: 10.", protocolValue: "10"),
+        ProfileKey(section: "BBR", name: "min-rtt-window-ms", kind: .int(1...600000, zero: false), defaultValue: nil,
+                   note: "How long the lowest delay it saw stays its baseline, ms. Protocol: 10000.", protocolValue: "10000"),
+        ProfileKey(section: "BBR", name: "probe-rtt-every-ms", kind: .int(1...600000, zero: false), defaultValue: nil,
+                   note: "How often it slows down to measure the lowest delay again, ms. Protocol: 10000.", protocolValue: "10000"),
+        ProfileKey(section: "BBR", name: "probe-rtt-ms", kind: .int(0...60000, zero: false), defaultValue: nil,
+                   note: "How long each of those slow-downs lasts, ms. Protocol: 100.", protocolValue: "100"),
+        ProfileKey(section: "BBR", name: "probe-rtt-gain", kind: .decimal(0.05...1.0), defaultValue: nil,
+                   note: "Data in flight during that slow-down, × the usual amount. Protocol: 0.75.", protocolValue: "0.75"),
+        ProfileKey(section: "BBR", name: "initial-rtt-ms", kind: .int(1...10000, zero: false), defaultValue: nil,
+                   note: "Delay it assumes before the first measurement, ms. Protocol: 100.", protocolValue: "100"),
+        ProfileKey(section: "BBR", name: "initial-cwnd", kind: .int(2...100000, zero: false), defaultValue: nil,
+                   note: "Packets it sends before the first answer comes back. Protocol: 10.", protocolValue: "10"),
+        ProfileKey(section: "BBR", name: "min-cwnd", kind: .int(1...100000, zero: false), defaultValue: nil,
+                   note: "Fewest packets it ever keeps in flight. Protocol: 4.", protocolValue: "4"),
+        ProfileKey(section: "BBR", name: "extra-ack-gain", kind: .int(0...100, zero: false), defaultValue: nil,
+                   note: "Extra in-flight room for answers that arrive in bursts (common on Wi-Fi and cellular), × the burst it measures. 0: none. Protocol: 2.", protocolValue: "2"),
+        ProfileKey(section: "BBR", name: "extra-ack-max-ms", kind: .decimal(0.0...10000.0), defaultValue: nil,
+                   note: "Most extra room for bursty answers, in ms of sending. Protocol: 200.", protocolValue: "200"),
+        ProfileKey(section: "BBR", name: "extra-ack-rounds", kind: .int(1...100, zero: false), defaultValue: nil,
+                   note: "Round trips that burst measurement covers. Protocol: 5.", protocolValue: "5"),
+        ProfileKey(section: "BBR", name: "extra-ack-rounds-startup", kind: .int(1...100, zero: false), defaultValue: nil,
+                   note: "The same, while starting up. Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR", name: "extra-ack-in-startup", kind: .bool, defaultValue: nil,
+                   note: "Allows that extra room while starting up. Protocol: true.", protocolValue: "true"),
+        ProfileKey(section: "BBR", name: "ack-epoch-reset", kind: .int(1...2000000000, zero: false), defaultValue: nil,
+                   note: "Bytes after which the burst measurement starts over. Protocol: 1505760000.", protocolValue: "1505760000"),
+        ProfileKey(section: "BBR", name: "pacing-margin", kind: .decimal(0.0...50.0), defaultValue: nil,
+                   note: "Sends this % under its speed estimate. Protocol: 0.", protocolValue: "0"),
+        ProfileKey(section: "BBR", name: "max-rtt-rounds", kind: .decimal(1.0...1000.0), defaultValue: nil,
+                   note: "Round trips its highest-delay measurement covers (for delay compensation). Protocol: 5.", protocolValue: "5"),
+        ProfileKey(section: "BBR", name: "rtt-comp-startup", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "Delay compensation, start-up: adds in-flight room once delay passes the lowest delay × (1 + this). Protocol: 2.", protocolValue: "2"),
+        ProfileKey(section: "BBR", name: "rtt-comp", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "Delay compensation after start-up: the same, × (1 + this). Protocol: 1.", protocolValue: "1"),
+        ProfileKey(section: "BBR", name: "rtt-comp-cwnd", kind: .decimal(0.0...100.0), defaultValue: nil,
+                   note: "How much room delay compensation adds, × the delay swing. Protocol: 1.", protocolValue: "1"),
 
         // MARK: Lines
         ProfileKey(section: "Lines", name: "wifi", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
