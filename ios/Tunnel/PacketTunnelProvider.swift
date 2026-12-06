@@ -231,6 +231,23 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let settings = Self.makeSettings(from: info, server: resolvedIP, directV4: directV4,
                                              directV6: directV6, dns: dnsServers, ipv6: allowIPv6)
             setTunnelNetworkSettings(settings) { [weak self] err in
+                // Faxe Tun: if iOS refuses the bigger tunnel, try once more at
+                // 1280. The engine copes with any size: lane TCP follows the
+                // phone's packet size and the rest is split or told to shrink.
+                if let err, info.mtu > 1500, let self {
+                    log.error("[faxe] iOS refused a \(info.mtu)-byte tunnel: \(err.localizedDescription, privacy: .public); using 1280")
+                    var small = info
+                    small.mtu = 1280
+                    let retry = Self.makeSettings(from: small, server: self.resolvedIP, directV4: self.directV4,
+                                                  directV6: self.directV6, dns: self.dnsServers, ipv6: self.allowIPv6)
+                    self.setTunnelNetworkSettings(retry) { [weak self] err2 in
+                        engine?.perform {
+                            self?.feed(.settingsApplied(err2), engine: engine,
+                                       metrics: metrics, snapshot: snapshot)
+                        }
+                    }
+                    return
+                }
                 engine?.perform {
                     self?.feed(.settingsApplied(err), engine: engine,
                                metrics: metrics, snapshot: snapshot)

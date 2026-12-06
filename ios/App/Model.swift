@@ -429,9 +429,13 @@ struct AppConfig: Codable, Equatable {
                         ports: reorderPorts).merged(into: &d)
         // Locations reached through your server exit via another VPN, and the
         // TCP lane would leave from the server itself: it stays off there.
-        let laneMode = ["stream": HybridSettings.modeStream, "raw": HybridSettings.modeRaw][string(K.tcpLaneMode)]
+        // Faxe Tun needs the lane, so it turns it on (raw means no lane: auto
+        // instead); through your server it runs as Bond Tun.
+        let faxe = string(K.mode).lowercased() == "faxe-tun" && exit.relayed != true
+        var laneMode = ["stream": HybridSettings.modeStream, "raw": HybridSettings.modeRaw][string(K.tcpLaneMode)]
             ?? HybridSettings.modeAuto
-        HybridSettings(enabled: bool(K.tcpLane) && exit.relayed != true, tcpMode: laneMode).merged(into: &d)
+        if faxe && laneMode == HybridSettings.modeRaw { laneMode = HybridSettings.modeAuto }
+        HybridSettings(enabled: (bool(K.tcpLane) || faxe) && exit.relayed != true, tcpMode: laneMode).merged(into: &d)
         let kill = bool(K.killSwitch)
         ProtectionSettings(killSwitch: kill, autoReconnect: bool(K.autoReconnect)).merged(into: &d)
         PacketSizeSettings(pmtud: bool(K.pmtud)).merged(into: &d)
@@ -481,6 +485,10 @@ struct AppConfig: Codable, Equatable {
         t.tunMTU = int(K.tunMTU)
         t.uploadQueuePackets = int(K.uploadQueue)
         t.fairQueueBytes = int(K.fairQueueKB).map { $0 * 1024 }
+        if faxe {
+            let size = int(K.faxeMTU).flatMap { (1280...9000).contains($0) ? $0 : nil } ?? EngineTuning.iPhoneFaxeMTU
+            t.faxeMTU = min(size, EngineTuning.iPhoneFaxeMTU)
+        }
         t.merged(into: &d)
         return d
     }

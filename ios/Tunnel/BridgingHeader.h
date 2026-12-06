@@ -34,5 +34,8 @@ uint64_t mqvpn_shim_reorder_bucket(const mqvpn_reorder_stats_t *s, int i);
 // Bondtun engine patch (tools/engine-patches.sh): the shared and per-connection
 // upload queue sizes for the next connection; 0 keeps the built-in values.
 void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);
+// Faxe Tun (tools/engine-patches.sh): the tunnel's size while the TCP lane is
+// on, for the next connection; 0 is Bond Tun.
+void mqvpn_bondtun_set_faxe_mtu(int mtu);
 
 #endif

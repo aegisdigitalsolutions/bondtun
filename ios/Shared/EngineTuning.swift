@@ -29,6 +29,11 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     var uploadQueuePackets: Int?
     /// Bytes in the per-connection upload queue; nil = built-in.
     var fairQueueBytes: Int?
+    /// Faxe Tun's tunnel size while the TCP lane is on (engine-patches.sh); nil = Bond Tun.
+    var faxeMTU: Int?
+    /// The most the iPhone's tunnel interface takes: NetworkExtension clips a
+    /// bigger MTU to 1500 (4096-byte buffers less headroom).
+    static let iPhoneFaxeMTU = 4064
 
     private enum Key {
         static let ipv6 = "tune.ipv6", reconnect = "tune.reconnectInterval", log = "tune.logLevel"
@@ -39,6 +44,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         static let reinjection = "tune.reinjection", download = "tune.downloadLimit"
         static let multipath = "tune.multipath", tunMTU = "tune.tunMTU"
         static let uploadQueue = "tune.uploadQueue", fairQueue = "tune.fairQueueBytes"
+        static let faxeMTU = "tune.faxeMTU"
     }
 
     init() {}
@@ -70,6 +76,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         tunMTU = int(Key.tunMTU, 0...9000)
         uploadQueuePackets = int(Key.uploadQueue, 8...1024)
         fairQueueBytes = int(Key.fairQueue, 16 * 1024...4 * 1024 * 1024)
+        faxeMTU = int(Key.faxeMTU, 1280...9000)
     }
 
     func merged(into d: inout [String: Any]) {
@@ -89,5 +96,6 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         if let tunMTU { d[Key.tunMTU] = NSNumber(value: tunMTU) }
         if let uploadQueuePackets { d[Key.uploadQueue] = NSNumber(value: uploadQueuePackets) }
         if let fairQueueBytes { d[Key.fairQueue] = NSNumber(value: fairQueueBytes) }
+        if let faxeMTU { d[Key.faxeMTU] = NSNumber(value: faxeMTU) }
     }
 }

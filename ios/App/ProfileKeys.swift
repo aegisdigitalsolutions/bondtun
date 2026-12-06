@@ -111,6 +111,8 @@ enum K {
     static let pauseOnCellular = "general.pause-on-cellular"
     static let logLevel = "general.log-level"
 
+    static let mode = "engine.mode"
+    static let faxeMTU = "engine.faxe-mtu"
     static let scheduler = "engine.scheduler"
     static let serverScheduler = "engine.server-scheduler"
     static let congestion = "engine.congestion"
@@ -189,6 +191,12 @@ enum ProfileKeys {
                    defaultValue: nil, note: "How much the engine writes to the phone's log.", advanced: true),
 
         // MARK: Engine
+        ProfileKey(section: "Engine", name: "mode", kind: .choice(["bond-tun", "faxe-tun"]), defaultValue: "bond-tun",
+                   note: "bond-tun: packets inside the tunnel are as big as one packet on the lines. faxe-tun: TCP on the TCP lane moves in bigger packets inside the tunnel (faxe-mtu), so the phone handles several times fewer packets; everything else stays line-sized. faxe-tun turns the TCP lane on, and runs as bond-tun on exits through your server.",
+                   advanced: true),
+        ProfileKey(section: "Engine", name: "faxe-mtu", kind: .int(1280...9000, zero: false), defaultValue: "4064",
+                   note: "faxe-tun's packet size inside the tunnel. The iPhone's tunnel takes at most 4064, so bigger values use 4064.",
+                   advanced: true),
         ProfileKey(section: "Engine", name: "scheduler",
                    kind: .choice(["wlb-udp-pin", "wlb", "minrtt", "failover", "backup-fec"]),
                    defaultValue: "wlb-udp-pin",

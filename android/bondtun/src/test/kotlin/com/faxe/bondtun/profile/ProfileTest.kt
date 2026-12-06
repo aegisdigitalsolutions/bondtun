@@ -304,7 +304,7 @@ class ProfileTest {
             "general.exclude-cellular-services", "general.exclude-device-communication", "general.enforce-routes",
             "general.disconnect-on-sleep", "general.auto-reconnect", "general.reconnect-interval", "general.on-demand",
             "general.pause-on-wifi", "general.pause-on-cellular", "general.log-level",
-            "engine.scheduler", "engine.server-scheduler", "engine.congestion", "engine.bbr2-fast-convergence",
+            "engine.mode", "engine.faxe-mtu", "engine.scheduler", "engine.server-scheduler", "engine.congestion", "engine.bbr2-fast-convergence",
             "engine.bbr2-rttvar-compensation", "engine.copy-to-every-line", "engine.reorder", "engine.reorder-ports",
             "engine.reorder-profile", "engine.reorder-max-wait-ms", "engine.tcp-lane", "engine.tcp-lane-mode",
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
@@ -314,7 +314,6 @@ class ProfileTest {
             "lines.device-name", "lines.peers",
         )
         for (id in iphoneKeys) assertTrue(id, ProfileKeys.byId.containsKey(id))
-        // + skip-apps and share-wifi; + mode and faxe-mtu until the iPhone has Faxe Tun
-        assertEquals(iphoneKeys.size + 4, ProfileKeys.all.size)
+        assertEquals(iphoneKeys.size + 2, ProfileKeys.all.size) // + skip-apps and share-wifi
     }
 }

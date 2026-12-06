@@ -209,6 +209,9 @@ object ProfileCodec {
     val deviceKeys: List<String> =
         ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps
 
+    /** This phone's choices that a pasted profile changes only when it sets them. */
+    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU)
+
     /**
      * A profile pasted from another device (the iPhone's, say) brings its
      * [General] and [Engine] settings and its rules, and keeps this phone's own
@@ -226,12 +229,12 @@ object ProfileCodec {
             if (id == K.teamKey && mine.isNullOrBlank() && !r[id].isNullOrBlank()) continue
             if (r[id] != mine) doc.set(key.section, key.name, mine)
         }
-        // settings only this phone has (Faxe Tun, for now) stay as they are
-        // here unless the pasted profile sets them
-        for (key in ProfileKeys.all) {
-            if (key.platform != Platform.ANDROID || key.id in deviceKeys) continue
-            val mine = l[key.id] ?: continue
-            if (r[key.id] == null) doc.set(key.section, key.name, mine)
+        // this phone's Bond Tun / Faxe Tun choice stays unless the pasted
+        // profile sets it (as a profile from a link does on the iPhone)
+        for (id in keptUnlessSet) {
+            val key = ProfileKeys.byId[id] ?: continue
+            val mine = l[id] ?: continue
+            if (r[id] == null) doc.set(key.section, key.name, mine)
         }
         return doc.text
     }

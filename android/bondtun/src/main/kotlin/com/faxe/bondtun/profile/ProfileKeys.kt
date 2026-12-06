@@ -237,11 +237,13 @@ object ProfileKeys {
 
         // Engine
         ProfileKey("Engine", "mode", Kind.Choice(listOf("bond-tun", "faxe-tun")), "bond-tun",
-            "bond-tun: packets inside the tunnel are as big as one packet on the lines. faxe-tun: TCP on the TCP lane moves in packets up to faxe-mtu, so the phone handles about 7 times fewer packets; everything else stays line-sized. faxe-tun turns the TCP lane on, and runs as bond-tun on exits through your server.",
-            platform = A),
-        ProfileKey("Engine", "faxe-mtu", Kind.Num(1280..9000, zero = false), "9000",
-            "faxe-tun's packet size inside the tunnel, 1280 to 9000 (9000 is the TCP lane's ceiling).",
-            platform = A),
+            "bond-tun: packets inside the tunnel are as big as one packet on the lines. faxe-tun: TCP on the TCP lane moves in bigger packets inside the tunnel (faxe-mtu), so the phone handles several times fewer packets; everything else stays line-sized. faxe-tun turns the TCP lane on, and runs as bond-tun on exits through your server.",
+            advanced = true),
+        ProfileKey("Engine", "faxe-mtu", Kind.Num(1280..9000, zero = false), "4064",
+            "faxe-tun's packet size inside the tunnel. The iPhone's tunnel takes at most 4064, so bigger values use 4064.",
+            advanced = true,
+            androidDefault = "9000",
+            androidNote = "faxe-tun's packet size inside the tunnel, 1280 to 9000 (9000 is the TCP lane's ceiling)."),
         ProfileKey("Engine", "scheduler", Kind.Choice(listOf("wlb-udp-pin", "wlb", "minrtt", "failover", "backup-fec")),
             "wlb-udp-pin",
             "How traffic is split across lines. wlb-udp-pin: every line works, each connection and call stays on one line. wlb: same, but UDP packets are spread across lines. minrtt: the fastest line first. failover: lines set to backup wait until the others fail. backup-fec: failover plus error correction."),

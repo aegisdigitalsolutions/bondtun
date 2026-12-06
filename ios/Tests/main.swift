@@ -220,6 +220,36 @@ let withOwn = ProfileCodec.keepLocal(remote: hand, local: template)
 check(ProfileCodec.parse(withOwn).config.exits.count == 2, "a link with its own locations keeps them")
 
 // 11. The profile published in the repo reads clean and matches the defaults.
+// Faxe Tun: Bond Tun by default. Faxe Tun turns the TCP lane on (raw becomes
+// auto) and sends its size to the tunnel, at most 4064 on the iPhone; through
+// your server it runs as Bond Tun.
+func tunnelConfig(_ engine: String, relayed: Bool = false) -> [String: Any] {
+    let c = ProfileCodec.parse("[Engine]\n\(engine)\n").config
+    return c.providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k", relayed: relayed ? true : nil))
+}
+let bondTun = tunnelConfig("")
+check(EngineTuning(providerConfiguration: bondTun).faxeMTU == nil, "Bond Tun by default")
+check(HybridSettings(providerConfiguration: bondTun)?.enabled == false, "TCP lane off by default")
+let faxeTun = tunnelConfig("mode = faxe-tun")
+check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
+check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")
+check(EngineTuning(providerConfiguration: tunnelConfig("mode = faxe-tun\nfaxe-mtu = 3000")).faxeMTU == 3000,
+      "faxe-mtu 3000")
+check(EngineTuning(providerConfiguration: tunnelConfig("mode = faxe-tun\nfaxe-mtu = 9000")).faxeMTU == 4064,
+      "faxe-mtu above 4064 uses 4064")
+check(HybridSettings(providerConfiguration: tunnelConfig("mode = faxe-tun\ntcp-lane-mode = raw"))?.tcpMode
+      == HybridSettings.modeAuto, "raw becomes auto in Faxe Tun")
+let relayedFaxe = tunnelConfig("mode = faxe-tun", relayed: true)
+check(EngineTuning(providerConfiguration: relayedFaxe).faxeMTU == nil, "through your server: Bond Tun")
+check(HybridSettings(providerConfiguration: relayedFaxe)?.enabled == false, "through your server: no TCP lane")
+let badFaxe = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\n")
+check(badFaxe.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3], "mode and faxe-mtu checked: \(badFaxe.diagnostics)")
+let keptFaxe = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                         local: "[Engine]\nmode = faxe-tun\nfaxe-mtu = 3000\n")).config
+check(keptFaxe.string(K.mode) == "faxe-tun" && keptFaxe.string(K.faxeMTU) == "3000",
+      "a profile from a link that leaves Faxe Tun out keeps this phone's")
+check(keptFaxe.string(K.scheduler) == "minrtt", "the link's other settings still apply")
+
 if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) {
     let pp = ProfileCodec.parse(published)
     check(pp.diagnostics.filter { $0.isError }.isEmpty, "published profile is clean: \(pp.diagnostics)")

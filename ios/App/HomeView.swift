@@ -28,6 +28,17 @@ private struct PowerSection: View {
     @EnvironmentObject var store: ConfigStore
     @EnvironmentObject var tunnel: TunnelService
 
+    private var faxe: Bool { store.config.string(K.mode).lowercased() == "faxe-tun" }
+
+    private var modeNote: String {
+        guard faxe else { return "Bond Tun: packets inside the tunnel are line-sized, as before." }
+        if store.config.currentExit?.relayed == true {
+            return "Faxe Tun: this location goes through your server, so it runs as Bond Tun here."
+        }
+        let size = min(store.config.int(K.faxeMTU) ?? EngineTuning.iPhoneFaxeMTU, EngineTuning.iPhoneFaxeMTU)
+        return "Faxe Tun: TCP moves in packets up to \(size) inside the tunnel, so the phone does less work. Turns the TCP lane on."
+    }
+
     var body: some View {
         Section {
             HStack(spacing: 14) {
@@ -60,6 +71,17 @@ private struct PowerSection: View {
                 }
             }
             .padding(.vertical, 6)
+            // Bond Tun / Faxe Tun: changes apply on their own while connected.
+            Picker("Mode", selection: Binding(
+                get: { faxe },
+                set: { store.config.set(K.mode, $0 ? "faxe-tun" : nil) })) {
+                Text("Bond Tun").tag(false)
+                Text("Faxe Tun").tag(true)
+            }
+            .pickerStyle(.segmented)
+            Text(modeNote)
+                .font(.footnote)
+                .foregroundColor(.secondary)
             if let err = tunnel.lastError {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)

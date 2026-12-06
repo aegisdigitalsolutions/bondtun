@@ -307,6 +307,11 @@ final class MqvpnEngine: NSObject {
         if let mtu = tuning.tunMTU { mqvpn_config_set_tun_mtu(cfg, Int32(mtu)) }
         // Upload queue sizes (engine-patches.sh): 0 keeps the built-in values.
         mqvpn_bondtun_set_upload_queue(UInt32(tuning.uploadQueuePackets ?? 0), tuning.fairQueueBytes ?? 0)
+        // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
+        // on, at most what iOS takes; set on every connect, so Bond Tun resets it.
+        let faxe = hybridOK ? min(tuning.faxeMTU ?? 0, EngineTuning.iPhoneFaxeMTU) : 0
+        mqvpn_bondtun_set_faxe_mtu(Int32(faxe))
+        log.notice("[bondtun] \(faxe > 0 ? "Faxe Tun, tunnel up to \(faxe)" : "Bond Tun", privacy: .public)")
         // Paired with the coordinator's reconnectEnabled: the core must never
         // arm a reconnect the coordinator would cancel.
         mqvpn_config_set_reconnect(cfg, protection.reconnects ? 1 : 0, Int32(tuning.reconnectInterval))
