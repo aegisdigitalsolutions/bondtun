@@ -5,7 +5,7 @@ name: Android → Bondtun APK
 # tools/apk-share.sh serves the newest one to the phone.
 on:
   push:
-    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/android-patches.sh', '.github/workflows/android-apk.yml']
+    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/android-patches.sh', 'tools/android/**', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
 jobs:
@@ -43,6 +43,8 @@ jobs:
           "$RUNNER_TEMP/send_governor_test"
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_tuning_test" tools/engine/server_tuning_test.c
           "$RUNNER_TEMP/server_tuning_test"
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/tun_reader_test" tools/android/tun_reader_test.c
+          "$RUNNER_TEMP/tun_reader_test"
 
       - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
         run: tools/engine-patches.sh engine/mqvpn

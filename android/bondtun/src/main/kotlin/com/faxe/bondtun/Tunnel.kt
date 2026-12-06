@@ -191,6 +191,8 @@ object Tunnel {
                 "upload limit ${if (cfg.uploadLimitBps > 0) "${cfg.uploadLimitBps / 1_000_000} Mbit/s" else "none"}, " +
                 "follow ${if (cfg.followPercent > 0) "${cfg.followPercent}%" else "off"}, " +
                 "${if (cfg.ccValues.isEmpty()) "BBR numbers: the protocol's" else "${cfg.ccValues.size} BBR numbers set"}, " +
+                "tun-reader ${if (cfg.tunOnEngineThread) "engine" else "sdk"}, " +
+                "thread-priority ${cfg.enginePriority ?: "Android's"}, " +
                 "${profile.skipApps.size} apps skip",
         )
         try {

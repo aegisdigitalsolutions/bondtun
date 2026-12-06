@@ -198,6 +198,8 @@ object K {
     const val fairQueueKB = "engine.upload-fair-queue-kb"
     const val holdLimit = "engine.hold-limit"
     const val memoryGuard = "engine.memory-guard"
+    const val tunReader = "engine.tun-reader"
+    const val threadPriority = "engine.thread-priority"
 
     const val wifi = "lines.wifi"
     const val cellular = "lines.cellular"
@@ -336,6 +338,12 @@ object ProfileKeys {
         ProfileKey("Engine", "memory-guard", Kind.Num(16..48, zero = true), "44",
             "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off.",
             platform = P),
+        ProfileKey("Engine", "tun-reader", Kind.Choice(listOf("engine", "sdk")), "engine",
+            "How this phone reads what apps send into the tunnel. engine: the engine's own thread reads it along with the lines, everything waiting at once, and a packet the lines can't take yet waits for them instead of being dropped. sdk: the engine kit's reader, which hands packets over through two more threads.",
+            platform = A),
+        ProfileKey("Engine", "thread-priority", Kind.Num(-20..19, zero = false), null,
+            "Priority of the engine's thread, which sends and receives every packet (and reads the tunnel, with tun-reader engine), as Linux nice: -20 most urgent, 0 normal, 19 least. Unset: as Android starts it. If Android refuses a value, the log says so.",
+            platform = A),
 
         // Lines
         ProfileKey("Lines", "wifi", Kind.Choice(listOf("on", "off", "backup")), "on",

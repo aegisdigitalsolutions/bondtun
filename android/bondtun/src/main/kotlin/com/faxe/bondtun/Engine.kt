@@ -153,5 +153,7 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         followWindowMs = e.followWindowMs,
         followStartBps = e.followStartBps,
         uploadBurstBytes = e.uploadBurstBytes,
+        tunOnEngineThread = e.tunOnEngineThread,
+        enginePriority = e.threadPriority,
     )
 }

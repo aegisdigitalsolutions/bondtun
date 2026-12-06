@@ -3,16 +3,18 @@
 # Gradle builds with the app (the native engine itself is changed by
 # engine-patches.sh). They open up the engine settings the stock SDK leaves
 # out, so the S26 takes every [Engine] setting a Bondtun profile has, the same
-# as the iPhone. CI runs this after checking the engine out; each change stops
+# as the iPhone, and read the TUN on the engine thread (section 5). CI runs
+# this after checking the engine out; each change stops
 # the build if the source no longer looks as expected.
 #   tools/android-patches.sh [engine dir, default engine/mqvpn]
 set -euo pipefail
 E=${1:-engine/mqvpn}
 
-python3 - "$E" <<'PY'
+python3 - "$E" "$(cd "$(dirname "$0")" && pwd)" <<'PY'
 import sys
 
 E = sys.argv[1]
+TOOLS = sys.argv[2]
 
 def patch(rel, old, new, what):
     path = f"{E}/{rel}"
@@ -27,6 +29,9 @@ JNI = "android/sdk-native/src/main/jni/mqvpn_jni.c"
 BRIDGE = "android/sdk-native/src/main/kotlin/com/mqvpn/sdk/native_/NativeBridge.kt"
 CONFIG = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/model/MqvpnConfig.kt"
 TUNNEL = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/MqvpnTunnel.kt"
+REACTOR = "src/platform/android/reactor.c"
+REACTOR_H = "src/platform/android/reactor.h"
+SESSION = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/Session.kt"
 
 # 1. JNI: one thin wrapper per engine setter, like the SDK's own.
 macro = "#define JNI_FN(name) Java_com_mqvpn_sdk_native_1_NativeBridge_##name\n"
@@ -332,4 +337,228 @@ patch(TUNNEL,
             applyRedundant(cfg, config)
             return cfg
 """, "MqvpnTunnel hands the settings to the engine")
+
+# 5. The TUN read on the engine thread (profile: tun-reader) and the engine
+# thread's priority (thread-priority). Stock, a coroutine reads the TUN on an
+# IO thread, another batches the packets and hands them to the engine thread,
+# one JNI call each, and a packet the core refuses is dropped. With
+# tun-reader engine the reactor polls the TUN with the lines and reads it
+# itself (tools/android/tun_reader.c): every packet waiting, up to 64 a poll,
+# straight to the core; one it refuses waits for it. tun-reader sdk keeps the
+# stock reader. The priority is set from the engine thread when a session
+# opens; unset puts back what the thread had.
+patch(REACTOR,
+      "typedef struct {\n    mqvpn_android_reactor_entry_state_t state;",
+      "/* Bondtun (tools/android-patches.sh 5): the TUN, read on the engine thread. */\n"
+      "static int\n"
+      "bt_tun_core_readable(void *client)\n"
+      "{\n"
+      "    mqvpn_interest_t it;\n"
+      "    return mqvpn_client_get_interest((const mqvpn_client_t *)client, &it) == MQVPN_OK &&\n"
+      "           it.tun_readable;\n"
+      "}\n"
+      "#define BT_TUN_READABLE(client) bt_tun_core_readable(client)\n"
+      "#define BT_TUN_FEED(client, pkt, len) \\\n"
+      "    mqvpn_client_on_tun_packet((mqvpn_client_t *)(client), (pkt), (len))\n"
+      "#define BT_TUN_AGAIN MQVPN_ERR_AGAIN\n"
+      "#define BT_TUN_LOG(...) LOG_WRN(__VA_ARGS__)\n"
+      + open(f"{TOOLS}/android/tun_reader.c").read() +
+      "\ntypedef struct {\n    mqvpn_android_reactor_entry_state_t state;",
+      "reactor: the TUN reader")
+patch(REACTOR,
+      "    uint64_t rx_datagrams;\n};\n",
+      "    uint64_t rx_datagrams;\n"
+      "    bt_tun_t tun; /* Bondtun: the TUN while the engine thread reads it */\n"
+      "};\n",
+      "reactor: holds the TUN")
+patch(REACTOR,
+      "    r->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);\n",
+      "    r->tun.fd = -1; /* Bondtun: no TUN yet */\n"
+      "    r->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);\n",
+      "reactor: starts without a TUN")
+patch(REACTOR,
+      "    struct pollfd pfd[MQVPN_MAX_PATHS + 1];\n",
+      "    struct pollfd pfd[MQVPN_MAX_PATHS + 2]; /* Bondtun: + the TUN */\n",
+      "reactor: room for the TUN in the poll")
+patch(REACTOR,
+      "    pfd[n].fd = r->wake_fd;\n"
+      "    pfd[n].events = POLLIN;\n"
+      "    pfd[n].revents = 0;\n"
+      "\n"
+      "    int rc = poll(pfd, (nfds_t)(n + 1), timeout_ms);\n",
+      "    pfd[n].fd = r->wake_fd;\n"
+      "    pfd[n].events = POLLIN;\n"
+      "    pfd[n].revents = 0;\n"
+      "\n"
+      "    /* Bondtun: the TUN while the core takes packets. When the packet it\n"
+      "     * refused went in just now, it is ticked out at once, not after the wait. */\n"
+      "    nfds_t nfds = (nfds_t)(n + 1);\n"
+      "    size_t held = r->tun.held_len;\n"
+      "    if (bt_tun_before_poll(&r->tun, client)) {\n"
+      "        pfd[n + 1].fd = r->tun.fd;\n"
+      "        pfd[n + 1].events = POLLIN;\n"
+      "        pfd[n + 1].revents = 0;\n"
+      "        nfds++;\n"
+      "    }\n"
+      "    if (held && !r->tun.held_len) timeout_ms = 0;\n"
+      "\n"
+      "    int rc = poll(pfd, nfds, timeout_ms);\n",
+      "reactor: polls the TUN")
+patch(REACTOR,
+      "    if (pfd[n].revents & POLLIN) consume_wake(r);\n    return drains;\n",
+      "    /* Bondtun: what apps sent, to the core (a read error stops it, logged) */\n"
+      "    if (nfds > (nfds_t)(n + 1) && pfd[n + 1].revents &&\n"
+      "        bt_tun_drain(&r->tun, client, REACTOR_DRAIN_BUDGET) > 0)\n"
+      "        drains++;\n"
+      "    if (pfd[n].revents & POLLIN) consume_wake(r);\n    return drains;\n",
+      "reactor: reads the TUN")
+patch(REACTOR,
+      "void\n"
+      "mqvpn_android_reactor_client_destroy(mqvpn_android_reactor_t *r, mqvpn_client_t *client)\n"
+      "{\n",
+      "void\n"
+      "mqvpn_android_reactor_client_destroy(mqvpn_android_reactor_t *r, mqvpn_client_t *client)\n"
+      "{\n"
+      "    bt_tun_set(&r->tun, -1); /* Bondtun: the TUN goes with the client */\n",
+      "reactor: lets go of the TUN with the client")
+patch(REACTOR,
+      "int\n"
+      "mqvpn_android_reactor_entry_state(const mqvpn_android_reactor_t *r,\n",
+      "/* Bondtun: read this TUN on the engine thread from the next wait on (made\n"
+      " * non-blocking), or none with -1. 0, or -1 when it can't be. Tick thread. */\n"
+      "int\n"
+      "mqvpn_android_reactor_set_tun(mqvpn_android_reactor_t *r, int fd)\n"
+      "{\n"
+      "    return bt_tun_set(&r->tun, fd);\n"
+      "}\n"
+      "\n"
+      "int\n"
+      "mqvpn_android_reactor_entry_state(const mqvpn_android_reactor_t *r,\n",
+      "reactor: the TUN's setter")
+patch(REACTOR_H,
+      "#ifdef __cplusplus\n}\n#endif\n#endif /* MQVPN_ANDROID_REACTOR_H */\n",
+      "/* Bondtun (tools/android-patches.sh 5): read this TUN on the engine thread\n"
+      " * from the next wait on, or none (-1). 0, or -1 when it can't be. */\n"
+      "int mqvpn_android_reactor_set_tun(mqvpn_android_reactor_t *r, int fd);\n"
+      "\n"
+      "#ifdef __cplusplus\n}\n#endif\n#endif /* MQVPN_ANDROID_REACTOR_H */\n",
+      "reactor.h: the TUN's setter")
+patch(JNI,
+      "    return mqvpn_android_reactor_wait((mqvpn_android_reactor_t *)(intptr_t)reactor,\n"
+      "                                      (mqvpn_client_t *)(intptr_t)client, (int)timeoutMs);\n"
+      "}\n",
+      "    return mqvpn_android_reactor_wait((mqvpn_android_reactor_t *)(intptr_t)reactor,\n"
+      "                                      (mqvpn_client_t *)(intptr_t)client, (int)timeoutMs);\n"
+      "}\n"
+      "\n"
+      "/* Bondtun: reactorSetTun(reactor, fd) -> int: read this TUN on the engine\n"
+      " * thread, or none (-1). Engine thread. */\n"
+      "JNIEXPORT jint JNICALL\n"
+      "JNI_FN(reactorSetTun)(JNIEnv *env, jobject thiz, jlong reactor, jint fd)\n"
+      "{\n"
+      "    (void)env;\n"
+      "    (void)thiz;\n"
+      "    return mqvpn_android_reactor_set_tun((mqvpn_android_reactor_t *)(intptr_t)reactor, (int)fd);\n"
+      "}\n",
+      "JNI: reactorSetTun")
+patch(BRIDGE,
+      "    external fun reactorWait(reactor: Long, client: Long, timeoutMs: Int): Int\n",
+      "    external fun reactorWait(reactor: Long, client: Long, timeoutMs: Int): Int\n"
+      "\n"
+      "    /** Bondtun: read this TUN on the engine thread, or none (-1); 0 or -1. Engine thread. */\n"
+      "    external fun reactorSetTun(reactor: Long, fd: Int): Int\n",
+      "NativeBridge: reactorSetTun")
+patch(TUNNEL,
+      "    fun setTunActive(active: Boolean, tunFd: Int): Int =\n"
+      "        live(ERR_INVALID_STATE) { NativeBridge.clientSetTunActive(it, active, tunFd) }\n",
+      "    fun setTunActive(active: Boolean, tunFd: Int): Int =\n"
+      "        live(ERR_INVALID_STATE) { NativeBridge.clientSetTunActive(it, active, tunFd) }\n"
+      "\n"
+      "    /** Bondtun: the engine thread reads this TUN itself, or none (-1). 0 or -1. */\n"
+      "    fun setTunReader(fd: Int): Int = NativeBridge.reactorSetTun(reactorHandle, fd)\n",
+      "MqvpnTunnel: setTunReader")
+patch(CONFIG,
+      "    val uploadBurstBytes: Int = 64 * 1024,\n) : Parcelable {\n",
+      "    val uploadBurstBytes: Int = 64 * 1024,\n"
+      "    /** The TUN read on the engine thread (tools/android/tun_reader.c); false: the SDK's own reader. */\n"
+      "    val tunOnEngineThread: Boolean = true,\n"
+      "    /** The engine thread's priority as Linux nice, -20 to 19; null: as Android starts it. */\n"
+      "    val enginePriority: Int? = null,\n"
+      ") : Parcelable {\n",
+      "MqvpnConfig: TUN reader and engine thread priority")
+patch(SESSION,
+      "import android.os.ParcelFileDescriptor\n",
+      "import android.os.ParcelFileDescriptor\nimport android.os.Process\n",
+      "Session: imports Process")
+patch(SESSION,
+      "    fun open(reactorHandle: Long): Boolean {\n        machine.started()\n",
+      "    fun open(reactorHandle: Long): Boolean {\n        machine.started()\n"
+      "        applyEnginePriority()\n",
+      "Session: the engine thread's priority when a session opens")
+patch(SESSION,
+      "    fun handleBadFd(handle: Long) {\n",
+      "    /** Bondtun: the engine thread's priority (thread-priority); unset puts back what it had. Engine thread. */\n"
+      "    private fun applyEnginePriority() {\n"
+      "        val tid = Process.myTid()\n"
+      "        val want = config.enginePriority\n"
+      "        try {\n"
+      "            if (want != null) {\n"
+      "                if (startPriority?.first != tid) startPriority = tid to Process.getThreadPriority(tid)\n"
+      "                Process.setThreadPriority(want)\n"
+      "                service.onLog(1, \"engine thread priority $want (now ${Process.getThreadPriority(tid)})\")\n"
+      "            } else {\n"
+      "                val start = startPriority\n"
+      "                if (start != null && start.first == tid && Process.getThreadPriority(tid) != start.second) {\n"
+      "                    Process.setThreadPriority(start.second)\n"
+      "                    service.onLog(1, \"engine thread priority back to ${start.second}\")\n"
+      "                }\n"
+      "            }\n"
+      "        } catch (e: Exception) {\n"
+      "            service.onLog(2, \"engine thread priority ${want ?: startPriority?.second}: Android refused it (${e.message})\")\n"
+      "        }\n"
+      "    }\n"
+      "\n"
+      "    fun handleBadFd(handle: Long) {\n",
+      "Session: applyEnginePriority")
+patch(SESSION,
+      "            monitor?.stop()\n            bridge?.stop()\n",
+      "            monitor?.stop()\n            bridge?.stop()\n"
+      "            t?.setTunReader(-1) // Bondtun: before the TUN is closed\n",
+      "Session: lets go of the TUN when it closes")
+patch(SESSION,
+      "        // On reconnect: stop the old bridge, close the old TUN\n"
+      "        bridge?.stop()\n"
+      "        tunPfd?.close()\n"
+      "        tunPfd = pfd\n"
+      "\n"
+      "        bridge = TunnelBridge(executor, t::onTunPacket).also {\n"
+      "            it.startTunReader(FileInputStream(pfd.fileDescriptor), mtu, scope)\n"
+      "            it.startSender(scope)\n"
+      "        }\n",
+      "        // On reconnect: stop the old bridge, close the old TUN\n"
+      "        bridge?.stop()\n"
+      "        bridge = null\n"
+      "        t.setTunReader(-1) // Bondtun: the engine thread lets go of the old TUN first\n"
+      "        tunPfd?.close()\n"
+      "        tunPfd = pfd\n"
+      "\n"
+      "        // Bondtun: the engine thread reads the TUN itself (tun-reader engine),\n"
+      "        // or the SDK's reader does\n"
+      "        if (config.tunOnEngineThread && t.setTunReader(pfd.fd) == 0) {\n"
+      "            service.onLog(1, \"TUN: read on the engine thread\")\n"
+      "        } else {\n"
+      "            if (config.tunOnEngineThread) service.onLog(2, \"TUN: the engine thread can't read it, so the SDK's reader does\")\n"
+      "            bridge = TunnelBridge(executor, t::onTunPacket).also {\n"
+      "                it.startTunReader(FileInputStream(pfd.fileDescriptor), mtu, scope)\n"
+      "                it.startSender(scope)\n"
+      "            }\n"
+      "        }\n",
+      "Session: the TUN reader")
+patch(SESSION,
+      "        private const val REORDER_STATS_INTERVAL_MS = 1000L\n",
+      "        private const val REORDER_STATS_INTERVAL_MS = 1000L\n"
+      "\n"
+      "        /** Bondtun: the engine thread's priority before thread-priority changed it (thread id, nice). */\n"
+      "        private var startPriority: Pair<Int, Int>? = null\n",
+      "Session: the engine thread's own priority")
 PY
