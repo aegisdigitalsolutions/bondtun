@@ -4,6 +4,8 @@ package com.faxe.bondtun
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import com.faxe.bondtun.profile.K
+import com.faxe.bondtun.profile.ProfileValues
 import com.mqvpn.sdk.core.MqvpnManager
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.PathInfo
@@ -57,6 +59,7 @@ data class Live(
 
 object Tunnel {
     private lateinit var manager: MqvpnManager
+    private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val state: StateFlow<MqvpnState> get() = manager.vpnState
@@ -76,10 +79,24 @@ object Tunnel {
     val applied: StateFlow<String?> = appliedState.asStateFlow()
 
     fun init(context: Context) {
-        manager = MqvpnManager(context.applicationContext)
+        app = context.applicationContext
+        manager = MqvpnManager(app)
         scope.launch { sample() }
         scope.launch { ConfigStore.config.collect { applyIfRunning() } }
+        scope.launch {
+            var lending: String? = null
+            ProfileStore.profile.collect { p ->
+                applyIfRunning()
+                // a new team key, name or share setting restarts line sharing
+                val now = lendingKey(p.values)
+                if (lending != null && now != lending) ShareService.sync(app)
+                lending = now
+            }
+        }
     }
+
+    private fun lendingKey(p: ProfileValues): String =
+        listOf(p.canShare, p.teamKey, p.deviceName, p.shareWifi).joinToString("|")
 
     /** Set (or clear, with null) the note under the Connect button. */
     fun note(text: String?) {
@@ -161,15 +178,16 @@ object Tunnel {
             return
         }
         messageState.value = "Starting the tunnel…"
-        val cfg = before
+        val profile = ProfileStore.values
         EventLog.add(
             "Connect: ${exit.name} (${exit.host}:${exit.port}${if (exit.relayed) ", via your server" else ""}), " +
-                "Wi-Fi ${if (cfg.lines.wifi) "on" else "off"}, cellular ${if (cfg.lines.cellular) "on" else "off"}, " +
-                "${cfg.skipApps.size} apps skip",
+                "Wi-Fi ${profile.string(K.wifi)}, cellular ${profile.string(K.cellular)}, " +
+                "scheduler ${profile.string(K.scheduler)}, path-mtu ${profile.string(K.pathMTU)}, " +
+                "TCP lane ${if (profile.bool(K.tcpLane)) "on" else "off"}, ${profile.skipApps.size} apps skip",
         )
         try {
-            manager.connect(cfg.engineConfig(exit), BondtunVpnService::class.java)
-            appliedState.value = settingsKey(cfg)
+            manager.connect(engineConfig(exit, profile), BondtunVpnService::class.java)
+            appliedState.value = settingsKey(before, profile)
             EventLog.add("Connect: tunnel service asked to start")
         } catch (e: Exception) {
             EventLog.add("Connect: could not start the tunnel service: ${e.javaClass.simpleName}: ${e.message}")
@@ -177,16 +195,15 @@ object Tunnel {
         }
     }
 
+    /** Profile settings only line sharing uses: changing them restarts sharing, not the tunnel. */
+    private val lendingOnly = setOf(K.share, K.shareWifi, K.teamKey, K.deviceName)
+
     /** The parts of the settings the tunnel uses; when they change, a reconnect applies them. */
-    fun settingsKey(c: AppConfig): String = ConfigStore.json.encodeToString(
-        AppConfig.serializer(),
-        AppConfig(
-            on = true,
-            exits = listOfNotNull(c.currentExit?.copy(name = "", flag = "")),
-            skipApps = c.skipApps.sorted(),
-            lines = LinesConfig(wifi = c.lines.wifi, cellular = c.lines.cellular),
-        ),
-    )
+    fun settingsKey(c: AppConfig, p: ProfileValues): String =
+        ConfigStore.json.encodeToString(
+            AppConfig.serializer(),
+            AppConfig(on = true, exits = listOfNotNull(c.currentExit?.copy(name = "", flag = ""))),
+        ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts
 
     private var applyJob: Job? = null
 
@@ -197,16 +214,18 @@ object Tunnel {
      */
     fun applyIfRunning() {
         val applied = appliedState.value ?: return
-        if (!isOn || settingsKey(ConfigStore.config.value) == applied) return
+        if (!isOn || currentKey() == applied) return
         applyJob?.cancel()
         applyJob = scope.launch {
             delay(1500)
             while (busyState.value) delay(200)
-            if (isOn && settingsKey(ConfigStore.config.value) != appliedState.value) {
+            if (isOn && currentKey() != appliedState.value) {
                 reconnect("Applying your changes…")
             }
         }
     }
+
+    private fun currentKey(): String = settingsKey(ConfigStore.config.value, ProfileStore.values)
 
     private suspend fun sample() {
         var lastT = SystemClock.elapsedRealtime()

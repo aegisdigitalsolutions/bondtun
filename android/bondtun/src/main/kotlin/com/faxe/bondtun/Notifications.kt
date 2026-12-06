@@ -65,6 +65,8 @@ class BondtunApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ConfigStore.init(this)
+        // after ConfigStore: the first profile is made from the settings saved there
+        ProfileStore.init(this)
         Notifications.ensureChannels(this)
         Tunnel.init(this)
     }

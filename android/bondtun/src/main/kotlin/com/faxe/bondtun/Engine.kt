@@ -1,8 +1,10 @@
-// The one engine configuration the S26 runs, and the server links it reads.
+// The engine configuration (from this phone's profile) and the server links it reads.
 package com.faxe.bondtun
 
 import android.net.InetAddresses
 import android.net.Uri
+import com.faxe.bondtun.profile.EngineSettings
+import com.faxe.bondtun.profile.ProfileValues
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import java.net.InetAddress
 
@@ -31,8 +33,6 @@ val LOCAL_RANGES = listOf(
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10",
 )
 
-/** DNS through the tunnel: Cloudflare and Google, two of each. */
-val DNS_SERVERS = listOf("1.1.1.1", "8.8.8.8", "1.0.0.1", "8.8.4.4")
 
 object ServerLink {
     /** Links copied out of a terminal arrive with quotes, spaces and line breaks. */
@@ -75,36 +75,75 @@ object ServerLink {
 }
 
 /**
- * The S26's one configuration. Both lines carry traffic from the first packet;
- * each connection and each call stays on one line (no spraying a call across
- * lines with different delays); DNS lookups go out on every line at once; no
- * TCP lane, so uploads never queue up on the phone.
+ * The tunnel's configuration for [exit], from this phone's profile, read the
+ * same way the iPhone reads its own (profile/ProfileCodec.kt EngineSettings).
+ * Profiles made from the S26's earlier setup give exactly what it ran before:
+ * both lines from the first packet, each connection and call on one line, DNS
+ * on every line at once, no TCP lane.
  */
-fun AppConfig.engineConfig(exit: Exit): MqvpnConfig = MqvpnConfig(
-    serverAddress = exit.host.trim(),
-    serverPort = exit.port,
-    authKey = exit.key,
-    serverPin = exit.pin.trim().ifEmpty { null },
-    multipathEnabled = true,
-    scheduler = MqvpnConfig.Scheduler.WLB_UDP_PIN,
-    // the exit server allows it (AllowClientScheduler), so downloads follow the same plan
-    requestServerScheduler = true,
-    reconnect = true,
-    reconnectIntervalSec = 3,
-    killSwitch = false,
-    dnsServers = DNS_SERVERS,
-    reorderEnabled = true,
-    reorderProfile = MqvpnConfig.ReorderProfile.CELLULAR_BOND,
-    reorderPorts = listOf(443),
-    redundantEnabled = true,
-    redundantPorts = listOf(53),
-    hybridEnabled = false,
-    pathMtu = 0,
-    wifiPathEnabled = lines.wifi,
-    cellularPathEnabled = lines.cellular,
-    ethernetPathEnabled = true,
-    wifiPathBackup = false,
-    cellularPathBackup = false,
-    ethernetPathBackup = false,
-    bluetoothPathBackup = false,
-)
+fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
+    val e = EngineSettings.from(profile, relayed = exit.relayed)
+    return MqvpnConfig(
+        serverAddress = exit.host.trim(),
+        serverPort = exit.port,
+        authKey = exit.key,
+        serverPin = exit.pin.trim().ifEmpty { null },
+        multipathEnabled = e.multipath,
+        scheduler = when (e.scheduler) {
+            "wlb" -> MqvpnConfig.Scheduler.WLB
+            "minrtt" -> MqvpnConfig.Scheduler.MIN_RTT
+            "failover" -> MqvpnConfig.Scheduler.FAILOVER
+            "backup-fec" -> MqvpnConfig.Scheduler.BACKUP_FEC
+            else -> MqvpnConfig.Scheduler.WLB_UDP_PIN
+        },
+        // the exit server allows it (AllowClientScheduler), so downloads follow the same plan
+        requestServerScheduler = e.requestServerScheduler,
+        cc = when (e.congestion) {
+            1 -> MqvpnConfig.CongestionControl.BBR
+            2 -> MqvpnConfig.CongestionControl.CUBIC
+            3 -> MqvpnConfig.CongestionControl.NONE
+            else -> MqvpnConfig.CongestionControl.BBR2
+        },
+        logLevel = when (e.logLevel) {
+            0 -> MqvpnConfig.LogLevel.DEBUG
+            2 -> MqvpnConfig.LogLevel.WARN
+            3 -> MqvpnConfig.LogLevel.ERROR
+            else -> MqvpnConfig.LogLevel.INFO
+        },
+        reconnect = e.reconnect,
+        reconnectIntervalSec = e.reconnectIntervalSec,
+        killSwitch = false,
+        dnsServers = e.dns,
+        reorderEnabled = e.reorderEnabled,
+        reorderProfile = if (e.reorderFiberLte) MqvpnConfig.ReorderProfile.FIBER_LTE else MqvpnConfig.ReorderProfile.CELLULAR_BOND,
+        reorderPorts = e.reorderPorts,
+        redundantEnabled = e.redundantEnabled,
+        redundantPorts = e.redundantPorts,
+        hybridEnabled = e.tcpLane,
+        hybridTcpMode = when (e.tcpLaneMode) {
+            0 -> MqvpnConfig.HybridTcpMode.STREAM
+            1 -> MqvpnConfig.HybridTcpMode.RAW
+            else -> MqvpnConfig.HybridTcpMode.AUTO
+        },
+        pathMtu = e.pathMtu,
+        pmtud = e.pmtud,
+        wifiPathEnabled = e.wifi,
+        cellularPathEnabled = e.cellular,
+        ethernetPathEnabled = true,
+        wifiPathBackup = e.wifiBackup,
+        cellularPathBackup = e.cellularBackup,
+        ethernetPathBackup = false,
+        bluetoothPathBackup = false,
+        // engine settings the stock SDK leaves out (tools/android-patches.sh)
+        tunMtu = e.tunMtu,
+        bbr2FastConvergence = e.bbr2FastConvergence,
+        bbr2RttvarCompensation = e.bbr2RttvarCompensation,
+        reorderMaxWaitMs = e.reorderMaxWaitMs,
+        hybridMaxFlows = if (e.tcpLane) e.tcpLaneMaxFlows else 0,
+        hybridIdleTimeoutSec = if (e.tcpLane) e.tcpLaneIdleSec else 0,
+        reinjection = e.reinjection,
+        recvRateLimit = e.recvRateLimit,
+        uploadQueuePackets = e.uploadQueuePackets,
+        uploadFairQueueBytes = e.uploadFairQueueBytes,
+    )
+}

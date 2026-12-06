@@ -5,7 +5,7 @@ name: Android → Bondtun APK
 # tools/apk-share.sh serves the newest one to the phone.
 on:
   push:
-    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', '.github/workflows/android-apk.yml']
+    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/android-patches.sh', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
 jobs:
@@ -33,6 +33,11 @@ jobs:
 
       - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
         run: tools/engine-patches.sh engine/mqvpn
+
+      # Kotlin and JNI only: Gradle builds these with the app, so the cached
+      # engine libraries below don't depend on this file.
+      - name: Apply Bondtun's Android SDK changes (tools/android-patches.sh)
+        run: tools/android-patches.sh engine/mqvpn
 
       - name: Android NDK (the engine's version)
         run: |
@@ -117,6 +122,12 @@ jobs:
           set -o pipefail
           ./gradlew :bondtun:compileReleaseKotlin --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/compile.log"
 
+      - name: Profile tests
+        working-directory: engine/mqvpn/android
+        run: |
+          set -o pipefail
+          ./gradlew :bondtun:testReleaseUnitTest --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/test.log"
+
       - name: Build the APK
         working-directory: engine/mqvpn/android
         run: |
@@ -127,10 +138,13 @@ jobs:
       - name: Report errors
         if: failure()
         run: |
-          for f in "$RUNNER_TEMP/compile.log" "$RUNNER_TEMP/build.log"; do
+          for f in "$RUNNER_TEMP/compile.log" "$RUNNER_TEMP/test.log" "$RUNNER_TEMP/build.log"; do
             [ -f "$f" ] || continue
             grep -E '^e: ' "$f" | head -60 | sed -E 's#^e: (file://)?[^ ]*/bondtun/src/#android/bondtun/src/#' | while IFS= read -r line; do
               echo "::error::${line//%/%25}"
+            done
+            grep -E -A3 ' FAILED$' "$f" | head -40 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::${line//%/%25}"
             done
             grep -E -A4 'AAPT: error|error: resource|Manifest merger failed|What went wrong' "$f" | head -40 | while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::${line//%/%25}"

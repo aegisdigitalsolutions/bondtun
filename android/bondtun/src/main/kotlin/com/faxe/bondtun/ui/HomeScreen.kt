@@ -47,13 +47,21 @@ import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.LaneLive
 import com.faxe.bondtun.ShareService
+import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.Tunnel
+import com.faxe.bondtun.canShare
+import com.faxe.bondtun.deviceName
+import com.faxe.bondtun.profile.K
+import com.faxe.bondtun.shareWifi
+import com.faxe.bondtun.teamKey
 import com.mqvpn.sdk.core.model.MqvpnState
 import java.util.Locale
 
 @Composable
-fun HomeScreen(openSetup: () -> Unit, openLocation: () -> Unit) {
+fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
     val config by ConfigStore.config.collectAsState()
+    val profileState by ProfileStore.profile.collectAsState()
+    val profile = profileState.values
     val state by Tunnel.state.collectAsState()
     val live by Tunnel.live.collectAsState()
     val busy by Tunnel.busy.collectAsState()
@@ -195,9 +203,9 @@ fun HomeScreen(openSetup: () -> Unit, openLocation: () -> Unit) {
         if (exit == null) {
             Banner("No exit server yet.", action = "Add one", color = Sky) { openLocation() }
         }
-        if (!config.canShare) {
-            Banner("Set the team key so your iPhones and iPad can use this phone's lines.", action = "Setup", color = Sky) {
-                openSetup()
+        if (profile.bool(K.share) && profile.teamKey.isBlank()) {
+            Banner("Set the team key so your iPhones and iPad can use this phone's lines.", action = "Profile", color = Sky) {
+                openProfile()
             }
         }
 
@@ -222,7 +230,7 @@ fun HomeScreen(openSetup: () -> Unit, openLocation: () -> Unit) {
             }
 
             val total = live.lanes.sumOf { it.downBps + it.upBps }
-            Panel("Lines", footer = "Every line carries traffic. Each connection and each call stays on one line.") {
+            Panel("Lines", footer = "Scheduler ${profile.string(K.scheduler)}, path-mtu ${profile.string(K.pathMTU)}. Change them in Profile → Engine.") {
                 if (live.lanes.isEmpty()) {
                     ActionRow("Waiting for lines…", "Wi-Fi and cellular join as soon as Android hands them over.")
                 }
@@ -246,21 +254,22 @@ fun HomeScreen(openSetup: () -> Unit, openLocation: () -> Unit) {
         Panel("Sharing with your devices") {
             val st = share.stats
             when {
-                !config.canShare -> ActionRow("Needs the team key", "Setup → Team key", onClick = openSetup)
-                share.error != null -> ActionRow("Not running", share.error, titleColor = Bad, onClick = openSetup)
+                !profile.bool(K.share) -> ActionRow("Off", "Turned off in Profile → Lines → share", onClick = openProfile)
+                !profile.canShare -> ActionRow("Needs the team key", "Profile → Team key", onClick = openProfile)
+                share.error != null -> ActionRow("Not running", share.error, titleColor = Bad, onClick = openProfile)
                 !share.running -> ActionRow(
                     if (on) "Starting…" else "Off",
                     "Turns on with the switch.",
                 )
                 else -> {
                     ActionRow(
-                        "On as “${config.lines.deviceName}”",
+                        "On as “${profile.deviceName}”",
                         if (st.devices.isEmpty()) "No device using it yet" else
                             "${st.devices.size} ${if (st.devices.size == 1) "device" else "devices"}: ${st.devices.joinToString()}",
                     )
                     RowDivider()
                     ActionRow("Lent through cellular", "↑ ${formatBytes(st.cellUp)}  ↓ ${formatBytes(st.cellDown)}")
-                    if (config.lines.shareWifi) {
+                    if (profile.shareWifi) {
                         RowDivider()
                         ActionRow("Lent through Wi-Fi", "↑ ${formatBytes(st.wifiUp)}  ↓ ${formatBytes(st.wifiDown)}")
                     }

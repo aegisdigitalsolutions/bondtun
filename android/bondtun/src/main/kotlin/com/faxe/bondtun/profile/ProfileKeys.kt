@@ -1,0 +1,319 @@
+// Every setting a Bondtun profile can hold, in one table: the same keys, notes
+// and defaults as the iPhone (ios/App/ProfileKeys.swift), so one profile file
+// works on both. Keys only one phone can use are marked; this phone keeps the
+// iPhone-only ones in the file and leaves them alone. Plain Kotlin (no Android
+// classes), so the tests run on any JVM.
+package com.faxe.bondtun.profile
+
+/** Which phones use a key. */
+enum class Platform { BOTH, IPHONE, ANDROID }
+
+sealed class Kind {
+    object Bool : Kind()
+
+    /** A whole number in [range]; [zero] also allows 0 (meaning automatic). */
+    data class Num(val range: IntRange, val zero: Boolean) : Kind()
+
+    data class Choice(val options: List<String>) : Kind()
+
+    /** Comma-separated IP addresses. */
+    object Ips : Kind()
+
+    /** Comma-separated ports, 1-65535. */
+    object Ports : Kind()
+
+    /** Comma-separated names (Wi-Fi network names, app package names). */
+    object Names : Kind()
+
+    /** off, all-udp, or comma-separated ports. */
+    object CopyPorts : Kind()
+
+    /** Any text. */
+    object Text : Kind()
+}
+
+data class ProfileKey(
+    val section: String,
+    val name: String,
+    val kind: Kind,
+    /** What applies when the profile leaves the key out; null: the engine decides. */
+    private val sharedDefault: String?,
+    private val sharedNote: String,
+    val advanced: Boolean = false,
+    val platform: Platform = Platform.BOTH,
+    /** This phone's default, where it differs from the iPhone's. */
+    private val androidDefault: String? = null,
+    /** This phone's note, where the iPhone's would be wrong here. */
+    private val androidNote: String? = null,
+) {
+    val id: String get() = "${section.lowercase()}.$name"
+
+    /** The default on this phone. */
+    val defaultValue: String? get() = androidDefault ?: sharedDefault
+
+    val note: String get() = androidNote ?: sharedNote
+
+    /** Used on this phone (the others stay in the file untouched). */
+    val onThisPhone: Boolean get() = platform != Platform.IPHONE
+
+    /** null when [raw] is acceptable, otherwise what is wrong. */
+    fun problem(raw: String): String? {
+        val v = raw.trim()
+        return when (val k = kind) {
+            Kind.Bool -> if (bool(v) == null) "$name takes true or false" else null
+            is Kind.Num -> {
+                val n = v.toIntOrNull() ?: return "$name takes a whole number"
+                if (k.zero && n == 0) {
+                    null
+                } else if (n in k.range) {
+                    null
+                } else {
+                    "$name must be ${if (k.zero) "0 or " else ""}${k.range.first}-${k.range.last}"
+                }
+            }
+            is Kind.Choice ->
+                if (v.lowercase() in k.options) null else "$name takes one of: ${k.options.joinToString(", ")}"
+            Kind.Ips -> split(v).firstOrNull { !isIP(it) }?.let { "$name: $it is not an IP address" }
+            Kind.Ports -> split(v).firstOrNull { p -> p.toIntOrNull()?.let { it in 1..65535 } != true }
+                ?.let { "$name: $it is not a port" }
+            Kind.CopyPorts -> {
+                val low = v.lowercase()
+                if (low == "off" || low == "all-udp" || low.isEmpty()) return null
+                val items = split(v)
+                val bad = items.firstOrNull { p -> p.toIntOrNull()?.let { it in 1..65535 } != true }
+                when {
+                    bad != null -> "$name takes off, all-udp or ports (5060, 3478); $bad is not a port"
+                    items.size > 16 -> "$name: at most 16 ports"
+                    else -> null
+                }
+            }
+            Kind.Names, Kind.Text -> null
+        }
+    }
+
+    companion object {
+        fun bool(v: String): Boolean? = when (v.trim().lowercase()) {
+            "true", "yes", "on", "1" -> true
+            "false", "no", "off", "0" -> false
+            else -> null
+        }
+
+        fun split(v: String): List<String> = v.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+        fun isIP(s: String): Boolean = isIPv4(s) || isIPv6(s)
+
+        fun isIPv4(s: String): Boolean {
+            val parts = s.split(".")
+            if (parts.size != 4) return false
+            return parts.all { p ->
+                p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } &&
+                    (p == "0" || !p.startsWith("0")) && p.toInt() <= 255
+            }
+        }
+
+        fun isIPv6(s: String): Boolean {
+            if (s.isEmpty() || !s.contains(':')) return false
+            val halves = s.split("::")
+            if (halves.size > 2) return false
+            fun groups(part: String): List<String>? =
+                if (part.isEmpty()) emptyList() else part.split(":").takeIf { g -> g.none { it.isEmpty() } }
+            val head = groups(halves[0]) ?: return false
+            val tail = if (halves.size == 2) groups(halves[1]) ?: return false else emptyList()
+            var all = head + tail
+            var count = all.size
+            // an IPv4 address may end it (::ffff:1.2.3.4) and counts as two groups
+            if (all.isNotEmpty() && all.last().contains('.')) {
+                if (!isIPv4(all.last())) return false
+                all = all.dropLast(1)
+                count += 1
+            }
+            if (all.any { g -> g.length !in 1..4 || g.any { it !in "0123456789abcdefABCDEF" } }) return false
+            return if (halves.size == 2) count <= 7 else count == 8
+        }
+    }
+}
+
+/** Short names for the keys the app reads. */
+object K {
+    const val location = "general.location"
+    const val dnsServer = "general.dns-server"
+    const val dnsBoost = "general.dns-boost"
+    const val ipv6 = "general.ipv6"
+    const val killSwitch = "general.kill-switch"
+    const val autoReconnect = "general.auto-reconnect"
+    const val reconnectInterval = "general.reconnect-interval"
+    const val logLevel = "general.log-level"
+    const val skipApps = "general.skip-apps"
+
+    const val scheduler = "engine.scheduler"
+    const val serverScheduler = "engine.server-scheduler"
+    const val congestion = "engine.congestion"
+    const val bbr2FastConvergence = "engine.bbr2-fast-convergence"
+    const val bbr2RttvarCompensation = "engine.bbr2-rttvar-compensation"
+    const val copyToEveryLine = "engine.copy-to-every-line"
+    const val reorder = "engine.reorder"
+    const val reorderPorts = "engine.reorder-ports"
+    const val reorderProfile = "engine.reorder-profile"
+    const val reorderMaxWait = "engine.reorder-max-wait-ms"
+    const val tcpLane = "engine.tcp-lane"
+    const val tcpLaneMode = "engine.tcp-lane-mode"
+    const val tcpLaneMaxFlows = "engine.tcp-lane-max-flows"
+    const val tcpLaneIdle = "engine.tcp-lane-idle-timeout"
+    const val reinjection = "engine.reinjection"
+    const val downloadLimit = "engine.download-limit-mbps"
+    const val multipath = "engine.multipath"
+    const val pathMTU = "engine.path-mtu"
+    const val pmtud = "engine.pmtud"
+    const val tunMTU = "engine.tun-mtu"
+    const val uploadQueue = "engine.upload-queue"
+    const val fairQueueKB = "engine.upload-fair-queue-kb"
+
+    const val wifi = "lines.wifi"
+    const val cellular = "lines.cellular"
+    const val share = "lines.share"
+    const val shareWifi = "lines.share-wifi"
+    const val teamKey = "lines.team-key"
+    const val deviceName = "lines.device-name"
+}
+
+object ProfileKeys {
+    /** Sections that hold key = value settings, in the order a profile lists them. */
+    val sections = listOf("General", "Engine", "Lines")
+
+    private val P = Platform.IPHONE
+    private val A = Platform.ANDROID
+
+    val all: List<ProfileKey> = listOf(
+        // General
+        ProfileKey("General", "location", Kind.Text, null,
+            "Which [Location] to use, by its name. Empty: the first one.", platform = P),
+        ProfileKey("General", "dns-server", Kind.Ips, "1.1.1.1, 8.8.8.8, 1.0.0.1, 8.8.4.4",
+            "DNS servers while connected, fastest first; the rest are backups. They are reached through the tunnel."),
+        ProfileKey("General", "dns-boost", Kind.Bool, "true",
+            "Send each DNS lookup on every line at once and use the first answer."),
+        ProfileKey("General", "ipv6", Kind.Bool, "false",
+            "Use IPv6 inside the tunnel when your server hands it out. Off: IPv4 only; IPv6 is blocked inside the tunnel so nothing goes around it."),
+        ProfileKey("General", "kill-switch", Kind.Bool, "false",
+            "Block all internet while the tunnel is down or reconnecting (turns on include-all-networks).",
+            platform = P),
+        ProfileKey("General", "include-all-networks", Kind.Bool, "false",
+            "Send every app through the tunnel, even apps that try to skip VPNs. Can break AirDrop and some Apple features.",
+            platform = P),
+        ProfileKey("General", "exclude-local-networks", Kind.Bool, "true",
+            "With include-all-networks: your local network (printers, the S26 hotspot, line sharing) stays outside the tunnel.",
+            platform = P),
+        ProfileKey("General", "exclude-apns", Kind.Bool, "true",
+            "With include-all-networks: Apple push notifications stay outside the tunnel. iOS 16.4 and later.",
+            platform = P),
+        ProfileKey("General", "exclude-cellular-services", Kind.Bool, "true",
+            "With include-all-networks: VoLTE and Wi-Fi calling stay outside the tunnel. iOS 16.4 and later.",
+            platform = P),
+        ProfileKey("General", "exclude-device-communication", Kind.Bool, "true",
+            "With include-all-networks: connections to devices over USB or Wi-Fi (CarPlay, Xcode) stay outside. iOS 17.4 and later.",
+            platform = P),
+        ProfileKey("General", "enforce-routes", Kind.Bool, "false",
+            "Traffic for the tunnel's addresses goes into the tunnel even when the Wi-Fi claims the same addresses.",
+            platform = P),
+        ProfileKey("General", "disconnect-on-sleep", Kind.Bool, "false",
+            "Disconnect while the phone sleeps.", platform = P),
+        ProfileKey("General", "auto-reconnect", Kind.Bool, "true",
+            "Reconnect by itself after the tunnel drops."),
+        ProfileKey("General", "reconnect-interval", Kind.Num(1..300, zero = false), "5",
+            "Seconds between reconnect attempts."),
+        ProfileKey("General", "on-demand", Kind.Bool, "false",
+            "Always on: iOS connects Bondtun by itself whenever there is internet. Turning Bondtun off in the app pauses this until you connect again.",
+            platform = P),
+        ProfileKey("General", "pause-on-wifi", Kind.Names, "",
+            "With on-demand: stay off while on these Wi-Fi networks (names, comma separated).", platform = P),
+        ProfileKey("General", "pause-on-cellular", Kind.Bool, "false",
+            "With on-demand: stay off while only cellular is available.", platform = P),
+        ProfileKey("General", "log-level", Kind.Choice(listOf("debug", "info", "warn", "error")), null,
+            "How much the engine writes to the phone's log.", advanced = true),
+        ProfileKey("General", "skip-apps", Kind.Names, "",
+            "Apps that skip the VPN and use this phone's normal connection (banking, payment and carrier apps that refuse VPNs). Package names, comma separated; easier from Apps that skip the VPN.",
+            platform = A),
+
+        // Engine
+        ProfileKey("Engine", "scheduler", Kind.Choice(listOf("wlb-udp-pin", "wlb", "minrtt", "failover", "backup-fec")),
+            "wlb-udp-pin",
+            "How traffic is split across lines. wlb-udp-pin: every line works, each connection and call stays on one line. wlb: same, but UDP packets are spread across lines. minrtt: the fastest line first. failover: lines set to backup wait until the others fail. backup-fec: failover plus error correction."),
+        ProfileKey("Engine", "server-scheduler", Kind.Bool, "true",
+            "Ask your server to split your downloads the same way."),
+        ProfileKey("Engine", "congestion", Kind.Choice(listOf("auto", "bbr2", "bbr", "cubic", "none")), "auto",
+            "How hard each line is pushed. auto: bbr while packets are copied onto every line, otherwise bbr2. none: no limit (testing only)."),
+        ProfileKey("Engine", "bbr2-fast-convergence", Kind.Bool, null,
+            "BBRv2 reacts faster when a line's delay rises. Unset: the engine's default.", advanced = true),
+        ProfileKey("Engine", "bbr2-rttvar-compensation", Kind.Bool, null,
+            "BBRv2 leaves extra room for lines whose delay jumps around. Unset: the engine's default (on).", advanced = true),
+        ProfileKey("Engine", "copy-to-every-line", Kind.CopyPorts, "off",
+            "Copy outgoing UDP packets onto every line; the first copy to arrive wins. off, all-udp, or ports (5060, 3478). BOOST rules and dns-boost add their ports. At most 16 ports in all."),
+        ProfileKey("Engine", "reorder", Kind.Bool, "true",
+            "Hold packets that arrive out of order for a moment on reorder-ports, so video and web don't stutter."),
+        ProfileKey("Engine", "reorder-ports", Kind.Ports, "443",
+            "UDP ports the reorder buffer watches (443 is QUIC video and web). At most 16."),
+        ProfileKey("Engine", "reorder-profile", Kind.Choice(listOf("cellular-bond", "fiber-lte")), "cellular-bond",
+            "Reorder tuning: cellular-bond for phone lines, fiber-lte for a wired line plus cellular."),
+        ProfileKey("Engine", "reorder-max-wait-ms", Kind.Num(1..2000, zero = false), null,
+            "Longest a packet is held waiting for earlier ones, in ms. Unset: the profile's own value.", advanced = true),
+        ProfileKey("Engine", "tcp-lane", Kind.Bool, "false",
+            "Carry each TCP connection as its own stream across the lines. It holds uploads in a large buffer on this phone, so the delay during uploads rises."),
+        ProfileKey("Engine", "tcp-lane-mode", Kind.Choice(listOf("auto", "stream", "raw")), "auto",
+            "auto: the TCP lane only while 2 or more lines are up.", advanced = true),
+        ProfileKey("Engine", "tcp-lane-max-flows", Kind.Num(1..64, zero = false), "64",
+            "Most TCP connections the lane carries at once.", advanced = true),
+        ProfileKey("Engine", "tcp-lane-idle-timeout", Kind.Num(10..3600, zero = false), "300",
+            "Seconds before an idle TCP connection in the lane is closed.", advanced = true),
+        ProfileKey("Engine", "reinjection", Kind.Choice(listOf("off", "deadline", "idle")), null,
+            "TCP lane only: send late data again on another line. deadline: when it runs late; idle: whenever a line is idle.",
+            advanced = true),
+        ProfileKey("Engine", "download-limit-mbps", Kind.Num(1..80000, zero = true), null,
+            "Cap on the tunnel's download speed in Mbit/s; 0 means no cap. Unset: 1000 while the TCP lane is on.",
+            advanced = true),
+        ProfileKey("Engine", "multipath", Kind.Bool, "true",
+            "Use several lines at once. Off: one line at a time."),
+        ProfileKey("Engine", "path-mtu", Kind.Num(1280..1500, zero = true), "0",
+            "Largest packet the lines carry. 0: the engine's default (1400). Try 1350 when a line is already inside another VPN."),
+        ProfileKey("Engine", "pmtud", Kind.Bool, "false",
+            "Find the largest packet each line carries by itself (your server must allow it too)."),
+        ProfileKey("Engine", "tun-mtu", Kind.Num(1280..9000, zero = true), null,
+            "Largest packet apps may send into the tunnel. 0: automatic.", advanced = true),
+        ProfileKey("Engine", "upload-queue", Kind.Num(8..1024, zero = false), "32",
+            "Packets that may wait in the one shared line before each connection takes turns. Lower: calls and games skip ahead of uploads sooner. Higher: a little more top speed on fast lines."),
+        ProfileKey("Engine", "upload-fair-queue-kb", Kind.Num(16..4096, zero = false), "256",
+            "Most data (KB) waiting in the take-turns queue before the biggest sender loses packets.", advanced = true),
+
+        // Lines
+        ProfileKey("Lines", "wifi", Kind.Choice(listOf("on", "off", "backup")), "on",
+            "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
+        ProfileKey("Lines", "cellular", Kind.Choice(listOf("on", "off", "backup")), "on",
+            "Use this phone's cellular as a line. backup: as for wifi.",
+            androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),
+        ProfileKey("Lines", "borrow", Kind.Bool, "true",
+            "Use lines your other devices share (same team key, same Wi-Fi).", platform = P),
+        ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",
+            "backup: borrowed lines only carry traffic when this phone's own lines fail.", platform = P),
+        ProfileKey("Lines", "share", Kind.Bool, "false",
+            "Lend this phone's cellular to your other devices on the same Wi-Fi.",
+            androidDefault = "true",
+            androidNote = "Lend this phone's lines to your other devices (same team key, on this phone's hotspot or Wi-Fi). Cellular is always lent; share-wifi lends Wi-Fi too."),
+        ProfileKey("Lines", "share-wifi", Kind.Bool, "false",
+            "Lend this phone's Wi-Fi as well as its cellular. Only helps devices that aren't on the same Wi-Fi.",
+            platform = A),
+        ProfileKey("Lines", "team-key", Kind.Text, "",
+            "The same key on every device and in Bondtun on the S26; it keeps strangers off your lines.",
+            androidNote = "The same key as Lines → Team key on the iPhones and iPad. It lets them use this phone's lines; anyone with it can, so treat it like a password."),
+        ProfileKey("Lines", "device-name", Kind.Text, "iPhone",
+            "The name your other devices see for this one.",
+            androidDefault = "Android",
+            androidNote = "The name your other devices see for this phone (as “name cell”). Keep it short: 12 letters at most."),
+        ProfileKey("Lines", "peers", Kind.Ips, "",
+            "Extra addresses to look for sharing devices at, besides the Wi-Fi scan.", platform = P),
+    )
+
+    val byId: Map<String, ProfileKey> = all.associateBy { it.id }
+
+    fun keys(section: String): List<ProfileKey> = all.filter { it.section == section }
+
+    /** The keys this phone uses, in profile order. */
+    fun onThisPhone(section: String): List<ProfileKey> = keys(section).filter { it.onThisPhone }
+}

@@ -1,7 +1,6 @@
-// Bondtun for the S26: one switch. The phone bonds its own lines with one fixed
-// set of engine settings and lends its lines to the iPhones and iPad, which
-// pick their own modes. What's left to set is where to exit (Location), the
-// team key and name for sharing, which lines to use, and apps that skip it.
+// Bondtun for Android: the switch and the locations. Every other setting (the
+// engine, the lines, sharing, apps that skip the VPN) lives in this phone's
+// profile (ProfileStore), the same format as the iPhone's.
 package com.faxe.bondtun
 
 import android.content.Context
@@ -27,6 +26,7 @@ data class Exit(
     val relayed: Boolean = false,
 )
 
+/** Saved before profiles; only read once, to make the first profile (ProfileStore). */
 @Serializable
 data class LinesConfig(
     val wifi: Boolean = true,
@@ -43,15 +43,13 @@ data class AppConfig(
     val on: Boolean = false,
     val exits: List<Exit> = emptyList(),
     val activeExit: String? = null,
-    /** Package names of apps that never use the tunnel (banking, payments, carrier apps). */
+    /** Saved before profiles (now skip-apps in the profile); read once, to make the first profile. */
     val skipApps: List<String> = emptyList(),
+    /** Saved before profiles (now [Lines] in the profile); read once, to make the first profile. */
     val lines: LinesConfig = LinesConfig(),
 ) {
     val currentExit: Exit?
         get() = exits.firstOrNull { it.id == activeExit } ?: exits.firstOrNull()
-
-    val canShare: Boolean
-        get() = lines.teamKey.isNotBlank()
 }
 
 object ConfigStore {
