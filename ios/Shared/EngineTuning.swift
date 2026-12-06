@@ -31,6 +31,9 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     var fairQueueBytes: Int?
     /// Faxe Tun's tunnel size while the TCP lane is on (engine-patches.sh); nil = Bond Tun.
     var faxeMTU: Int?
+    /// The most the iPhone's tunnel interface takes: NetworkExtension clips a
+    /// bigger MTU to 1500 (4096-byte buffers less headroom).
+    static let iPhoneFaxeMTU = 4064
 
     private enum Key {
         static let ipv6 = "tune.ipv6", reconnect = "tune.reconnectInterval", log = "tune.logLevel"
