@@ -91,22 +91,22 @@ class ShareService : Service() {
             ),
         )
         val config = ConfigStore.config.value
-        val lines = config.lines
-        if (!config.on || !config.canShare) {
+        val profile = ProfileStore.values
+        if (!config.on || !profile.canShare) {
             stopSelf()
             return START_NOT_STICKY
         }
-        val key = lines.teamKey.trim() + "\n" + lines.deviceName.trim()
+        val team = profile.teamKey.trim()
+        val name = profile.deviceName.trim()
+        val key = team + "\n" + name
         if (lender == null || key != lenderKey) {
             lender?.close()
             lender = null
             try {
-                lender = Mobile.startLender(
-                    "0.0.0.0:$PORT", lines.teamKey.trim(), lines.deviceName.trim().ifEmpty { "Android" }, host,
-                )
+                lender = Mobile.startLender("0.0.0.0:$PORT", team, name.ifEmpty { "Android" }, host)
                 lenderKey = key
                 status.value = status.value.copy(running = true, error = null)
-                EventLog.add("Sharing: listening on UDP $PORT as ${lines.deviceName.trim()}")
+                EventLog.add("Sharing: listening on UDP $PORT as $name")
             } catch (e: Exception) {
                 lenderKey = null
                 status.value = status.value.copy(running = false, error = e.message ?: "could not start")
@@ -148,10 +148,9 @@ class ShareService : Service() {
         }
 
         override fun uplinks(): Long {
-            val lines = ConfigStore.config.value.lines
             var mask = 0L
             if (cell != null) mask = mask or 1L
-            if (lines.shareWifi && wifi != null) mask = mask or 2L
+            if (ProfileStore.values.shareWifi && wifi != null) mask = mask or 2L
             return mask
         }
     }
@@ -214,11 +213,11 @@ class ShareService : Service() {
         private val status = MutableStateFlow(ShareStatus())
         val state: StateFlow<ShareStatus> = status.asStateFlow()
 
-        /** Start or stop sharing to match the switch and the team key. */
+        /** Start or stop sharing to match the switch and the profile (share, team key, name). */
         fun sync(ctx: Context) {
             val config = ConfigStore.config.value
             val intent = Intent(ctx, ShareService::class.java)
-            if (config.on && config.canShare) {
+            if (config.on && ProfileStore.values.canShare) {
                 ctx.startForegroundService(intent)
             } else {
                 ctx.stopService(intent)

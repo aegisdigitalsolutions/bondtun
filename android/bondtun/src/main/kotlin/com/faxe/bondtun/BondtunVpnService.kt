@@ -10,6 +10,7 @@ import android.net.IpPrefix
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.ui.MainActivity
 import com.mqvpn.sdk.core.MqvpnVpnService
 import com.mqvpn.sdk.core.model.MqvpnConfig
@@ -45,7 +46,7 @@ class BondtunVpnService : MqvpnVpnService() {
     }
 
     override fun onCreateTun(info: TunnelInfo, config: MqvpnConfig): ParcelFileDescriptor {
-        val app = ConfigStore.config.value
+        val profile = ProfileStore.values
         val b = Builder()
             .setSession("Bondtun")
             .addAddress(info.assignedIp, info.prefix)
@@ -57,14 +58,16 @@ class BondtunVpnService : MqvpnVpnService() {
 
         b.addRoute("0.0.0.0", 0)
         val ip6 = info.assignedIp6
-        if (info.hasV6 && ip6 != null) b.addAddress(ip6, info.prefix6)
-        // IPv6 always goes into the tunnel. When the exit has no IPv6 it is
-        // dropped there and apps use IPv4, instead of slipping around the
-        // bond on a single line.
+        // the profile's ipv6 setting: use the server's IPv6 address, or keep IPv6 blocked
+        val useV6 = info.hasV6 && ip6 != null && profile.bool(K.ipv6)
+        if (useV6) b.addAddress(ip6!!, info.prefix6)
+        // IPv6 always goes into the tunnel. Without an IPv6 address there it
+        // is dropped and apps use IPv4, instead of slipping around the bond
+        // on a single line.
         b.addRoute("::", 0)
 
         for (dns in config.dnsServers) {
-            if (dns.contains(':') && !info.hasV6) continue
+            if (dns.contains(':') && !useV6) continue
             try {
                 b.addDnsServer(dns)
             } catch (e: IllegalArgumentException) {
@@ -75,7 +78,7 @@ class BondtunVpnService : MqvpnVpnService() {
         // This app's own sockets (line sharing) are pinned to a line and never
         // belong in the tunnel.
         skip(b, packageName)
-        app.skipApps.forEach { skip(b, it) }
+        profile.skipApps.forEach { skip(b, it) }
 
         if (Build.VERSION.SDK_INT >= 33) {
             // printers, casting and this phone's hotspot stay outside the tunnel
@@ -111,8 +114,8 @@ class BondtunVpnService : MqvpnVpnService() {
         }
         EventLog.add(
             "Tunnel: interface up, ${info.assignedIp}/${info.prefix}, MTU ${info.mtu}, " +
-                "IPv6 ${if (info.hasV6) "yes" else "no"}, DNS ${config.dnsServers.joinToString()}, " +
-                "${app.skipApps.size} apps skip",
+                "IPv6 ${if (useV6) "yes" else if (info.hasV6) "blocked (profile ipv6 = false)" else "no"}, " +
+                "DNS ${config.dnsServers.joinToString()}, ${profile.skipApps.size} apps skip",
         )
         return tun
     }

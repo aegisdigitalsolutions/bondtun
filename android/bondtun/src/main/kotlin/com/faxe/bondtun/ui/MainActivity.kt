@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Filled.Home),
     LOCATION("Location", Icons.Filled.Public),
-    SETUP("Setup", Icons.Filled.Tune),
+    PROFILE("Profile", Icons.Filled.Tune),
     MORE("More", Icons.Filled.MoreHoriz),
 }
 
@@ -92,11 +92,11 @@ private fun Root() {
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
                 Tab.HOME -> HomeScreen(
-                    openSetup = { tab = Tab.SETUP },
+                    openProfile = { tab = Tab.PROFILE },
                     openLocation = { tab = Tab.LOCATION },
                 )
                 Tab.LOCATION -> LocationsScreen()
-                Tab.SETUP -> SetupScreen()
+                Tab.PROFILE -> ProfileScreen()
                 Tab.MORE -> MoreScreen()
             }
         }

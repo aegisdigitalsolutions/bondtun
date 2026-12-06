@@ -54,7 +54,7 @@ fun MoreScreen() {
     val unrestricted =
         ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
-    Screen("More", "The S26 runs one fixed, tested setup. Your iPhones choose modes; this phone just bonds and shares.") {
+    Screen("More", "Battery, Android's VPN settings, the log and versions. Every Bondtun setting is in Profile.") {
         Panel(
             "Battery",
             footer = "Samsung puts apps to sleep. Unrestricted keeps bonding and sharing running with the screen off.",

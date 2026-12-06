@@ -2,6 +2,7 @@
 
 package com.faxe.bondtun.ui
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
@@ -260,6 +261,10 @@ fun formatDuration(ms: Long): String {
     val h = s / 3600
     val m = (s % 3600) / 60
     return if (h > 0) "${h}h ${m}m" else if (m > 0) "${m}m ${s % 60}s" else "${s}s"
+}
+
+fun copyText(ctx: Context, label: String, text: String) {
+    ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 fun clipboardText(ctx: Context): String? {
