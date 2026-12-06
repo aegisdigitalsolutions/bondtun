@@ -61,7 +61,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         static let uploadQueue = "tune.uploadQueue", fairQueue = "tune.fairQueueBytes"
         static let faxeMTU = "tune.faxeMTU"
         static let holdLimit = "tune.holdLimitMB", memoryGuard = "tune.memoryGuardMB"
-        static let cc = "tune.cc"
+        static let ccNumbers = "tune.ccNumbers"
     }
 
     init() {}
@@ -96,7 +96,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         faxeMTU = int(Key.faxeMTU, 1280...9000)
         holdLimitMB = int(Key.holdLimit, 2...64)
         memoryGuardMB = int(Key.memoryGuard, 0...48).flatMap { $0 == 0 || $0 >= 16 ? $0 : nil }
-        if let cc = d?[Key.cc] as? [String: NSNumber] {
+        if let cc = d?[Key.ccNumbers] as? [String: NSNumber] {
             for (k, n) in cc where (k.hasPrefix("bbr2.") || k.hasPrefix("bbr.")) && !ReorderSettings.isBool(n) {
                 let v = n.doubleValue
                 if v.isFinite { ccValues[k] = v }
@@ -124,6 +124,6 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         if let faxeMTU { d[Key.faxeMTU] = NSNumber(value: faxeMTU) }
         if let holdLimitMB { d[Key.holdLimit] = NSNumber(value: holdLimitMB) }
         if let memoryGuardMB { d[Key.memoryGuard] = NSNumber(value: memoryGuardMB) }
-        if !ccValues.isEmpty { d[Key.cc] = ccValues.mapValues { NSNumber(value: $0) } }
+        if !ccValues.isEmpty { d[Key.ccNumbers] = ccValues.mapValues { NSNumber(value: $0) } }
     }
 }
