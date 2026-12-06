@@ -47,6 +47,11 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// buffer, as malloc rounds them up.
     static let bytesPerHeldPacket = 2200
     static func heldPackets(megabytes: Int) -> Int { megabytes * 1_048_576 / bytesPerHeldPacket }
+    var uploadLimitBps: UInt64?
+    var followPercent: Int?
+    var followWindowMs = 0
+    var followStartBps: UInt64 = 0
+    var uploadBurstBytes = 0
     /// BBR2 / BBR numbers from the profile ("bbr2.loss-threshold" = 10); unset ones keep the protocol's.
     var ccValues: [String: Double] = [:]
 
