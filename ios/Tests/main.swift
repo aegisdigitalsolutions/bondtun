@@ -342,6 +342,21 @@ check(EngineTuning(providerConfiguration: tunnelConfig("upload-limit-mbps = 0\nf
 let badLimits = ProfileCodec.parse("[Engine]\nupload-limit-mbps = -1\nfollow-percent = 2000\nfollow-window-ms = 50\n")
 check(badLimits.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3, 4], "limits checked: \(badLimits.diagnostics)")
 
+// Test mode: settings tried live on the running tunnel over the profile's own, not saved.
+let liveBase = ProfileCodec.parse("[Engine]\ncongestion = bbr2\nupload-limit-mbps = 20\n[BBR2]\ncwnd-gain = 3\n").config
+let tried = TestModeMessage.live(liveBase, trying: ["bbr2.loss-threshold": "10", "engine.follow-percent": "125"])
+check(tried.cc["bbr2.loss-threshold"] == 10 && tried.cc["bbr2.cwnd-gain"] == 3, "tried numbers over the profile's: \(tried.cc)")
+check(tried.uploadLimitBps == 20_000_000 && tried.followPercent == 125, "limits: the profile's and the tried")
+let undone = TestModeMessage.live(liveBase, trying: [:])
+check(undone.cc == ["bbr2.cwnd-gain": 3] && undone.followPercent == 0 && undone.uploadLimitBps == 20_000_000,
+      "undo: the profile's own")
+check(TestModeMessage.live(liveBase, trying: ["bbr2.loss-threshold": "500"]).cc["bbr2.loss-threshold"] == nil,
+      "a value out of range is not tried")
+check(TestModeMessage.decode(tried.encode()) == tried, "a test message goes to the tunnel and back")
+check(TestModeMessage.decode(SnapshotRequest.encode(cursor: (sinceSeq: 1, bootId: 2))) == nil
+      && TestModeMessage.decode(Data()) == nil, "a snapshot request is not a test")
+check(SnapshotRequest.decode(tried.encode()) == nil, "a test is not a snapshot request")
+
 if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) {
     let pp = ProfileCodec.parse(published)
     check(pp.diagnostics.filter { $0.isError }.isEmpty, "published profile is clean: \(pp.diagnostics)")

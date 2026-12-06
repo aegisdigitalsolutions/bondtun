@@ -34,6 +34,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.delay
+import com.mqvpn.sdk.core.model.MqvpnState
+import com.faxe.bondtun.Tunnel
+import com.faxe.bondtun.TestMode
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -180,6 +185,8 @@ fun ProfileScreen() {
             }
         }
 
+        TestPanel(v)
+
         Panel("Lines", footer = "Wi-Fi and cellular on = bonded. share lends this phone's lines to your iPhones and iPad.") {
             val lineKeys = ProfileKeys.onThisPhone("Lines").filter { it.id != K.teamKey && it.id != K.deviceName }
             lineKeys.forEachIndexed { i, k ->
@@ -308,6 +315,112 @@ private fun SettingsPanel(
             KeyRow(k, v)
         }
         extra()
+    }
+}
+
+/** Test mode: try the limits and the BBR numbers on the running tunnel, live and unsaved. */
+@Composable
+private fun TestPanel(v: ProfileValues) {
+    val tried by TestMode.values.collectAsState()
+    val state by Tunnel.state.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    LaunchedEffect(open) {
+        while (open) {
+            stats = TestMode.uploadStats()
+            delay(1000)
+        }
+    }
+    val connected = state is MqvpnState.Connected
+    val cc = if (v.string(K.congestion).lowercase() == "bbr") "BBR" else "BBR2"
+    Panel(
+        "Test mode",
+        footer = "A value you try takes effect on the next packet, without reconnecting, and isn't saved. " +
+            "Keep puts what you tried in your profile; Undo, or a reconnect, goes back to it.",
+    ) {
+        ActionRow(
+            if (tried.isEmpty()) "Try settings live" else "${tried.size} settings live, not saved",
+            if (connected) "The limits, and the $cc numbers (congestion is ${v.string(K.congestion)})" else "Connect first",
+            value = if (open) "Hide" else "Open",
+            onClick = { open = !open },
+        )
+        if (open) {
+            stats?.let { (budget, got) ->
+                RowDivider()
+                Text(
+                    String.format(Locale.US, "Upload budget %.1f Mbps · got through %.1f", budget, got),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Dim,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            val keys = listOf(K.uploadLimit, K.followPercent, K.followWindow, K.followStart, K.uploadBurst)
+                .mapNotNull { ProfileKeys.byId[it] } + ProfileKeys.keys(cc)
+            keys.forEach { k ->
+                RowDivider()
+                TestRow(k, v, tried[k.id], connected)
+            }
+            if (tried.isNotEmpty()) {
+                RowDivider()
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    TextButton(onClick = { TestMode.keep() }) { Text("Keep in my profile") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { TestMode.undo() }) { Text("Undo", color = Bad) }
+                }
+            }
+        }
+    }
+}
+
+/** One setting in test mode: what is in effect, and a value to try. */
+@Composable
+private fun TestRow(key: ProfileKey, v: ProfileValues, tried: String?, connected: Boolean) {
+    val profileValue = v.values[key.id] ?: key.defaultValue ?: key.protocolValue ?: ""
+    var draft by remember(key.id) { mutableStateOf("") }
+    var error by remember(key.id) { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(key.name, fontFamily = FontFamily.Monospace, color = Ink, modifier = Modifier.weight(1f))
+            if (tried != null) {
+                Pill("testing", Warn)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text((tried ?: profileValue).ifEmpty { "–" }, fontFamily = FontFamily.Monospace, color = Dim)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                singleLine = true,
+                placeholder = { Text(profileValue, color = Dim) },
+                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 15.sp),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = {
+                    val t = draft.trim()
+                    val p = key.problem(t)
+                    when {
+                        p != null -> error = p
+                        TestMode.tryLive(key.id, t) -> {
+                            draft = ""
+                            error = null
+                        }
+                        else -> error = "Connect first."
+                    }
+                },
+                enabled = connected && draft.isNotBlank(),
+            ) { Text("Try") }
+            if (tried != null) {
+                TextButton(onClick = { TestMode.tryLive(key.id, null) }) { Text("Reset") }
+            }
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Bad) }
     }
 }
 

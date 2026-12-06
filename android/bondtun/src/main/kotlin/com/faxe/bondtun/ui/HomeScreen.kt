@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,6 +51,7 @@ import com.faxe.bondtun.LaneLive
 import com.faxe.bondtun.ShareService
 import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.Tunnel
+import com.faxe.bondtun.TestMode
 import com.faxe.bondtun.canShare
 import com.faxe.bondtun.deviceName
 import com.faxe.bondtun.profile.K
@@ -223,6 +225,20 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
         if (profile.bool(K.share) && profile.teamKey.isBlank()) {
             Banner("Set the team key so your iPhones and iPad can use this phone's lines.", action = "Profile", color = Sky) {
                 openProfile()
+            }
+        }
+
+        // MARK: test mode
+        val tried by TestMode.values.collectAsState()
+        if (tried.isNotEmpty()) {
+            Panel("Test mode") {
+                ActionRow("${tried.size} settings live, not saved", "Profile → Test mode to see or change them")
+                RowDivider()
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    TextButton(onClick = { TestMode.keep() }) { Text("Keep") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { TestMode.undo() }) { Text("Undo", color = Bad) }
+                }
             }
         }
 

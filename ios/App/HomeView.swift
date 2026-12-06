@@ -17,6 +17,7 @@ struct HomeView: View {
                     LiveSection()
                 }
                 PendingChangesSection()
+                TestModeBanner()
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Bondtun")

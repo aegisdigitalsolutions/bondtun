@@ -420,6 +420,12 @@ data class EngineSettings(
 
         fun heldPackets(megabytes: Int): Int = (megabytes.toLong() * 1_048_576 / BYTES_PER_HELD_PACKET).toInt()
 
+        /** Test mode: the profile's settings with the tried values over them; one the profile would refuse is left out. */
+        fun live(profile: ProfileValues, tried: Map<String, String>): EngineSettings {
+            val ok = tried.filter { (id, v) -> ProfileKeys.byId[id]?.problem(v) == null }
+            return from(ProfileValues(profile.values + ok, profile.rules), relayed = false)
+        }
+
         /** Only the numbers set (and valid); the 8 pacing gains go to the engine one by one. */
         fun ccValues(p: ProfileValues): Map<String, Double> {
             val out = LinkedHashMap<String, Double>()

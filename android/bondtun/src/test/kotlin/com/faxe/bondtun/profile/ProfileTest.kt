@@ -298,6 +298,21 @@ class ProfileTest {
     }
 
     @Test
+    fun testModeTriesValuesOverTheProfile() {
+        val base = ProfileValues.of("[Engine]\ncongestion = bbr2\nupload-limit-mbps = 20\n[BBR2]\ncwnd-gain = 3\n")
+        val tried = EngineSettings.live(base, mapOf("bbr2.loss-threshold" to "10", "engine.follow-percent" to "125"))
+        assertEquals(10.0, tried.ccValues.getValue("bbr2.loss-threshold"), 0.0)
+        assertEquals(3.0, tried.ccValues.getValue("bbr2.cwnd-gain"), 0.0)
+        assertEquals(20_000_000L, tried.uploadLimitBps)
+        assertEquals(125, tried.followPercent)
+        val undone = EngineSettings.live(base, emptyMap())
+        assertEquals(mapOf("bbr2.cwnd-gain" to 3.0), undone.ccValues)
+        assertEquals(0, undone.followPercent)
+        assertEquals(20_000_000L, undone.uploadLimitBps)
+        assertNull(EngineSettings.live(base, mapOf("bbr2.loss-threshold" to "500")).ccValues["bbr2.loss-threshold"])
+    }
+
+    @Test
     fun limitsSitAtTheTopOfEngineInPlainView() {
         val ids = listOf(K.downloadLimit, K.uploadLimit, K.followPercent, K.followWindow, K.followStart, K.uploadBurst)
         assertEquals(ids, ProfileKeys.keys("Engine").take(6).map { it.id })
