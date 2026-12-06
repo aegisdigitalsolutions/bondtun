@@ -7,7 +7,7 @@ on:
   push:
     # Only changes to the iPhone app build it: Android, Go and tool changes
     # never send a new build to TestFlight.
-    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh']
+    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**']
 
 jobs:
   ipa:

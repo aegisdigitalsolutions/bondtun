@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -180,6 +181,22 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                 }
             }
         }
+        // MARK: Bond Tun / Faxe Tun
+        val faxe = profile.string(K.mode).lowercase() == "faxe-tun"
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeButton("Bond Tun", selected = !faxe, Modifier.weight(1f)) { ProfileStore.set(K.mode, null) }
+            ModeButton("Faxe Tun", selected = faxe, Modifier.weight(1f)) { ProfileStore.set(K.mode, "faxe-tun") }
+        }
+        Text(
+            when {
+                !faxe -> "Bond Tun: packets inside the tunnel are line-sized, as before."
+                exit?.relayed == true -> "Faxe Tun: this exit goes through your server, so it runs as Bond Tun here."
+                else -> "Faxe Tun: TCP moves in packets up to ${profile.string(K.faxeMTU)} inside the tunnel, so the " +
+                    "phone does less work. Turns the TCP lane on."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = Dim,
+        )
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Warn) }
         if (refused && !connected && !starting) {
             Banner(
@@ -300,6 +317,25 @@ private fun SmallStat(label: String, value: String, modifier: Modifier, color: C
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = Dim)
         Text(value, style = MaterialTheme.typography.bodyMedium, color = color)
+    }
+}
+
+@Composable
+private fun ModeButton(title: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) Accent else PanelHigh,
+        border = if (selected) null else BorderStroke(1.dp, Accent.copy(alpha = 0.35f)),
+        modifier = modifier.height(44.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                title,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Color(0xFF00210F) else Ink,
+            )
+        }
     }
 }
 

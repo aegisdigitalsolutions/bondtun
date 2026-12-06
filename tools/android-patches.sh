@@ -35,6 +35,8 @@ patch(JNI, macro, macro + r"""
 
 /* Added to the engine by tools/engine-patches.sh (mqvpn_conn_settings.c). */
 void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);
+/* Added to the engine by tools/engine-patches.sh (mqvpn_client.c): Faxe Tun. */
+void mqvpn_bondtun_set_faxe_mtu(int mtu);
 
 JNIEXPORT jint JNICALL
 JNI_FN(configSetTunMtu)(JNIEnv *env, jobject thiz, jlong cfg, jint mtu)
@@ -104,6 +106,14 @@ JNI_FN(bondtunSetUploadQueue)(JNIEnv *env, jobject thiz, jint packets, jlong fai
     mqvpn_bondtun_set_upload_queue(packets > 0 ? (uint32_t)packets : 0,
                                    fairQueueBytes > 0 ? (size_t)fairQueueBytes : 0);
 }
+
+JNIEXPORT void JNICALL
+JNI_FN(bondtunSetFaxeMtu)(JNIEnv *env, jobject thiz, jint mtu)
+{
+    (void)env;
+    (void)thiz;
+    mqvpn_bondtun_set_faxe_mtu(mtu > 0 ? (int)mtu : 0);
+}
 """, "JNI wrappers for the Bondtun engine settings")
 
 # 2. Their Kotlin declarations.
@@ -134,6 +144,9 @@ patch(BRIDGE, anchor, anchor + """
 
     /** Bondtun's upload queue sizes (engine-patches.sh), process-wide; 0 keeps the built-in value. */
     external fun bondtunSetUploadQueue(packets: Int, fairQueueBytes: Long)
+
+    /** Faxe Tun's tunnel size (engine-patches.sh), process-wide; 0 is Bond Tun. Used only while the TCP lane is on. */
+    external fun bondtunSetFaxeMtu(mtu: Int)
 """, "NativeBridge declarations")
 
 # 3. The settings themselves, appended to the config (callers may construct it
@@ -160,6 +173,8 @@ patch(CONFIG, "    val serverPin: String? = null,\n) : Parcelable {\n",
     /** Upload queue sizes (engine-patches.sh), process-wide; 0 keeps the built-in values. */
     val uploadQueuePackets: Int = 0,
     val uploadFairQueueBytes: Long = 0,
+    /** Faxe Tun (engine-patches.sh): tunnel size while the TCP lane is on, up to 9000; 0 = Bond Tun. */
+    val faxeMtu: Int = 0,
 ) : Parcelable {
 """, "MqvpnConfig: Bondtun engine settings")
 patch(CONFIG, "        CUBIC(2),\n    }\n", "        CUBIC(2),\n        NONE(3),\n    }\n",
@@ -207,6 +222,7 @@ patch(TUNNEL,
                 )
             }
             NativeBridge.bondtunSetUploadQueue(config.uploadQueuePackets, config.uploadFairQueueBytes)
+            NativeBridge.bondtunSetFaxeMtu(config.faxeMtu)
             NativeBridge.configSetAndroidClock(cfg)
             applyReorder(cfg, planReorder(config))
             if (config.reorderEnabled && config.reorderMaxWaitMs > 0) {
