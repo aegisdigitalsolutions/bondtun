@@ -61,6 +61,8 @@ jobs:
         run: |
           restart() {
             T=$(date '+%Y-%m-%d %H:%M:%S')
+            # the unit allows 3 starts a minute; this restarts more often
+            sudo systemctl reset-failed mqvpn-server || true
             sudo systemctl restart mqvpn-server
             sleep 3
             systemctl is-active mqvpn-server
@@ -115,6 +117,7 @@ jobs:
           echo "download, nothing set: $FREE Mbit/s"
           test "$FREE" -gt 60
           sudo sed -i 's/^# limit-mbps = 0$/limit-mbps = 40/' /etc/mqvpn/bondtun.conf
+          sudo systemctl reset-failed mqvpn-server || true
           sudo systemctl restart mqvpn-server
           sleep 3
           client

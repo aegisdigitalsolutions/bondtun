@@ -32,8 +32,9 @@ engine change. It adds `/etc/mqvpn/bondtun.conf`, the server's own sending
 (your downloads): every `[BBR2]` / `[BBR]` number with the engine's own value,
 and `[Send]` (limit, follow-%, queues, hold limit), all commented out, so as
 written it changes nothing. Take the `#` off a line, set it, and
-`systemctl restart mqvpn-server`; the log lists what it took
-(`journalctl -u mqvpn-server --no-pager | grep bondtun.conf`).
+`systemctl reset-failed mqvpn-server; systemctl restart mqvpn-server` (systemd
+refuses a 4th start within a minute without the reset); the log lists what it
+took (`journalctl -u mqvpn-server --no-pager | grep bondtun.conf`).
 
 ## Devices
 - iPhone / iPad: install from TestFlight, paste the link, Lines → Make a new team key.
