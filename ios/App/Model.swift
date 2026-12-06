@@ -277,6 +277,11 @@ extension Scheduler {
 /// Everything one profile holds. `values` has the [General], [Engine] and
 /// [Lines] settings the profile sets (key ids from ProfileKeys, raw text as
 /// written); anything it leaves out uses the table's default.
+extension TestModeMessage {
+    /// stub
+    static func live(_ config: AppConfig, trying values: [String: String]) -> TestModeMessage { TestModeMessage() }
+}
+
 struct AppConfig: Codable, Equatable {
     var values: [String: String] = [:]
     var rules: [Rule] = []
