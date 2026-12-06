@@ -252,4 +252,30 @@ patch("src/mqvpn_client.c",
       "    return cli_on_tun_packet_one(c, pkt, len);\n"
       "}\n",
       "Faxe Tun: MSS clamp on the way out, IPv4 splitting")
+
+# 4. Hold limit (profile: hold-limit). Every packet the tunnel holds (written
+# and waiting, or sent and not yet confirmed) is a ~608-byte record plus a
+# ~1.5 KB buffer, and stock lets a connection hold 16384 of them: ~35 MB,
+# sized for servers. An iPhone packet tunnel gets 50 MB in all, so a sender
+# with nothing slowing it ("none") fills that and iOS ends the tunnel. The
+# app sets the cap before connecting; at the cap, writes wait (the TCP lane
+# stops taking data, so apps slow down) until confirmations free room.
+# 0 keeps stock.
+patch("src/mqvpn_conn_settings.c",
+      "void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);\n",
+      "void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);\n"
+      "uint32_t mqvpn_bondtun_hold_packets = 0;\n"
+      "void mqvpn_bondtun_set_hold_limit(uint32_t packets);\n"
+      "\n"
+      "void\n"
+      "mqvpn_bondtun_set_hold_limit(uint32_t packets)\n"
+      "{\n"
+      "    mqvpn_bondtun_hold_packets = packets;\n"
+      "}\n",
+      "hold limit: setting")
+patch("src/mqvpn_conn_settings.c",
+      "    out->sndq_packets_used_max = XQC_SNDQ_MAX_PKTS;\n",
+      "    out->sndq_packets_used_max =\n"
+      "        mqvpn_bondtun_hold_packets ? mqvpn_bondtun_hold_packets : XQC_SNDQ_MAX_PKTS;\n",
+      "hold limit: the connection's send queue")
 PY

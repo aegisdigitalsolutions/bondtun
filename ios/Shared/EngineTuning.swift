@@ -34,6 +34,11 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// The most the iPhone's tunnel interface takes: NetworkExtension clips a
     /// bigger MTU to 1500 (4096-byte buffers less headroom).
     static let iPhoneFaxeMTU = 4064
+    /// Most memory (MB) for upload packets the tunnel holds; nil = engine stock.
+    var holdLimitMB: Int?
+    /// The tunnel's memory (MB) at which it stops reading new packets while it is climbing; 0 = off.
+    var memoryGuardMB: Int?
+    static func heldPackets(megabytes: Int) -> Int { 0 }
 
     private enum Key {
         static let ipv6 = "tune.ipv6", reconnect = "tune.reconnectInterval", log = "tune.logLevel"
