@@ -140,8 +140,9 @@ write_conf() {
 # Bondtun: the server's own sending, which is your downloads.
 # A line left commented out (or left out) is the engine's own, shown here, so
 # as written this file changes nothing. Take the # off a line and set your own.
-# After a change: systemctl restart mqvpn-server  (the log says what it took:
-# journalctl -u mqvpn-server --no-pager | grep bondtun.conf)
+# After a change: systemctl reset-failed mqvpn-server; systemctl restart mqvpn-server
+# (systemd refuses a 4th start within a minute unless reset-failed comes first).
+# The log says what it took: journalctl -u mqvpn-server --no-pager | grep bondtun.conf
 #
 # [BBR2] and [BBR]: the same numbers as a phone's profile, for the congestion
 # control in /etc/mqvpn/server.conf ([Multipath] CC = bbr2, the engine's own,
