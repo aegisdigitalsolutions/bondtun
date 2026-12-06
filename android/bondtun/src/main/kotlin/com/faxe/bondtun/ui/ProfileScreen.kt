@@ -518,7 +518,8 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
                     textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 15.sp),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = when (kind) {
-                            is Kind.Num -> KeyboardType.Number
+                            // a minus sign needs the full keyboard (thread-priority)
+                            is Kind.Num -> if (kind.range.first < 0) KeyboardType.Text else KeyboardType.Number
                             is Kind.Dec -> KeyboardType.Decimal
                             else -> KeyboardType.Text
                         },

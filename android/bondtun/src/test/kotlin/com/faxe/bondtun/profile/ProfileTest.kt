@@ -468,6 +468,41 @@ class ProfileTest {
             "bbr.rtt-comp-startup", "bbr.rtt-comp", "bbr.rtt-comp-cwnd",
         )
         for (id in iphoneKeys) assertTrue(id, ProfileKeys.byId.containsKey(id))
-        assertEquals(iphoneKeys.size + 2, ProfileKeys.all.size) // + skip-apps and share-wifi
+        // + skip-apps, share-wifi, tun-reader and thread-priority
+        assertEquals(iphoneKeys.size + 4, ProfileKeys.all.size)
+    }
+
+    private fun engine(text: String) = EngineSettings.from(ProfileValues.of(text), relayed = false)
+
+    @Test
+    fun theTunIsReadOnTheEngineThreadUnlessTheProfileSaysSdk() {
+        val key = ProfileKeys.byId.getValue("engine.tun-reader")
+        assertEquals(Platform.ANDROID, key.platform)
+        assertTrue(engine("").tunOnEngineThread)
+        assertTrue(engine("[Engine]\ntun-reader = engine\n").tunOnEngineThread)
+        assertFalse(engine("[Engine]\ntun-reader = sdk\n").tunOnEngineThread)
+        assertTrue(key.problem("threads") != null)
+    }
+
+    @Test
+    fun theEngineThreadsPriorityIsLeftAloneUnlessSet() {
+        val key = ProfileKeys.byId.getValue("engine.thread-priority")
+        assertEquals(Platform.ANDROID, key.platform)
+        assertNull(key.defaultValue)
+        assertNull(engine("").threadPriority)
+        assertEquals(-10, engine("[Engine]\nthread-priority = -10\n").threadPriority)
+        assertEquals(19, engine("[Engine]\nthread-priority = 19\n").threadPriority)
+        assertNull(key.problem("-20"))
+        assertNull(key.problem("0"))
+        assertTrue(key.problem("-21") != null && key.problem("20") != null && key.problem("high") != null)
+        assertNull(engine("[Engine]\nthread-priority = -40\n").threadPriority) // refused: left alone
+    }
+
+    @Test
+    fun pastingAnIPhoneProfileKeepsThisPhonesTunReaderAndPriority() {
+        val local = "[Engine]\ntun-reader = sdk\nthread-priority = -8\n"
+        val kept = ProfileCodec.parse(ProfileCodec.pasteKeepingLocal(iphone, local)).values
+        assertEquals("sdk", kept["engine.tun-reader"])
+        assertEquals("-8", kept["engine.thread-priority"])
     }
 }

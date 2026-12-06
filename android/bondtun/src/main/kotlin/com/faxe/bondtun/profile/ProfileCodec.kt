@@ -210,7 +210,7 @@ object ProfileCodec {
         ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps
 
     /** This phone's choices that a pasted profile changes only when it sets them. */
-    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard) +
+    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard, K.tunReader, K.threadPriority) +
         ProfileKeys.keys("BBR2").map { it.id } + ProfileKeys.keys("BBR").map { it.id }
 
     /**
@@ -413,6 +413,10 @@ data class EngineSettings(
     val followStartBps: Long,
     /** What goes out at once before the limits pace it. */
     val uploadBurstBytes: Int,
+    /** The TUN read on the engine thread (tools/android/tun_reader.c); false: the SDK's reader. */
+    val tunOnEngineThread: Boolean = true,
+    /** The engine thread's priority as Linux nice, -20 to 19; null: as Android starts it. */
+    val threadPriority: Int? = null,
 ) {
     companion object {
         /** One held packet: xquic's packet record (608 bytes) and its 1.4 KB buffer, as malloc rounds them up. */
@@ -518,6 +522,8 @@ data class EngineSettings(
                 followWindowMs = p.int(K.followWindow)?.takeIf { it in 100..10000 } ?: 1000,
                 followStartBps = (p.int(K.followStart)?.takeIf { it in 1..10000 } ?: 10).toLong() * 1_000_000,
                 uploadBurstBytes = (p.int(K.uploadBurst)?.takeIf { it in 2..65536 } ?: 64) * 1024,
+                tunOnEngineThread = p.string(K.tunReader).lowercase() != "sdk",
+                threadPriority = p.int(K.threadPriority)?.takeIf { it in -20..19 },
             )
         }
     }
