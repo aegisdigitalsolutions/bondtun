@@ -5,7 +5,7 @@ name: Android → Bondtun APK
 # tools/apk-share.sh serves the newest one to the phone.
 on:
   push:
-    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/android-patches.sh', '.github/workflows/android-apk.yml']
+    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/android-patches.sh', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
 jobs:
@@ -31,6 +31,13 @@ jobs:
           path: engine/mqvpn
           submodules: recursive
 
+      # Faxe Tun's packet helpers (MSS clamp, IPv4 splitting), tested on their
+      # own before they go into the engine.
+      - name: Engine packet tests (tools/engine/faxe_packets_test.c)
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/faxe_test" tools/engine/faxe_packets_test.c
+          "$RUNNER_TEMP/faxe_test"
+
       - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
         run: tools/engine-patches.sh engine/mqvpn
 
@@ -55,7 +62,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: engine/mqvpn/android/sdk-native/prebuilt
-          key: engine-android-arm64-${{ env.MQVPN_REF }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/engine-patches.sh') }}
+          key: engine-android-arm64-${{ env.MQVPN_REF }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/engine-patches.sh', 'tools/engine/**') }}
 
       - name: Build the engine for Android (BoringSSL, xquic, mqvpn; arm64)
         if: steps.enginecache.outputs.cache-hit != 'true'
@@ -67,7 +74,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: engine/mqvpn/android/sdk-native/prebuilt
-          key: engine-android-arm64-${{ env.MQVPN_REF }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/engine-patches.sh') }}
+          key: engine-android-arm64-${{ env.MQVPN_REF }}-${{ env.NDK_VERSION }}-${{ hashFiles('tools/engine-patches.sh', 'tools/engine/**') }}
 
       - uses: actions/setup-go@v5
         with:

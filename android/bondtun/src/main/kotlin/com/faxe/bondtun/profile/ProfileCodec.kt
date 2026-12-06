@@ -226,6 +226,13 @@ object ProfileCodec {
             if (id == K.teamKey && mine.isNullOrBlank() && !r[id].isNullOrBlank()) continue
             if (r[id] != mine) doc.set(key.section, key.name, mine)
         }
+        // settings only this phone has (Faxe Tun, for now) stay as they are
+        // here unless the pasted profile sets them
+        for (key in ProfileKeys.all) {
+            if (key.platform != Platform.ANDROID || key.id in deviceKeys) continue
+            val mine = l[key.id] ?: continue
+            if (r[key.id] == null) doc.set(key.section, key.name, mine)
+        }
         return doc.text
     }
 
@@ -388,6 +395,8 @@ data class EngineSettings(
     val wifiBackup: Boolean,
     val cellular: Boolean,
     val cellularBackup: Boolean,
+    /** Faxe Tun's tunnel size; 0: Bond Tun. */
+    val faxeMtu: Int,
 ) {
     companion object {
         private const val MAX_COPY_PORTS = 16
@@ -405,7 +414,10 @@ data class EngineSettings(
 
             val scheduler = p.string(K.scheduler).lowercase()
                 .takeIf { it in listOf("wlb-udp-pin", "wlb", "minrtt", "failover", "backup-fec") } ?: "wlb-udp-pin"
-            val lane = p.bool(K.tcpLane) && !relayed
+            // Faxe Tun needs the TCP lane, so it turns the lane on; through your
+            // server the lane stays off and Faxe Tun runs as Bond Tun
+            val faxe = p.string(K.mode).lowercase() == "faxe-tun" && !relayed
+            val lane = (p.bool(K.tcpLane) || faxe) && !relayed
             val limit = p.int(K.downloadLimit)?.let { it.toLong() * 125_000 }
             val reorderPorts = p.list(K.reorderPorts).mapNotNull { it.toIntOrNull() }
             val wifi = p.string(K.wifi).lowercase()
@@ -429,7 +441,9 @@ data class EngineSettings(
                 redundantEnabled = redundant,
                 redundantPorts = if (allUdp) emptyList() else ports.take(MAX_COPY_PORTS),
                 tcpLane = lane,
-                tcpLaneMode = mapOf("stream" to 0, "raw" to 1)[p.string(K.tcpLaneMode).lowercase()] ?: 2,
+                // raw keeps TCP off the lane, which Faxe Tun can't do without: auto instead
+                tcpLaneMode = (mapOf("stream" to 0, "raw" to 1)[p.string(K.tcpLaneMode).lowercase()] ?: 2)
+                    .let { if (faxe && it == 1) 2 else it },
                 tcpLaneMaxFlows = (p.int(K.tcpLaneMaxFlows) ?: 64).coerceIn(1, 64),
                 tcpLaneIdleSec = (p.int(K.tcpLaneIdle) ?: 300).coerceAtLeast(10),
                 reinjection = mapOf("off" to 0, "deadline" to 1, "idle" to 2)[p.string(K.reinjection).lowercase()] ?: -1,
@@ -446,6 +460,7 @@ data class EngineSettings(
                 wifiBackup = wifi == "backup",
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",
+                faxeMtu = if (faxe) p.int(K.faxeMTU)?.takeIf { it in 1280..9000 } ?: 9000 else 0,
             )
         }
     }

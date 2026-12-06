@@ -235,6 +235,52 @@ class ProfileTest {
     }
 
     @Test
+    fun bondTunIsTheDefault() {
+        val e = EngineSettings.from(ProfileValues.of(ProfileCodec.template()), relayed = false)
+        assertEquals(0, e.faxeMtu)
+        assertFalse(e.tcpLane)
+        assertEquals("bond-tun", ProfileKeys.byId.getValue(K.mode).defaultValue)
+    }
+
+    @Test
+    fun faxeTunTurnsTheLaneOnAndSetsTheSize() {
+        fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\nmode = faxe-tun\n$extra\n"), relayed = false)
+        val faxe = engine("")
+        assertEquals(9000, faxe.faxeMtu)
+        assertTrue(faxe.tcpLane) // tcp-lane = false is overridden: Faxe Tun needs the lane
+        assertEquals(2, faxe.tcpLaneMode)
+        assertEquals(125_000_000L, faxe.recvRateLimit) // the lane's usual download cap
+        assertEquals(4000, engine("faxe-mtu = 4000").faxeMtu)
+        assertEquals(2, engine("tcp-lane-mode = raw").tcpLaneMode) // raw means no lane: auto instead
+        assertEquals(0, engine("tcp-lane-mode = stream").tcpLaneMode)
+        assertEquals(9000, engine("faxe-mtu = 20000").faxeMtu) // out of range: the default
+    }
+
+    @Test
+    fun faxeTunRunsAsBondTunThroughYourServer() {
+        val e = EngineSettings.from(ProfileValues.of("[Engine]\nmode = faxe-tun\n"), relayed = true)
+        assertEquals(0, e.faxeMtu)
+        assertFalse(e.tcpLane)
+    }
+
+    @Test
+    fun pastingAProfileWithoutFaxeTunKeepsThisPhones() {
+        val local = "[Engine]\nmode = faxe-tun\nfaxe-mtu = 6000\n"
+        val kept = ProfileCodec.parse(ProfileCodec.pasteKeepingLocal("[Engine]\nscheduler = minrtt\n", local)).values
+        assertEquals("faxe-tun", kept[K.mode])
+        assertEquals("6000", kept[K.faxeMTU])
+        assertEquals("minrtt", kept[K.scheduler])
+        val taken = ProfileCodec.parse(ProfileCodec.pasteKeepingLocal("[Engine]\nmode = bond-tun\n", local)).values
+        assertEquals("bond-tun", taken[K.mode]) // a profile that says which one wins
+    }
+
+    @Test
+    fun modeAndSizeAreChecked() {
+        val p = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\n")
+        assertEquals(listOf(2, 3), p.diagnostics.filter { it.isError }.map { it.line })
+    }
+
+    @Test
     fun addresses() {
         for (ok in listOf("1.1.1.1", "0.0.0.0", "255.255.255.255", "::1", "fe80::1", "2001:db8::", "::ffff:1.2.3.4",
             "2001:0db8:0000:0000:0000:ff00:0042:8329")) {
@@ -268,6 +314,7 @@ class ProfileTest {
             "lines.device-name", "lines.peers",
         )
         for (id in iphoneKeys) assertTrue(id, ProfileKeys.byId.containsKey(id))
-        assertEquals(iphoneKeys.size + 2, ProfileKeys.all.size) // + skip-apps and share-wifi
+        // + skip-apps and share-wifi; + mode and faxe-mtu until the iPhone has Faxe Tun
+        assertEquals(iphoneKeys.size + 4, ProfileKeys.all.size)
     }
 }

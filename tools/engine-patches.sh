@@ -7,10 +7,11 @@
 set -euo pipefail
 E=${1:-engine/mqvpn}
 
-python3 - "$E" <<'PY'
+python3 - "$E" "$(cd "$(dirname "$0")" && pwd)" <<'PY'
 import sys
 
 E = sys.argv[1]
+TOOLS = sys.argv[2]
 
 def patch(rel, old, new, what):
     path = f"{E}/{rel}"
@@ -69,4 +70,186 @@ patch("src/mqvpn_client.c",
       "        mqvpn_bondtun_dgram_fq_bytes ? mqvpn_bondtun_dgram_fq_bytes : MQVPN_DGRAM_FQ_MAX_BYTES,\n"
       "        MQVPN_DGRAM_FQ_QUANTUM);\n",
       "fair queue reads the runtime size")
+
+# 3. Faxe Tun (profile: mode = faxe-tun, faxe-mtu). Stock, the phone's tunnel
+# is as small as one QUIC DATAGRAM (about 1174 bytes at path-mtu 1280), so
+# the phone handles every packet at that size. TCP on the TCP lane never
+# needs that: lwIP ends it on the phone and its bytes ride QUIC streams, cut
+# to the wire size by QUIC, and the lane is built for a 9000-byte tunnel
+# (lwipopts.h TCP_MSS 8960). In Faxe Tun the tunnel is that big while the
+# lane is on, so lane TCP moves in packets up to 9000 bytes; the wire packets
+# stay at path-mtu. Everything else still has to fit one DATAGRAM:
+#   - UDP and the rest: the engine already answers an oversized packet with
+#     "too big" (ICMP), as stock; an IPv4 packet with DF clear is split
+#     instead, as a router would (tools/engine/faxe_packets.c);
+#   - TCP that skips the lane (over tcp-lane-max-flows, IPv6, a lane-less
+#     flow): its SYN and SYN-ACK get an MSS that fits one DATAGRAM.
+# The app sets the size before connecting; 0 (the default) is Bond Tun, and
+# then none of this runs.
+patch("src/mqvpn_client.c",
+      "extern size_t mqvpn_bondtun_dgram_fq_bytes; /* Bondtun: mqvpn_conn_settings.c */\n",
+      "extern size_t mqvpn_bondtun_dgram_fq_bytes; /* Bondtun: mqvpn_conn_settings.c */\n"
+      "\n"
+      "/* Bondtun Faxe Tun (tools/engine-patches.sh): the tunnel size the app asks\n"
+      " * for while the TCP lane is on; 0 is Bond Tun. Set before connecting. */\n"
+      "static int mqvpn_bondtun_faxe_mtu = 0;\n"
+      "void mqvpn_bondtun_set_faxe_mtu(int mtu);\n"
+      "\n"
+      "void\n"
+      "mqvpn_bondtun_set_faxe_mtu(int mtu)\n"
+      "{\n"
+      "    mqvpn_bondtun_faxe_mtu = mtu > 0 ? mtu : 0;\n"
+      "}\n"
+      "\n"
+      + open(f"{TOOLS}/engine/faxe_packets.c").read(),
+      "Faxe Tun: size setting and packet helpers")
+patch("src/mqvpn_client.c",
+      "static int\n"
+      "cli_tun_mtu(cli_conn_t *conn, int mtu)\n"
+      "{\n"
+      "    mqvpn_client_t *c = conn->client;\n"
+      "    mtu = apply_mtu_cap(c->config.tun_mtu, mtu, c);\n"
+      "    if (c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported) {\n"
+      "        mtu -= MQVPN_REORDER_HDR_LEN;\n"
+      "        if (conn->addr6_assigned && mtu < IPV6_MIN_MTU) mtu = IPV6_MIN_MTU;\n"
+      "    }\n"
+      "    return mtu;\n"
+      "}\n",
+      "static int\n"
+      "cli_dgram_tun_mtu(cli_conn_t *conn, int mtu)\n"
+      "{\n"
+      "    mqvpn_client_t *c = conn->client;\n"
+      "    mtu = apply_mtu_cap(c->config.tun_mtu, mtu, c);\n"
+      "    if (c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported) {\n"
+      "        mtu -= MQVPN_REORDER_HDR_LEN;\n"
+      "        if (conn->addr6_assigned && mtu < IPV6_MIN_MTU) mtu = IPV6_MIN_MTU;\n"
+      "    }\n"
+      "    return mtu;\n"
+      "}\n"
+      "\n"
+      "/* Bondtun Faxe Tun: the tunnel size while the TCP lane is on (hybrid, tcp\n"
+      " * mode not raw), at most the lane's 9000 (lwipopts.h TCP_MSS 8960 + 40);\n"
+      " * 0 for Bond Tun. */\n"
+      "#define BONDTUN_FAXE_MAX_MTU 9000\n"
+      "static int\n"
+      "bondtun_faxe_mtu_for(const mqvpn_client_t *c)\n"
+      "{\n"
+      "#ifdef MQVPN_HYBRID_TCP_LANE_ENABLED\n"
+      "    if (mqvpn_bondtun_faxe_mtu > 0 && c->config.hybrid.enabled &&\n"
+      "        c->config.hybrid.tcp_mode != MQVPN_HYBRID_TCP_RAW)\n"
+      "        return mqvpn_bondtun_faxe_mtu < BONDTUN_FAXE_MAX_MTU ? mqvpn_bondtun_faxe_mtu\n"
+      "                                                             : BONDTUN_FAXE_MAX_MTU;\n"
+      "#else\n"
+      "    (void)c;\n"
+      "#endif\n"
+      "    return 0;\n"
+      "}\n"
+      "\n"
+      "/* The Bond Tun size right now: the largest inner packet one DATAGRAM\n"
+      " * carries, worked out as cli_dgram_tun_mtu does but without its log line;\n"
+      " * 0 while unknown. */\n"
+      "static int\n"
+      "bondtun_dgram_budget(cli_conn_t *conn)\n"
+      "{\n"
+      "    mqvpn_client_t *c = conn->client;\n"
+      "    if (conn->dgram_mss == 0) return 0;\n"
+      "    size_t udp_mss = xqc_h3_ext_masque_udp_mss(conn->dgram_mss, conn->masque_stream_id);\n"
+      "    if (udp_mss < 68) return 0;\n"
+      "    int mtu = (int)udp_mss;\n"
+      "    if (c->config.tun_mtu > 0 && c->config.tun_mtu < mtu) mtu = c->config.tun_mtu;\n"
+      "    if (c->config.reorder.mode != MQVPN_REORDER_OFF && conn->peer_reorder_supported) {\n"
+      "        mtu -= MQVPN_REORDER_HDR_LEN;\n"
+      "        if (conn->addr6_assigned && mtu < IPV6_MIN_MTU) mtu = IPV6_MIN_MTU;\n"
+      "    }\n"
+      "    return mtu;\n"
+      "}\n"
+      "\n"
+      "/* Bondtun Faxe Tun: a SYN or SYN-ACK of TCP outside the lane gets an MSS\n"
+      " * that fits one DATAGRAM. */\n"
+      "static void\n"
+      "bondtun_clamp_for(cli_conn_t *conn, uint8_t *pkt, size_t len)\n"
+      "{\n"
+      "    int budget = bondtun_dgram_budget(conn);\n"
+      "    if (budget > 0) bondtun_clamp_syn_mss(pkt, len, budget - 40, budget - 60);\n"
+      "}\n"
+      "\n"
+      "static int\n"
+      "cli_tun_mtu(cli_conn_t *conn, int mtu)\n"
+      "{\n"
+      "    mtu = cli_dgram_tun_mtu(conn, mtu);\n"
+      "    int faxe = bondtun_faxe_mtu_for(conn->client);\n"
+      "    if (faxe > mtu) {\n"
+      "        LOG_I(conn->client, \"Faxe Tun: tunnel MTU %d (one DATAGRAM carries %d)\", faxe, mtu);\n"
+      "        return faxe;\n"
+      "    }\n"
+      "    return mtu;\n"
+      "}\n",
+      "Faxe Tun: tunnel size while the TCP lane is on")
+patch("src/mqvpn_client.c",
+      "    c->dgram_recv++;\n"
+      "    c->bytes_rx += len;\n"
+      "    c->cbs.tun_output(fwd_pkt, len, c->user_ctx);\n",
+      "    /* Bondtun Faxe Tun: SYN-ACKs of TCP outside the lane fit one DATAGRAM. */\n"
+      "    if (bondtun_faxe_mtu_for(c) > 0) bondtun_clamp_for(conn, fwd_pkt, len);\n"
+      "    c->dgram_recv++;\n"
+      "    c->bytes_rx += len;\n"
+      "    c->cbs.tun_output(fwd_pkt, len, c->user_ctx);\n",
+      "Faxe Tun: MSS clamp on the way in")
+patch("src/mqvpn_client.c",
+      "int\n"
+      "mqvpn_client_on_tun_packet(mqvpn_client_t *c, const uint8_t *pkt, size_t len)\n"
+      "{\n",
+      "static int\n"
+      "cli_on_tun_packet_one(mqvpn_client_t *c, const uint8_t *pkt, size_t len)\n"
+      "{\n",
+      "Faxe Tun: one-packet send path")
+patch("src/mqvpn_client.c",
+      "    return tun_send_datagram(c, conn, pkt, len, do_stamp, &peek, redundant);\n"
+      "}\n",
+      "    /* Bondtun Faxe Tun: SYNs of TCP outside the lane fit one DATAGRAM\n"
+      "     * (lane TCP never gets here). */\n"
+      "    if (bondtun_faxe_mtu_for(c) > 0 && bondtun_is_tcp_syn(pkt, len)) {\n"
+      "        uint8_t syn[MQVPN_DGRAM_STACK_BUF];\n"
+      "        if (len <= sizeof(syn)) {\n"
+      "            memcpy(syn, pkt, len);\n"
+      "            bondtun_clamp_for(conn, syn, len);\n"
+      "            return tun_send_datagram(c, conn, syn, len, do_stamp, &peek, redundant);\n"
+      "        }\n"
+      "    }\n"
+      "    return tun_send_datagram(c, conn, pkt, len, do_stamp, &peek, redundant);\n"
+      "}\n"
+      "\n"
+      "typedef struct {\n"
+      "    mqvpn_client_t *c;\n"
+      "    int rc, n;\n"
+      "} bondtun_frag_ctx_t;\n"
+      "\n"
+      "static void\n"
+      "bondtun_frag_emit(const uint8_t *frag, size_t len, void *ctx)\n"
+      "{\n"
+      "    bondtun_frag_ctx_t *fc = (bondtun_frag_ctx_t *)ctx;\n"
+      "    int rc = cli_on_tun_packet_one(fc->c, frag, len);\n"
+      "    if (fc->n++ == 0) fc->rc = rc;\n"
+      "}\n"
+      "\n"
+      "int\n"
+      "mqvpn_client_on_tun_packet(mqvpn_client_t *c, const uint8_t *pkt, size_t len)\n"
+      "{\n"
+      "    /* Bondtun Faxe Tun: an IPv4 packet with DF clear that is bigger than one\n"
+      "     * DATAGRAM is split here, as a router would. TCP is left to the lane\n"
+      "     * and the SYN clamp. If the first piece meets backpressure none went\n"
+      "     * out, so the caller resends the whole packet. */\n"
+      "    if (c && pkt && len > IPV4_MIN_HDR && (pkt[0] >> 4) == 4 && pkt[9] != 6 &&\n"
+      "        !(pkt[6] & 0x40) && c->conn && c->conn->tunnel_ok && bondtun_faxe_mtu_for(c) > 0) {\n"
+      "        int budget = bondtun_dgram_budget(c->conn);\n"
+      "        if (budget >= 68 && len > (size_t)budget) {\n"
+      "            if (c->conn->backpressure) return MQVPN_ERR_AGAIN;\n"
+      "            bondtun_frag_ctx_t fc = {c, MQVPN_OK, 0};\n"
+      "            if (bondtun_ipv4_fragment(pkt, len, budget, bondtun_frag_emit, &fc) > 0)\n"
+      "                return fc.rc == MQVPN_ERR_AGAIN ? MQVPN_ERR_AGAIN : MQVPN_OK;\n"
+      "        }\n"
+      "    }\n"
+      "    return cli_on_tun_packet_one(c, pkt, len);\n"
+      "}\n",
+      "Faxe Tun: MSS clamp on the way out, IPv4 splitting")
 PY

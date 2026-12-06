@@ -179,14 +179,16 @@ object Tunnel {
         }
         messageState.value = "Starting the tunnel…"
         val profile = ProfileStore.values
+        val cfg = engineConfig(exit, profile)
         EventLog.add(
             "Connect: ${exit.name} (${exit.host}:${exit.port}${if (exit.relayed) ", via your server" else ""}), " +
+                "${if (cfg.faxeMtu > 0) "Faxe Tun ${cfg.faxeMtu}" else "Bond Tun"}, " +
                 "Wi-Fi ${profile.string(K.wifi)}, cellular ${profile.string(K.cellular)}, " +
                 "scheduler ${profile.string(K.scheduler)}, path-mtu ${profile.string(K.pathMTU)}, " +
-                "TCP lane ${if (profile.bool(K.tcpLane)) "on" else "off"}, ${profile.skipApps.size} apps skip",
+                "TCP lane ${if (cfg.hybridEnabled) "on" else "off"}, ${profile.skipApps.size} apps skip",
         )
         try {
-            manager.connect(engineConfig(exit, profile), BondtunVpnService::class.java)
+            manager.connect(cfg, BondtunVpnService::class.java)
             appliedState.value = settingsKey(before, profile)
             EventLog.add("Connect: tunnel service asked to start")
         } catch (e: Exception) {

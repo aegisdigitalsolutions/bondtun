@@ -145,6 +145,8 @@ object K {
     const val logLevel = "general.log-level"
     const val skipApps = "general.skip-apps"
 
+    const val mode = "engine.mode"
+    const val faxeMTU = "engine.faxe-mtu"
     const val scheduler = "engine.scheduler"
     const val serverScheduler = "engine.server-scheduler"
     const val congestion = "engine.congestion"
@@ -234,6 +236,12 @@ object ProfileKeys {
             platform = A),
 
         // Engine
+        ProfileKey("Engine", "mode", Kind.Choice(listOf("bond-tun", "faxe-tun")), "bond-tun",
+            "bond-tun: packets inside the tunnel are as big as one packet on the lines. faxe-tun: TCP on the TCP lane moves in packets up to faxe-mtu, so the phone handles about 7 times fewer packets; everything else stays line-sized. faxe-tun turns the TCP lane on, and runs as bond-tun on exits through your server.",
+            platform = A),
+        ProfileKey("Engine", "faxe-mtu", Kind.Num(1280..9000, zero = false), "9000",
+            "faxe-tun's packet size inside the tunnel, 1280 to 9000 (9000 is the TCP lane's ceiling).",
+            platform = A),
         ProfileKey("Engine", "scheduler", Kind.Choice(listOf("wlb-udp-pin", "wlb", "minrtt", "failover", "backup-fec")),
             "wlb-udp-pin",
             "How traffic is split across lines. wlb-udp-pin: every line works, each connection and call stays on one line. wlb: same, but UDP packets are spread across lines. minrtt: the fastest line first. failover: lines set to backup wait until the others fail. backup-fec: failover plus error correction."),
