@@ -147,5 +147,6 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         uploadFairQueueBytes = e.uploadFairQueueBytes,
         faxeMtu = e.faxeMtu,
         holdPackets = e.holdPackets,
+        ccValues = e.ccValues,
     )
 }

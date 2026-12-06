@@ -30,6 +30,12 @@ sealed class Kind {
 
     /** Any text. */
     object Text : Kind()
+
+    /** A number with decimals in [range]. */
+    data class Dec(val range: ClosedFloatingPointRange<Double>) : Kind()
+
+    /** [count] comma-separated numbers with decimals, each in [range]. */
+    data class Decs(val count: Int, val range: ClosedFloatingPointRange<Double>) : Kind()
 }
 
 data class ProfileKey(
@@ -45,6 +51,8 @@ data class ProfileKey(
     private val androidDefault: String? = null,
     /** This phone's note, where the iPhone's would be wrong here. */
     private val androidNote: String? = null,
+    /** The protocol's own value, for keys with no default (BBR2 / BBR): shown, never set. */
+    val protocolValue: String? = null,
 ) {
     val id: String get() = "${section.lowercase()}.$name"
 
@@ -88,6 +96,16 @@ data class ProfileKey(
                 }
             }
             Kind.Names, Kind.Text -> null
+            is Kind.Dec -> {
+                val d = v.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return "$name takes a number"
+                if (d in k.range) null else "$name must be ${num(k.range.start)}-${num(k.range.endInclusive)}"
+            }
+            is Kind.Decs -> {
+                val items = split(v)
+                if (items.size != k.count) return "$name takes ${k.count} numbers, comma-separated"
+                items.firstOrNull { item -> item.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { it in k.range } != true }
+                    ?.let { "$name: $it must be ${num(k.range.start)}-${num(k.range.endInclusive)}" }
+            }
         }
     }
 
@@ -99,6 +117,10 @@ data class ProfileKey(
         }
 
         fun split(v: String): List<String> = v.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+        /** 10.0 as "10", 0.1 as "0.1". */
+        fun num(d: Double): String =
+            if (d == Math.rint(d) && Math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
         fun isIP(s: String): Boolean = isIPv4(s) || isIPv6(s)
 
@@ -182,7 +204,7 @@ object K {
 
 object ProfileKeys {
     /** Sections that hold key = value settings, in the order a profile lists them. */
-    val sections = listOf("General", "Engine", "Lines")
+    val sections = listOf("General", "Engine", "Lines", "BBR2", "BBR")
 
     private val P = Platform.IPHONE
     private val A = Platform.ANDROID
@@ -327,6 +349,149 @@ object ProfileKeys {
             androidNote = "The name your other devices see for this phone (as “name cell”). Keep it short: 12 letters at most."),
         ProfileKey("Lines", "peers", Kind.Ips, "",
             "Extra addresses to look for sharing devices at, besides the Wi-Fi scan.", platform = P),
+
+        // BBR2: how this phone sends while congestion is bbr2. Nothing is preset:
+        // a number left unset keeps the protocol's own (protocolValue, shown only).
+        ProfileKey("BBR2", "startup-gain", Kind.Dec(0.1..10.0), null,
+            "Start-up: sends at its speed estimate × this, to find the line's top speed fast. Protocol: 2.885.", protocolValue = "2.885"),
+        ProfileKey("BBR2", "startup-cwnd-gain", Kind.Dec(0.1..10.0), null,
+            "Start-up: data allowed in flight, × speed × round trip. Protocol: 2.", protocolValue = "2"),
+        ProfileKey("BBR2", "startup-gain-on-loss", Kind.Dec(0.1..10.0), null,
+            "Start-up, while recovering from a loss: sends at speed × this. Protocol: 1.5.", protocolValue = "1.5"),
+        ProfileKey("BBR2", "startup-loss-events", Kind.Num(0..15, zero = false), null,
+            "Start-up ends early after this many losses in one round trip, if loss is also over loss-threshold. 0: loss never ends start-up. Protocol: 8.", protocolValue = "8"),
+        ProfileKey("BBR2", "full-growth", Kind.Dec(1.0..5.0), null,
+            "Start-up goes on while the speed it measures grows by this factor each round trip (1.25 = 25%). Protocol: 1.25.", protocolValue = "1.25"),
+        ProfileKey("BBR2", "full-rounds", Kind.Num(1..100, zero = false), null,
+            "Start-up ends after this many round trips without that growth. Protocol: 3.", protocolValue = "3"),
+        ProfileKey("BBR2", "drain-gain", Kind.Dec(0.05..2.0), null,
+            "Right after start-up: sends at speed × this to empty the queue start-up built. Protocol: 0.75.", protocolValue = "0.75"),
+        ProfileKey("BBR2", "cwnd-gain", Kind.Dec(0.5..20.0), null,
+            "After start-up: data allowed in flight, × speed × round trip. Protocol: 2.", protocolValue = "2"),
+        ProfileKey("BBR2", "pacing-gains", Kind.Decs(8, 0.1..5.0), null,
+            "The 8-step cycle after start-up, speed × each step: over 1 probes for more, under 1 drains, 1 cruises. Protocol: 1.25, 0.75, 1, 1, 1.1, 1, 1, 1.", protocolValue = "1.25, 0.75, 1, 1, 1.1, 1, 1, 1"),
+        ProfileKey("BBR2", "probe-up-gain", Kind.Dec(1.0..5.0), null,
+            "While probing for more speed: sends at speed × this. Protocol: 1.25.", protocolValue = "1.25"),
+        ProfileKey("BBR2", "probe-wait-ms", Kind.Num(0..600000, zero = false), null,
+            "Shortest wait between probes for more speed, ms. Protocol: 2000.", protocolValue = "2000"),
+        ProfileKey("BBR2", "probe-wait-random-ms", Kind.Num(1..600000, zero = false), null,
+            "Plus up to this many ms more, at random. Protocol: 1000.", protocolValue = "1000"),
+        ProfileKey("BBR2", "probe-max-rounds", Kind.Num(1..10000, zero = false), null,
+            "Probes at least every this many round trips. Protocol: 63.", protocolValue = "63"),
+        ProfileKey("BBR2", "probe-random-rounds", Kind.Num(1..10000, zero = false), null,
+            "Starts each wait a random 0 to this−1 round trips in, so probes don't line up. Protocol: 2.", protocolValue = "2"),
+        ProfileKey("BBR2", "probe-reno-gain", Kind.Dec(0.0..100.0), null,
+            "Also probes as often as Reno would refill the line, × this (whole numbers). 0: off. Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR2", "loss-threshold", Kind.Dec(0.0..100.0), null,
+            "Loss (%) during a probe that it treats as a full line and backs off for. Loss from radio noise above this holds it down. Protocol: 2.", protocolValue = "2"),
+        ProfileKey("BBR2", "loss-backoff", Kind.Dec(0.0..1.0), null,
+            "On loss, cuts its speed and in-flight limits by this share (0.3 = 30%). Protocol: 0.3.", protocolValue = "0.3"),
+        ProfileKey("BBR2", "headroom", Kind.Dec(0.0..100.0), null,
+            "Stays this % under the in-flight level where loss began, leaving room for other traffic. Protocol: 15.", protocolValue = "15"),
+        ProfileKey("BBR2", "refill-and-increase", Kind.Num(0..100000000, zero = false), null,
+            "Bytes added to its in-flight ceiling each time it refills before probing. Protocol: 0.", protocolValue = "0"),
+        ProfileKey("BBR2", "min-rtt-window-ms", Kind.Num(1..600000, zero = false), null,
+            "How long the lowest delay it saw stays its baseline, ms. Protocol: 2500.", protocolValue = "2500"),
+        ProfileKey("BBR2", "probe-rtt-every-ms", Kind.Num(1..600000, zero = false), null,
+            "How often it slows down to measure the lowest delay again, ms. Protocol: 2500.", protocolValue = "2500"),
+        ProfileKey("BBR2", "probe-rtt-ms", Kind.Num(0..60000, zero = false), null,
+            "How long each of those slow-downs lasts, ms. Protocol: 200.", protocolValue = "200"),
+        ProfileKey("BBR2", "probe-rtt-gain", Kind.Dec(0.05..1.0), null,
+            "Data in flight during that slow-down, × the usual amount. Protocol: 0.75.", protocolValue = "0.75"),
+        ProfileKey("BBR2", "initial-cwnd", Kind.Num(2..100000, zero = false), null,
+            "Packets it sends before the first answer comes back. Protocol: 32.", protocolValue = "32"),
+        ProfileKey("BBR2", "min-cwnd", Kind.Num(1..100000, zero = false), null,
+            "Fewest packets it ever keeps in flight. Protocol: 4.", protocolValue = "4"),
+        ProfileKey("BBR2", "extra-ack-gain", Kind.Num(0..100, zero = false), null,
+            "Extra in-flight room for answers that arrive in bursts (common on Wi-Fi and cellular), × the burst it measures. 0: none. Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR2", "extra-ack-max-ms", Kind.Dec(0.0..10000.0), null,
+            "Most extra room for bursty answers, in ms of sending. Protocol: 100.", protocolValue = "100"),
+        ProfileKey("BBR2", "extra-ack-rounds", Kind.Num(1..100, zero = false), null,
+            "Round trips that burst measurement covers. Protocol: 5.", protocolValue = "5"),
+        ProfileKey("BBR2", "extra-ack-rounds-startup", Kind.Num(1..100, zero = false), null,
+            "The same, while starting up. Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR2", "extra-ack-in-startup", Kind.Bool, null,
+            "Allows that extra room while starting up. Protocol: true.", protocolValue = "true"),
+        ProfileKey("BBR2", "ack-epoch-reset", Kind.Num(1..2000000000, zero = false), null,
+            "Bytes after which the burst measurement starts over. Protocol: 1048580.", protocolValue = "1048580"),
+        ProfileKey("BBR2", "pacing-margin", Kind.Dec(0.0..50.0), null,
+            "Sends this % under its speed estimate. Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR2", "max-rtt-rounds", Kind.Num(1..1000, zero = false), null,
+            "Round trips its highest-delay measurement covers (for delay compensation). Protocol: 5.", protocolValue = "5"),
+        ProfileKey("BBR2", "rtt-comp-startup", Kind.Dec(0.0..100.0), null,
+            "Delay compensation, start-up: adds in-flight room once delay passes the lowest delay × (1 + this). Needs bbr2-rttvar-compensation on. Protocol: 2.", protocolValue = "2"),
+        ProfileKey("BBR2", "rtt-comp", Kind.Dec(0.0..100.0), null,
+            "Delay compensation after start-up: the same, × (1 + this). Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR2", "rtt-comp-cwnd", Kind.Dec(0.0..100.0), null,
+            "How much room delay compensation adds, × the delay swing. Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR2", "fast-conv-rounds", Kind.Num(0..1000, zero = false), null,
+            "Fast convergence: waits this many round trips plus 1 between probes. Needs bbr2-fast-convergence on. Protocol: 4.", protocolValue = "4"),
+        ProfileKey("BBR2", "fast-conv-random-rounds", Kind.Num(1..1000, zero = false), null,
+            "Fast convergence: plus up to this many more at random. Protocol: 4.", protocolValue = "4"),
+        ProfileKey("BBR2", "fast-conv-rtt", Kind.Dec(1.0..100.0), null,
+            "Fast convergence: a delay this × the lowest delay counts as a queue forming. Protocol: 1.25.", protocolValue = "1.25"),
+        ProfileKey("BBR2", "fast-conv-jitter-us", Kind.Dec(0.0..1000000.0), null,
+            "Fast convergence: delay jitter it ignores, µs. Protocol: 2000.", protocolValue = "2000"),
+        ProfileKey("BBR2", "fast-conv-again", Kind.Dec(1.0..100.0), null,
+            "Fast convergence: a speed rise of this × the last one starts a new probe right away. Protocol: 1.2.", protocolValue = "1.2"),
+
+        // BBR: the same for congestion bbr.
+        ProfileKey("BBR", "startup-gain", Kind.Dec(0.1..10.0), null,
+            "Start-up: sends at its speed estimate × this, to find the line's top speed fast. Protocol: 2.885.", protocolValue = "2.885"),
+        ProfileKey("BBR", "startup-cwnd-gain", Kind.Dec(0.1..10.0), null,
+            "Start-up: data allowed in flight, × speed × round trip. Protocol: 2.885.", protocolValue = "2.885"),
+        ProfileKey("BBR", "slow-startup-on-loss", Kind.Bool, null,
+            "Start-up slows to startup-gain-on-loss while it recovers from a loss. Protocol: false.", protocolValue = "false"),
+        ProfileKey("BBR", "startup-gain-on-loss", Kind.Dec(0.1..10.0), null,
+            "Start-up while recovering from a loss, with slow-startup-on-loss on: sends at speed × this. Protocol: 1.5.", protocolValue = "1.5"),
+        ProfileKey("BBR", "full-growth", Kind.Dec(1.0..5.0), null,
+            "Start-up goes on while the speed it measures grows by this factor each round trip (1.1 = 10%). Protocol: 1.1.", protocolValue = "1.1"),
+        ProfileKey("BBR", "full-rounds", Kind.Num(1..100, zero = false), null,
+            "Start-up ends after this many round trips without that growth. Protocol: 3.", protocolValue = "3"),
+        ProfileKey("BBR", "drain-gain", Kind.Dec(0.05..2.0), null,
+            "Right after start-up: sends at speed × this to empty the queue start-up built. Protocol: 0.3466.", protocolValue = "0.3466"),
+        ProfileKey("BBR", "cwnd-gain", Kind.Dec(0.5..20.0), null,
+            "After start-up: data allowed in flight, × speed × round trip. Protocol: 2.5.", protocolValue = "2.5"),
+        ProfileKey("BBR", "pacing-gains", Kind.Decs(8, 0.1..5.0), null,
+            "The 8-step cycle after start-up, speed × each step: over 1 probes for more, under 1 drains, 1 cruises. Protocol: 1.25, 0.75, 1, 1, 1, 1, 1, 1.", protocolValue = "1.25, 0.75, 1, 1, 1, 1, 1, 1"),
+        ProfileKey("BBR", "bw-window-rounds", Kind.Num(1..1000, zero = false), null,
+            "Round trips its top-speed measurement covers. Protocol: 10.", protocolValue = "10"),
+        ProfileKey("BBR", "min-rtt-window-ms", Kind.Num(1..600000, zero = false), null,
+            "How long the lowest delay it saw stays its baseline, ms. Protocol: 10000.", protocolValue = "10000"),
+        ProfileKey("BBR", "probe-rtt-every-ms", Kind.Num(1..600000, zero = false), null,
+            "How often it slows down to measure the lowest delay again, ms. Protocol: 10000.", protocolValue = "10000"),
+        ProfileKey("BBR", "probe-rtt-ms", Kind.Num(0..60000, zero = false), null,
+            "How long each of those slow-downs lasts, ms. Protocol: 100.", protocolValue = "100"),
+        ProfileKey("BBR", "probe-rtt-gain", Kind.Dec(0.05..1.0), null,
+            "Data in flight during that slow-down, × the usual amount. Protocol: 0.75.", protocolValue = "0.75"),
+        ProfileKey("BBR", "initial-rtt-ms", Kind.Num(1..10000, zero = false), null,
+            "Delay it assumes before the first measurement, ms. Protocol: 100.", protocolValue = "100"),
+        ProfileKey("BBR", "initial-cwnd", Kind.Num(2..100000, zero = false), null,
+            "Packets it sends before the first answer comes back. Protocol: 10.", protocolValue = "10"),
+        ProfileKey("BBR", "min-cwnd", Kind.Num(1..100000, zero = false), null,
+            "Fewest packets it ever keeps in flight. Protocol: 4.", protocolValue = "4"),
+        ProfileKey("BBR", "extra-ack-gain", Kind.Num(0..100, zero = false), null,
+            "Extra in-flight room for answers that arrive in bursts (common on Wi-Fi and cellular), × the burst it measures. 0: none. Protocol: 2.", protocolValue = "2"),
+        ProfileKey("BBR", "extra-ack-max-ms", Kind.Dec(0.0..10000.0), null,
+            "Most extra room for bursty answers, in ms of sending. Protocol: 200.", protocolValue = "200"),
+        ProfileKey("BBR", "extra-ack-rounds", Kind.Num(1..100, zero = false), null,
+            "Round trips that burst measurement covers. Protocol: 5.", protocolValue = "5"),
+        ProfileKey("BBR", "extra-ack-rounds-startup", Kind.Num(1..100, zero = false), null,
+            "The same, while starting up. Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR", "extra-ack-in-startup", Kind.Bool, null,
+            "Allows that extra room while starting up. Protocol: true.", protocolValue = "true"),
+        ProfileKey("BBR", "ack-epoch-reset", Kind.Num(1..2000000000, zero = false), null,
+            "Bytes after which the burst measurement starts over. Protocol: 1505760000.", protocolValue = "1505760000"),
+        ProfileKey("BBR", "pacing-margin", Kind.Dec(0.0..50.0), null,
+            "Sends this % under its speed estimate. Protocol: 0.", protocolValue = "0"),
+        ProfileKey("BBR", "max-rtt-rounds", Kind.Dec(1.0..1000.0), null,
+            "Round trips its highest-delay measurement covers (for delay compensation). Protocol: 5.", protocolValue = "5"),
+        ProfileKey("BBR", "rtt-comp-startup", Kind.Dec(0.0..100.0), null,
+            "Delay compensation, start-up: adds in-flight room once delay passes the lowest delay × (1 + this). Protocol: 2.", protocolValue = "2"),
+        ProfileKey("BBR", "rtt-comp", Kind.Dec(0.0..100.0), null,
+            "Delay compensation after start-up: the same, × (1 + this). Protocol: 1.", protocolValue = "1"),
+        ProfileKey("BBR", "rtt-comp-cwnd", Kind.Dec(0.0..100.0), null,
+            "How much room delay compensation adds, × the delay swing. Protocol: 1.", protocolValue = "1"),
     )
 
     val byId: Map<String, ProfileKey> = all.associateBy { it.id }

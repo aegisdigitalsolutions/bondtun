@@ -98,7 +98,7 @@ class ProfileDocument(text: String) {
     }
 
     companion object {
-        private val ORDER = listOf("general", "engine", "lines", "rule", "location")
+        private val ORDER = listOf("general", "engine", "lines", "bbr2", "bbr", "rule", "location")
         private val INLINE_NOTE = Regex("""\s+#\s.*$""")
 
         fun trimmed(l: String): String = l.trim()
