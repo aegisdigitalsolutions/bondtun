@@ -186,6 +186,8 @@ object Tunnel {
                 "Wi-Fi ${profile.string(K.wifi)}, cellular ${profile.string(K.cellular)}, " +
                 "scheduler ${profile.string(K.scheduler)}, path-mtu ${profile.string(K.pathMTU)}, " +
                 "TCP lane ${if (cfg.hybridEnabled) "on" else "off"}, hold-limit ${profile.string(K.holdLimit)} MB, " +
+                "upload limit ${if (cfg.uploadLimitBps > 0) "${cfg.uploadLimitBps / 1_000_000} Mbit/s" else "none"}, " +
+                "follow ${if (cfg.followPercent > 0) "${cfg.followPercent}%" else "off"}, " +
                 "${if (cfg.ccValues.isEmpty()) "BBR numbers: the protocol's" else "${cfg.ccValues.size} BBR numbers set"}, " +
                 "${profile.skipApps.size} apps skip",
         )

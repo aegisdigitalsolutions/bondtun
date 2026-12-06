@@ -127,6 +127,9 @@ struct BondtunExtras: Codable, Equatable {
     var memoryMB: Double?
     var memoryPeakMB: Double?
     var guardPauses: Int?
+    /// The upload budget (limit / follow-%) and what the server confirmed lately, Mbit/s; nil while off.
+    var uploadBudgetMbps: Double?
+    var uploadConfirmedMbps: Double?
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the

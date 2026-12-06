@@ -45,5 +45,13 @@ void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
 // Every BBR2 / BBR number back to the protocol's own.
 void mqvpn_bondtun_reset_cc_values(void);
+// Upload limit and follow-% (tools/engine-patches.sh section 6): one budget for every
+// line, from the next packet on. 0 turns each off; window, start and burst 0 keep
+// 1000 ms, 10 Mbit/s and 64 KB.
+void mqvpn_bondtun_set_upload_limits(uint64_t limit_bps, uint32_t follow_percent,
+                                     uint32_t follow_window_ms, uint64_t follow_start_bps,
+                                     uint32_t burst_bytes);
+// The upload budget now and what the server confirmed lately, bits a second (0, 0: off).
+void mqvpn_bondtun_upload_stats(uint64_t *rate_bps, uint64_t *delivered_bps);
 
 #endif

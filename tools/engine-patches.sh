@@ -374,4 +374,109 @@ patch("src/mqvpn_conn_settings.c",
       "    xqc_bondtun_bbr_reset();\n"
       "}\n",
       "BBR2 and BBR numbers: the engine's setter")
+
+# 6. The upload limit and follow-% (profile: upload-limit-mbps, follow-percent,
+# follow-window-ms, follow-start-mbps, upload-burst-kb): one budget for every
+# packet the phone sends that counts in flight, on any line, whatever the
+# congestion control (tools/engine/send_governor.c, pasted into xqc_pacing.c).
+# A short budget arms that line's pacing timer, so the packet waits in xquic's
+# queue (bounded by the hold limit) and apps wait for room. What the server
+# confirms for the first time feeds follow-%. Off until the phone sets it; the
+# settings take effect on the next packet, so they can change while connected.
+PACING = "third_party/xquic/src/transport/xqc_pacing.c"
+SEND_CTL = "third_party/xquic/src/transport/xqc_send_ctl.c"
+GOV_PROTOS = ("/* Bondtun: the upload limit and follow-% (tools/engine/send_governor.c). */\n"
+              "int xqc_bondtun_gov_allows(uint32_t bytes, xqc_usec_t now, uint64_t *delay_us);\n"
+              "void xqc_bondtun_gov_on_sent(uint32_t bytes, xqc_usec_t now);\n"
+              "void xqc_bondtun_gov_on_acked(uint32_t bytes, xqc_usec_t now);\n")
+patch(PACING, "#define XQC_MIN_BURST_NUM (2 * XQC_MSS)\n",
+      GOV_PROTOS + "\n#define XQC_MIN_BURST_NUM (2 * XQC_MSS)\n",
+      "upload budget: the pacer's view of it")
+patch(PACING,
+      "xqc_pacing_on_packet_sent(xqc_pacing_t *pacing, uint32_t bytes)\n"
+      "{\n"
+      "    xqc_usec_t now = xqc_monotonic_timestamp();\n",
+      "xqc_pacing_on_packet_sent(xqc_pacing_t *pacing, uint32_t bytes)\n"
+      "{\n"
+      "    xqc_usec_t now = xqc_monotonic_timestamp();\n"
+      "    xqc_bondtun_gov_on_sent(bytes, now);\n",
+      "upload budget: what each line sends spends it")
+append(PACING, "\n#include <string.h>\n" + open(f"{TOOLS}/engine/send_governor.c").read(),
+       "upload budget: the budget itself")
+patch(SEND_CTL, '#include "src/common/utils/vint/xqc_variable_len_int.h"\n',
+      '#include "src/common/utils/vint/xqc_variable_len_int.h"\n' + GOV_PROTOS,
+      "upload budget: the sender's view of it")
+patch(SEND_CTL,
+      "    if (XQC_CAN_IN_FLIGHT(packet_out->po_frame_types)) {\n"
+      "\n"
+      "        if (xqc_pacing_is_on(&send_ctl->ctl_pacing)) {\n",
+      "    if (XQC_CAN_IN_FLIGHT(packet_out->po_frame_types)) {\n"
+      "\n"
+      "        /* Bondtun: the upload limit and follow-%, one budget across every line */\n"
+      "        uint64_t bt_delay = 0;\n"
+      "        xqc_usec_t bt_now = xqc_monotonic_timestamp();\n"
+      "        if (!xqc_bondtun_gov_allows(schedule_bytes + packet_out->po_used_size, bt_now,\n"
+      "                                    &bt_delay))\n"
+      "        {\n"
+      "            if (!xqc_timer_is_set(&send_ctl->path_timer_manager, XQC_TIMER_PACING)) {\n"
+      "                xqc_timer_update(&send_ctl->path_timer_manager, XQC_TIMER_PACING, bt_now,\n"
+      "                                 bt_delay);\n"
+      "            }\n"
+      "            if (packet_out->po_send_pacing_blk_ts == 0) {\n"
+      "                packet_out->po_send_pacing_blk_ts = now;\n"
+      "            }\n"
+      "            return XQC_FALSE;\n"
+      "        }\n"
+      "\n"
+      "        if (xqc_pacing_is_on(&send_ctl->ctl_pacing)) {\n",
+      "upload budget: a packet waits when it is short")
+patch(SEND_CTL,
+      "    if (first_confirmed_ack\n"
+      "        && conn->scheduler_callback != NULL\n",
+      "    /* Bondtun: what got through, for follow-% (repeats not counted) */\n"
+      "    if (first_confirmed_ack && XQC_CAN_IN_FLIGHT(packet_out->po_frame_types)) {\n"
+      "        xqc_bondtun_gov_on_acked(packet_out->po_used_size, now);\n"
+      "    }\n"
+      "\n"
+      "    if (first_confirmed_ack\n"
+      "        && conn->scheduler_callback != NULL\n",
+      "upload budget: what the server confirms feeds follow-%")
+patch("src/mqvpn_conn_settings.c",
+      "void mqvpn_bondtun_reset_cc_values(void);\n",
+      "void mqvpn_bondtun_reset_cc_values(void);\n"
+      "/* The upload limit and follow-% (tools/engine/send_governor.c, kept in xquic). */\n"
+      "void xqc_bondtun_set_upload_limit(uint64_t bits_per_sec);\n"
+      "void xqc_bondtun_set_follow(uint32_t percent, uint32_t window_ms, uint64_t start_bits_per_sec);\n"
+      "void xqc_bondtun_set_upload_burst(uint32_t bytes);\n"
+      "void xqc_bondtun_governor_stats(uint64_t *rate_bps, uint64_t *delivered_bps);\n"
+      "void xqc_bondtun_gov_forget(void);\n"
+      "void mqvpn_bondtun_set_upload_limits(uint64_t limit_bps, uint32_t follow_percent,\n"
+      "                                     uint32_t follow_window_ms, uint64_t follow_start_bps,\n"
+      "                                     uint32_t burst_bytes);\n"
+      "void mqvpn_bondtun_upload_stats(uint64_t *rate_bps, uint64_t *delivered_bps);\n"
+      "\n"
+      "/* 0 turns each off; window, start and burst 0 keep 1000 ms, 10 Mbit/s and 64 KB. */\n"
+      "void\n"
+      "mqvpn_bondtun_set_upload_limits(uint64_t limit_bps, uint32_t follow_percent,\n"
+      "                                uint32_t follow_window_ms, uint64_t follow_start_bps,\n"
+      "                                uint32_t burst_bytes)\n"
+      "{\n"
+      "    xqc_bondtun_set_upload_limit(limit_bps);\n"
+      "    xqc_bondtun_set_follow(follow_percent, follow_window_ms ? follow_window_ms : 1000,\n"
+      "                           follow_start_bps ? follow_start_bps : 10000000);\n"
+      "    xqc_bondtun_set_upload_burst(burst_bytes ? burst_bytes : 64 * 1024);\n"
+      "}\n"
+      "\n"
+      "/* The upload budget now and what the server confirmed lately, bits a second. */\n"
+      "void\n"
+      "mqvpn_bondtun_upload_stats(uint64_t *rate_bps, uint64_t *delivered_bps)\n"
+      "{\n"
+      "    xqc_bondtun_governor_stats(rate_bps, delivered_bps);\n"
+      "}\n",
+      "upload budget: the engine's setter")
+patch("src/mqvpn_conn_settings.c",
+      "    out->sndq_packets_used_max =\n",
+      "    xqc_bondtun_gov_forget(); /* a new connection starts with nothing confirmed */\n"
+      "    out->sndq_packets_used_max =\n",
+      "upload budget: a new connection starts fresh")
 PY

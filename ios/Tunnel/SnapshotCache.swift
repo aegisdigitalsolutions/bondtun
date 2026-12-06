@@ -120,6 +120,12 @@ final class SnapshotCache {
             extras.memoryPeakMB = memory.peakMB
             extras.guardPauses = memory.pauses
         }
+        var budget: UInt64 = 0, confirmed: UInt64 = 0
+        mqvpn_bondtun_upload_stats(&budget, &confirmed)
+        if budget > 0 {
+            extras.uploadBudgetMbps = Double(budget) / 1e6
+            extras.uploadConfirmedMbps = Double(confirmed) / 1e6
+        }
         let snap = TunnelSnapshot(timestamp: now, clientState: Int32(state.rawValue),
                                   connectedSince: connectedSince, paths: paths,
                                   seq: seq, reorderConfigured: engine.reorderConfigured,

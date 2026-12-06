@@ -39,6 +39,8 @@ jobs:
           "$RUNNER_TEMP/faxe_test"
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/cc_knobs_test" tools/engine/cc_knobs_test.c
           "$RUNNER_TEMP/cc_knobs_test"
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/send_governor_test" tools/engine/send_governor_test.c
+          "$RUNNER_TEMP/send_governor_test"
 
       - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
         run: tools/engine-patches.sh engine/mqvpn

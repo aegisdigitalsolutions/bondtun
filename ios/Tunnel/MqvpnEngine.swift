@@ -321,6 +321,11 @@ final class MqvpnEngine: NSObject {
             log.notice("[bondtun] \(k, privacy: .public) = \(v, privacy: .public)\(rc == 0 ? "" : " refused (\(rc))", privacy: .public)")
         }
         log.notice("[bondtun] hold limit \(holdMB, privacy: .public) MB (\(held, privacy: .public) packets)")
+        // Upload limit and follow-% (engine-patches.sh section 6): one budget across every line.
+        mqvpn_bondtun_set_upload_limits(tuning.uploadLimitBps ?? 0, UInt32(tuning.followPercent ?? 0),
+                                        UInt32(tuning.followWindowMs), tuning.followStartBps,
+                                        UInt32(tuning.uploadBurstBytes))
+        log.notice("[bondtun] upload limit \(tuning.uploadLimitBps.map { "\($0 / 1_000_000) Mbit/s" } ?? "none", privacy: .public), follow \(tuning.followPercent.map { "\($0)%" } ?? "off", privacy: .public)")
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
         // on, at most what iOS takes; set on every connect, so Bond Tun resets it.
         let faxe = hybridOK ? min(tuning.faxeMTU ?? 0, EngineTuning.iPhoneFaxeMTU) : 0

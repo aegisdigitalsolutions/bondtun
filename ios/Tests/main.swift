@@ -325,6 +325,23 @@ let keptCC = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nschedu
 check(keptCC.string("bbr2.loss-threshold") == "12" && keptCC.string("bbr.cwnd-gain") == "3",
       "a profile from a link keeps this phone's BBR2 and BBR numbers")
 
+// Upload limit and follow-%: with the download limit, in plain view at the top of Engine.
+let limitIDs = [K.downloadLimit, K.uploadLimit, K.followPercent, K.followWindow, K.followStart, K.uploadBurst]
+check(ProfileKeys.keys(in: "Engine").prefix(6).map(\.id) == limitIDs, "the limits at the top of Engine")
+check(limitIDs.allSatisfy { ProfileKeys.byID[$0]?.advanced == false }, "the limits in plain view")
+let limitsOff = EngineTuning(providerConfiguration: tunnelConfig(""))
+check(limitsOff.uploadLimitBps == nil && limitsOff.followPercent == nil, "no upload limit or follow unless set")
+check(limitsOff.followWindowMs == 1000 && limitsOff.followStartBps == 10_000_000 && limitsOff.uploadBurstBytes == 64 * 1024,
+      "follow's window, start and the burst default: \(limitsOff)")
+let limitsSet = EngineTuning(providerConfiguration: tunnelConfig(
+    "upload-limit-mbps = 18\nfollow-percent = 125\nfollow-window-ms = 500\nfollow-start-mbps = 20\nupload-burst-kb = 32"))
+check(limitsSet.uploadLimitBps == 18_000_000 && limitsSet.followPercent == 125 && limitsSet.followWindowMs == 500
+      && limitsSet.followStartBps == 20_000_000 && limitsSet.uploadBurstBytes == 32 * 1024, "limits reach the tunnel")
+check(EngineTuning(providerConfiguration: tunnelConfig("upload-limit-mbps = 0\nfollow-percent = 0")).uploadLimitBps == nil,
+      "0: no upload limit")
+let badLimits = ProfileCodec.parse("[Engine]\nupload-limit-mbps = -1\nfollow-percent = 2000\nfollow-window-ms = 50\n")
+check(badLimits.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3, 4], "limits checked: \(badLimits.diagnostics)")
+
 if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) {
     let pp = ProfileCodec.parse(published)
     check(pp.diagnostics.filter { $0.isError }.isEmpty, "published profile is clean: \(pp.diagnostics)")
