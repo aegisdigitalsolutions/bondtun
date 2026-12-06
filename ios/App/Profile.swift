@@ -393,7 +393,7 @@ enum ProfileCodec {
         case "log-level": return "info"
         case "bbr2-fast-convergence", "bbr2-rttvar-compensation": return "true"
         case "reinjection": return "off"
-        case "download-limit-mbps", "tun-mtu": return "0"
+        case "download-limit-mbps", "tun-mtu", "upload-limit-mbps", "follow-percent": return "0"
         default: return key.protocolValue ?? ""
         }
     }

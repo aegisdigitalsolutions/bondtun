@@ -185,6 +185,11 @@ object K {
     const val tcpLaneIdle = "engine.tcp-lane-idle-timeout"
     const val reinjection = "engine.reinjection"
     const val downloadLimit = "engine.download-limit-mbps"
+    const val uploadLimit = "engine.upload-limit-mbps"
+    const val followPercent = "engine.follow-percent"
+    const val followWindow = "engine.follow-window-ms"
+    const val followStart = "engine.follow-start-mbps"
+    const val uploadBurst = "engine.upload-burst-kb"
     const val multipath = "engine.multipath"
     const val pathMTU = "engine.path-mtu"
     const val pmtud = "engine.pmtud"
@@ -259,7 +264,19 @@ object ProfileKeys {
             "Apps that skip the VPN and use this phone's normal connection (banking, payment and carrier apps that refuse VPNs). Package names, comma separated; easier from Apps that skip the VPN.",
             platform = A),
 
-        // Engine
+        // Engine: the limits first, in plain view (download, upload and follow-%)
+        ProfileKey("Engine", "download-limit-mbps", Kind.Num(1..80000, zero = true), null,
+            "Cap on the tunnel's download speed in Mbit/s; 0 means no cap. Unset: 1000 while the TCP lane is on."),
+        ProfileKey("Engine", "upload-limit-mbps", Kind.Num(1..80000, zero = true), null,
+            "Cap on what the tunnel sends (uploads) in Mbit/s, whatever the congestion setting. Just under your lines' real upload speed keeps them full with no queue and no loss. 0 or unset: no cap."),
+        ProfileKey("Engine", "follow-percent", Kind.Num(1..1000, zero = true), null,
+            "Uploads at this percent of what the server confirmed getting lately (the best 100 ms of follow-window-ms), whatever the congestion setting. Over 100 keeps finding more speed as the lines allow; 100 holds; under 100 slows down. With upload-limit-mbps the lower one wins. 0 or unset: off."),
+        ProfileKey("Engine", "follow-window-ms", Kind.Num(100..10000, zero = false), "1000",
+            "How far back follow-percent looks for the best speed that got through, in ms. Longer keeps a good speed through short dips."),
+        ProfileKey("Engine", "follow-start-mbps", Kind.Num(1..10000, zero = false), "10",
+            "Where follow-percent starts when nothing got through lately (a new connection, or after a pause), in Mbit/s."),
+        ProfileKey("Engine", "upload-burst-kb", Kind.Num(2..65536, zero = false), "64",
+            "What goes out at once before upload-limit-mbps or follow-percent paces it, in KB: smaller uploads go instantly."),
         ProfileKey("Engine", "mode", Kind.Choice(listOf("bond-tun", "faxe-tun")), "bond-tun",
             "bond-tun: packets inside the tunnel are as big as one packet on the lines. faxe-tun: TCP on the TCP lane moves in bigger packets inside the tunnel (faxe-mtu), so the phone handles several times fewer packets; everything else stays line-sized. faxe-tun turns the TCP lane on, and runs as bond-tun on exits through your server.",
             advanced = true),
@@ -299,9 +316,6 @@ object ProfileKeys {
             "Seconds before an idle TCP connection in the lane is closed.", advanced = true),
         ProfileKey("Engine", "reinjection", Kind.Choice(listOf("off", "deadline", "idle")), null,
             "TCP lane only: send late data again on another line. deadline: when it runs late; idle: whenever a line is idle.",
-            advanced = true),
-        ProfileKey("Engine", "download-limit-mbps", Kind.Num(1..80000, zero = true), null,
-            "Cap on the tunnel's download speed in Mbit/s; 0 means no cap. Unset: 1000 while the TCP lane is on.",
             advanced = true),
         ProfileKey("Engine", "multipath", Kind.Bool, "true",
             "Use several lines at once. Off: one line at a time."),

@@ -487,6 +487,11 @@ struct AppConfig: Codable, Equatable {
         t.fairQueueBytes = int(K.fairQueueKB).map { $0 * 1024 }
         t.holdLimitMB = int(K.holdLimit)
         t.memoryGuardMB = int(K.memoryGuard)
+        t.uploadLimitBps = int(K.uploadLimit).flatMap { $0 > 0 ? UInt64($0) * 1_000_000 : nil }
+        t.followPercent = int(K.followPercent).flatMap { $0 > 0 ? $0 : nil }
+        t.followWindowMs = int(K.followWindow) ?? 1000
+        t.followStartBps = UInt64(int(K.followStart) ?? 10) * 1_000_000
+        t.uploadBurstBytes = (int(K.uploadBurst) ?? 64) * 1024
         // [BBR2] / [BBR]: only the numbers set; the rest keep the protocol's.
         for (section, algo) in [("BBR2", "bbr2"), ("BBR", "bbr")] {
             for key in ProfileKeys.keys(in: section) where isSet(key.id) {

@@ -47,11 +47,14 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// buffer, as malloc rounds them up.
     static let bytesPerHeldPacket = 2200
     static func heldPackets(megabytes: Int) -> Int { megabytes * 1_048_576 / bytesPerHeldPacket }
+    /// Upload cap in bits a second, every line together (engine-patches.sh section 6); nil = none.
     var uploadLimitBps: UInt64?
+    /// Upload at this percent of what the server confirmed lately; nil = off.
     var followPercent: Int?
-    var followWindowMs = 0
-    var followStartBps: UInt64 = 0
-    var uploadBurstBytes = 0
+    var followWindowMs = 1000
+    var followStartBps: UInt64 = 10_000_000
+    /// What goes out at once before the limits pace it.
+    var uploadBurstBytes = 64 * 1024
     /// BBR2 / BBR numbers from the profile ("bbr2.loss-threshold" = 10); unset ones keep the protocol's.
     var ccValues: [String: Double] = [:]
 
@@ -66,6 +69,9 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         static let uploadQueue = "tune.uploadQueue", fairQueue = "tune.fairQueueBytes"
         static let faxeMTU = "tune.faxeMTU"
         static let holdLimit = "tune.holdLimitMB", memoryGuard = "tune.memoryGuardMB"
+        static let uploadLimit = "tune.uploadLimitBps", followPercent = "tune.followPercent"
+        static let followWindow = "tune.followWindowMs", followStart = "tune.followStartBps"
+        static let uploadBurst = "tune.uploadBurstBytes"
         static let ccNumbers = "tune.ccNumbers"
     }
 
@@ -101,6 +107,15 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         faxeMTU = int(Key.faxeMTU, 1280...9000)
         holdLimitMB = int(Key.holdLimit, 2...64)
         memoryGuardMB = int(Key.memoryGuard, 0...48).flatMap { $0 == 0 || $0 >= 16 ? $0 : nil }
+        if let n = d?[Key.uploadLimit] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value > 0 {
+            uploadLimitBps = min(n.uint64Value, 80_000_000_000)
+        }
+        followPercent = int(Key.followPercent, 1...1000)
+        followWindowMs = int(Key.followWindow, 100...10000) ?? 1000
+        if let n = d?[Key.followStart] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value > 0 {
+            followStartBps = min(n.uint64Value, 10_000_000_000)
+        }
+        uploadBurstBytes = int(Key.uploadBurst, 2048...(64 << 20)) ?? 64 * 1024
         if let cc = d?[Key.ccNumbers] as? [String: NSNumber] {
             for (k, n) in cc where (k.hasPrefix("bbr2.") || k.hasPrefix("bbr.")) && !ReorderSettings.isBool(n) {
                 let v = n.doubleValue
@@ -129,6 +144,11 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         if let faxeMTU { d[Key.faxeMTU] = NSNumber(value: faxeMTU) }
         if let holdLimitMB { d[Key.holdLimit] = NSNumber(value: holdLimitMB) }
         if let memoryGuardMB { d[Key.memoryGuard] = NSNumber(value: memoryGuardMB) }
+        if let uploadLimitBps { d[Key.uploadLimit] = NSNumber(value: uploadLimitBps) }
+        if let followPercent { d[Key.followPercent] = NSNumber(value: followPercent) }
+        d[Key.followWindow] = NSNumber(value: followWindowMs)
+        d[Key.followStart] = NSNumber(value: followStartBps)
+        d[Key.uploadBurst] = NSNumber(value: uploadBurstBytes)
         if !ccValues.isEmpty { d[Key.ccNumbers] = ccValues.mapValues { NSNumber(value: $0) } }
     }
 }

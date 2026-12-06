@@ -42,6 +42,11 @@ void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 /* Added to the engine by tools/engine-patches.sh: BBR2 / BBR numbers (tools/engine/cc_knobs.tsv). */
 int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
 void mqvpn_bondtun_reset_cc_values(void);
+/* Added to the engine by tools/engine-patches.sh section 6: the upload limit and follow-%. */
+void mqvpn_bondtun_set_upload_limits(uint64_t limit_bps, uint32_t follow_percent,
+                                     uint32_t follow_window_ms, uint64_t follow_start_bps,
+                                     uint32_t burst_bytes);
+void mqvpn_bondtun_upload_stats(uint64_t *rate_bps, uint64_t *delivered_bps);
 
 JNIEXPORT jint JNICALL
 JNI_FN(configSetTunMtu)(JNIEnv *env, jobject thiz, jlong cfg, jint mtu)
@@ -148,6 +153,32 @@ JNI_FN(bondtunResetCcValues)(JNIEnv *env, jobject thiz)
     (void)thiz;
     mqvpn_bondtun_reset_cc_values();
 }
+
+JNIEXPORT void JNICALL
+JNI_FN(bondtunSetUploadLimits)(JNIEnv *env, jobject thiz, jlong limitBps, jint followPercent,
+                               jint followWindowMs, jlong followStartBps, jint burstBytes)
+{
+    (void)env;
+    (void)thiz;
+    mqvpn_bondtun_set_upload_limits(limitBps > 0 ? (uint64_t)limitBps : 0,
+                                    followPercent > 0 ? (uint32_t)followPercent : 0,
+                                    followWindowMs > 0 ? (uint32_t)followWindowMs : 0,
+                                    followStartBps > 0 ? (uint64_t)followStartBps : 0,
+                                    burstBytes > 0 ? (uint32_t)burstBytes : 0);
+}
+
+JNIEXPORT jlongArray JNICALL
+JNI_FN(bondtunUploadStats)(JNIEnv *env, jobject thiz)
+{
+    (void)thiz;
+    uint64_t rate = 0, delivered = 0;
+    mqvpn_bondtun_upload_stats(&rate, &delivered);
+    jlongArray out = (*env)->NewLongArray(env, 2);
+    if (!out) return NULL;
+    jlong v[2] = {(jlong)rate, (jlong)delivered};
+    (*env)->SetLongArrayRegion(env, out, 0, 2, v);
+    return out;
+}
 """, "JNI wrappers for the Bondtun engine settings")
 
 # 2. Their Kotlin declarations.
@@ -190,6 +221,12 @@ patch(BRIDGE, anchor, anchor + """
 
     /** Every BBR2 / BBR number back to the protocol's own. */
     external fun bondtunResetCcValues()
+
+    /** The upload limit and follow-% (engine-patches.sh section 6), from the next packet on; 0 turns each off. */
+    external fun bondtunSetUploadLimits(limitBps: Long, followPercent: Int, followWindowMs: Int, followStartBps: Long, burstBytes: Int)
+
+    /** The upload budget now and what the server confirmed lately, bits a second ([0, 0] while off). */
+    external fun bondtunUploadStats(): LongArray?
 """, "NativeBridge declarations")
 
 # 3. The settings themselves, appended to the config (callers may construct it
@@ -222,6 +259,12 @@ patch(CONFIG, "    val serverPin: String? = null,\n) : Parcelable {\n",
     val holdPackets: Int = 0,
     /** BBR2 / BBR numbers ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double> = emptyMap(),
+    /** Upload limit and follow-% (engine-patches.sh section 6); 0 turns each off. */
+    val uploadLimitBps: Long = 0,
+    val followPercent: Int = 0,
+    val followWindowMs: Int = 1000,
+    val followStartBps: Long = 10_000_000,
+    val uploadBurstBytes: Int = 64 * 1024,
 ) : Parcelable {
 """, "MqvpnConfig: Bondtun engine settings")
 patch(CONFIG, "        CUBIC(2),\n    }\n", "        CUBIC(2),\n        NONE(3),\n    }\n",
@@ -277,6 +320,10 @@ patch(TUNNEL,
                 val dot = k.indexOf('.')
                 if (dot > 0) warnIf(NativeBridge.bondtunSetCcValue(k.substring(0, dot), k.substring(dot + 1), v), "BBR number $k")
             }
+            NativeBridge.bondtunSetUploadLimits(
+                config.uploadLimitBps, config.followPercent, config.followWindowMs,
+                config.followStartBps, config.uploadBurstBytes,
+            )
             NativeBridge.configSetAndroidClock(cfg)
             applyReorder(cfg, planReorder(config))
             if (config.reorderEnabled && config.reorderMaxWaitMs > 0) {

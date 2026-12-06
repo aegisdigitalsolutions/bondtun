@@ -218,6 +218,9 @@ private struct LiveFooter: View {
             parts.append(String(format: peak >= mb + 1 ? "memory %.0f MB (peak %.0f)" : "memory %.0f MB", mb, peak))
         }
         if let n = x?.guardPauses, n > 0 { parts.append("guard waits \(n)") }
+        if let b = x?.uploadBudgetMbps {
+            parts.append(String(format: "upload budget %.1f Mbps (got through %.1f)", b, x?.uploadConfirmedMbps ?? 0))
+        }
         return Text(parts.joined(separator: " · "))
     }
 }

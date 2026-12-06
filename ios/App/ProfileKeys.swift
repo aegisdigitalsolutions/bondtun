@@ -221,6 +221,19 @@ enum ProfileKeys {
                    defaultValue: nil, note: "How much the engine writes to the phone's log.", advanced: true),
 
         // MARK: Engine
+        // The limits first, in plain view: download, upload and follow-%.
+        ProfileKey(section: "Engine", name: "download-limit-mbps", kind: .int(1...80000, zero: true), defaultValue: nil,
+                   note: "Cap on the tunnel's download speed in Mbit/s; 0 means no cap. Unset: 1000 while the TCP lane is on."),
+        ProfileKey(section: "Engine", name: "upload-limit-mbps", kind: .int(1...80000, zero: true), defaultValue: nil,
+                   note: "Cap on what the tunnel sends (uploads) in Mbit/s, whatever the congestion setting. Just under your lines' real upload speed keeps them full with no queue and no loss. 0 or unset: no cap."),
+        ProfileKey(section: "Engine", name: "follow-percent", kind: .int(1...1000, zero: true), defaultValue: nil,
+                   note: "Uploads at this percent of what the server confirmed getting lately (the best 100 ms of follow-window-ms), whatever the congestion setting. Over 100 keeps finding more speed as the lines allow; 100 holds; under 100 slows down. With upload-limit-mbps the lower one wins. 0 or unset: off."),
+        ProfileKey(section: "Engine", name: "follow-window-ms", kind: .int(100...10000, zero: false), defaultValue: "1000",
+                   note: "How far back follow-percent looks for the best speed that got through, in ms. Longer keeps a good speed through short dips."),
+        ProfileKey(section: "Engine", name: "follow-start-mbps", kind: .int(1...10000, zero: false), defaultValue: "10",
+                   note: "Where follow-percent starts when nothing got through lately (a new connection, or after a pause), in Mbit/s."),
+        ProfileKey(section: "Engine", name: "upload-burst-kb", kind: .int(2...65536, zero: false), defaultValue: "64",
+                   note: "What goes out at once before upload-limit-mbps or follow-percent paces it, in KB: smaller uploads go instantly."),
         ProfileKey(section: "Engine", name: "mode", kind: .choice(["bond-tun", "faxe-tun"]), defaultValue: "bond-tun",
                    note: "bond-tun: packets inside the tunnel are as big as one packet on the lines. faxe-tun: TCP on the TCP lane moves in bigger packets inside the tunnel (faxe-mtu), so the phone handles several times fewer packets; everything else stays line-sized. faxe-tun turns the TCP lane on, and runs as bond-tun on exits through your server.",
                    advanced: true),
@@ -262,8 +275,6 @@ enum ProfileKeys {
         ProfileKey(section: "Engine", name: "reinjection", kind: .choice(["off", "deadline", "idle"]), defaultValue: nil,
                    note: "TCP lane only: send late data again on another line. deadline: when it runs late; idle: whenever a line is idle.",
                    advanced: true),
-        ProfileKey(section: "Engine", name: "download-limit-mbps", kind: .int(1...80000, zero: true), defaultValue: nil,
-                   note: "Cap on the tunnel's download speed in Mbit/s; 0 means no cap. Unset: 1000 while the TCP lane is on.", advanced: true),
         ProfileKey(section: "Engine", name: "multipath", kind: .bool, defaultValue: "true",
                    note: "Use several lines at once. Off: one line at a time."),
         ProfileKey(section: "Engine", name: "path-mtu", kind: .int(1280...1500, zero: true), defaultValue: "0",

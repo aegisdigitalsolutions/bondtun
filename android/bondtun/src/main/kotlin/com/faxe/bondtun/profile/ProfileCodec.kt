@@ -256,7 +256,7 @@ object ProfileCodec {
         "log-level" -> "info"
         "bbr2-fast-convergence", "bbr2-rttvar-compensation" -> "true"
         "reinjection" -> "off"
-        "download-limit-mbps", "tun-mtu" -> "0"
+        "download-limit-mbps", "tun-mtu", "upload-limit-mbps", "follow-percent" -> "0"
         else -> key.protocolValue ?: ""
     }
 
@@ -405,6 +405,14 @@ data class EngineSettings(
     val holdPackets: Int,
     /** [BBR2] / [BBR] numbers set in the profile ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double>,
+    /** Upload cap, bits a second, every line together (engine-patches.sh section 6); 0 = none. */
+    val uploadLimitBps: Long,
+    /** Upload at this percent of what the server confirmed lately; 0 = off. */
+    val followPercent: Int,
+    val followWindowMs: Int,
+    val followStartBps: Long,
+    /** What goes out at once before the limits pace it. */
+    val uploadBurstBytes: Int,
 ) {
     companion object {
         /** One held packet: xquic's packet record (608 bytes) and its 1.4 KB buffer, as malloc rounds them up. */
@@ -499,6 +507,11 @@ data class EngineSettings(
                         ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
                 ),
                 ccValues = ccValues(p),
+                uploadLimitBps = (p.int(K.uploadLimit)?.takeIf { it in 1..80000 } ?: 0).toLong() * 1_000_000,
+                followPercent = p.int(K.followPercent)?.takeIf { it in 1..1000 } ?: 0,
+                followWindowMs = p.int(K.followWindow)?.takeIf { it in 100..10000 } ?: 1000,
+                followStartBps = (p.int(K.followStart)?.takeIf { it in 1..10000 } ?: 10).toLong() * 1_000_000,
+                uploadBurstBytes = (p.int(K.uploadBurst)?.takeIf { it in 2..65536 } ?: 64) * 1024,
             )
         }
     }

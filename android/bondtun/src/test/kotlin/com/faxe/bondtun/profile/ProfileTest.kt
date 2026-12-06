@@ -298,6 +298,33 @@ class ProfileTest {
     }
 
     @Test
+    fun limitsSitAtTheTopOfEngineInPlainView() {
+        val ids = listOf(K.downloadLimit, K.uploadLimit, K.followPercent, K.followWindow, K.followStart, K.uploadBurst)
+        assertEquals(ids, ProfileKeys.keys("Engine").take(6).map { it.id })
+        assertTrue(ids.all { !ProfileKeys.byId.getValue(it).advanced })
+    }
+
+    @Test
+    fun limitsReachTheEngine() {
+        fun e(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
+        val off = e("")
+        assertEquals(0L, off.uploadLimitBps)
+        assertEquals(0, off.followPercent)
+        assertEquals(1000, off.followWindowMs)
+        assertEquals(10_000_000L, off.followStartBps)
+        assertEquals(64 * 1024, off.uploadBurstBytes)
+        val set = e("upload-limit-mbps = 18\nfollow-percent = 125\nfollow-window-ms = 500\nfollow-start-mbps = 20\nupload-burst-kb = 32")
+        assertEquals(18_000_000L, set.uploadLimitBps)
+        assertEquals(125, set.followPercent)
+        assertEquals(500, set.followWindowMs)
+        assertEquals(20_000_000L, set.followStartBps)
+        assertEquals(32 * 1024, set.uploadBurstBytes)
+        assertEquals(0L, e("upload-limit-mbps = 0").uploadLimitBps)
+        val bad = ProfileCodec.parse("[Engine]\nupload-limit-mbps = -1\nfollow-percent = 2000\nfollow-window-ms = 50\n")
+        assertEquals(listOf(2, 3, 4), bad.diagnostics.filter { it.isError }.map { it.line })
+    }
+
+    @Test
     fun bbrNumbersMatchTheEngineAndHaveNoPresets() {
         // every number the engine takes (tools/engine/cc_knobs.tsv) is a key with the same range
         // the repo's copy: CI builds this module inside the engine checkout, so look upward
@@ -403,6 +430,8 @@ class ProfileTest {
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
             "engine.download-limit-mbps", "engine.multipath", "engine.path-mtu", "engine.pmtud", "engine.tun-mtu",
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.memory-guard",
+            "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
+            "engine.upload-burst-kb",
             "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
