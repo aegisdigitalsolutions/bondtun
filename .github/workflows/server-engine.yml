@@ -1,0 +1,145 @@
+name: Server → Bondtun's engine
+
+# tools/server-engine.sh, end to end, the way it runs on the Linode: build the
+# pinned engine with Bondtun's changes, run the engine's own network tests on
+# that build, set up a stock server as tools/exit-server.sh does, switch it,
+# check bondtun.conf (read, refused, the budget on a real download), go back
+# to stock, and switch again.
+on:
+  push:
+    paths: ['engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/server-engine.sh', 'tools/exit-server.sh', '.github/workflows/server-engine.yml']
+  workflow_dispatch:
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ENG: /opt/bondtun-engine/mqvpn
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Script and engine tests
+        run: |
+          bash -n tools/server-engine.sh
+          shellcheck -S warning tools/server-engine.sh
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_tuning_test" tools/engine/server_tuning_test.c
+          "$RUNNER_TEMP/server_tuning_test"
+
+      - name: Apt mirror
+        # The Azure mirror is often throttled and stalls apt (the engine's own CI drops it too).
+        run: sudo sed -i '/azure.archive.ubuntu.com/d' /etc/apt/apt-mirrors.txt || true
+
+      - name: Build the server engine, as on the Linode
+        run: sudo BONDTUN_SRC="$GITHUB_WORKSPACE" bash tools/server-engine.sh --build-only
+
+      - name: The engine's own network tests, on this build
+        run: |
+          sudo apt-get install -y -qq iperf3 netcat-openbsd iptables jq >/dev/null
+          sudo "$ENG/scripts/ci_e2e/run_test.sh" "$ENG/build/mqvpn" --log-level info
+          sudo "$ENG/scripts/ci_e2e/run_throughput_floor_test.sh" "$ENG/build/mqvpn"
+
+      - name: A stock server, set up as tools/exit-server.sh does
+        run: |
+          sudo sh tools/exit-server.sh >"$RUNNER_TEMP/exit-server.log" 2>&1 || { grep -v "mqvpn://" "$RUNNER_TEMP/exit-server.log"; exit 1; }
+          systemctl is-active mqvpn-server
+          sha256sum /usr/local/bin/mqvpn | tee "$RUNNER_TEMP/stock.sha"
+          /usr/local/bin/mqvpn --version | head -1
+
+      - name: Switch it to Bondtun's engine
+        run: |
+          sudo BONDTUN_SRC="$GITHUB_WORKSPACE" bash tools/server-engine.sh
+          systemctl is-active mqvpn-server
+          grep -q bondtun.conf /usr/local/bin/mqvpn
+          sudo journalctl -u mqvpn-server --no-pager | grep -q "bondtun.conf: 0 settings in effect"
+          cp /etc/mqvpn/bondtun.conf "$RUNNER_TEMP/template.conf"
+          grep -qx "# loss-threshold = 2" /etc/mqvpn/bondtun.conf
+          grep -qx "# pacing-gains = 1.25, 0.75, 1, 1, 1.1, 1, 1, 1" /etc/mqvpn/bondtun.conf
+          test "$(grep -c '^# [a-z0-9-]* = ' /etc/mqvpn/bondtun.conf)" -eq 77
+
+      - name: The server reads bondtun.conf
+        run: |
+          restart() {
+            T=$(date '+%Y-%m-%d %H:%M:%S')
+            sudo systemctl restart mqvpn-server
+            sleep 3
+            systemctl is-active mqvpn-server
+            sudo journalctl -u mqvpn-server --since "$T" --no-pager | grep bondtun.conf | sed 's/^.*bondtun.conf/bondtun.conf/' | tee "$RUNNER_TEMP/read.log"
+          }
+          sudo sed -i -e 's/^# loss-threshold = 2$/loss-threshold = 10/' -e 's/^# limit-mbps = 0$/limit-mbps = 500/' \
+            -e 's/^# queue = 256$/queue = 4/' /etc/mqvpn/bondtun.conf
+          restart
+          grep -qx "bondtun.conf: bbr2.loss-threshold = 10" "$RUNNER_TEMP/read.log"
+          grep -qx "bondtun.conf: send.limit-mbps = 500" "$RUNNER_TEMP/read.log"
+          grep -q "send.queue = 4 refused" "$RUNNER_TEMP/read.log"
+          grep -qx "bondtun.conf: 2 settings in effect" "$RUNNER_TEMP/read.log"
+          # Every line switched on: the engine's own numbers, every one taken.
+          sudo sh -c "sed 's/^# \([a-z0-9-]* = \)/\1/' '$RUNNER_TEMP/template.conf' >/etc/mqvpn/bondtun.conf"
+          restart
+          if grep -q refused "$RUNNER_TEMP/read.log"; then exit 1; fi
+          grep -qx "bondtun.conf: 77 settings in effect" "$RUNNER_TEMP/read.log"
+          sudo cp "$RUNNER_TEMP/template.conf" /etc/mqvpn/bondtun.conf
+
+      - name: A download through it, then with limit-mbps
+        run: |
+          sudo ip netns add btc
+          sudo ip link add btc0 type veth peer name btc1
+          sudo ip link set btc1 netns btc
+          sudo ip addr add 192.168.77.1/24 dev btc0
+          sudo ip link set btc0 up
+          sudo ip netns exec btc ip addr add 192.168.77.2/24 dev btc1
+          sudo ip netns exec btc ip link set btc1 up
+          sudo ip netns exec btc ip link set lo up
+          KEY=$(sudo sed -n '/^\[Auth\]/,/^\[/{s/^Key *= *//p}' /etc/mqvpn/server.conf | head -1)
+          test -n "$KEY"
+          client() {
+            sudo pkill -f "mqvpn --mode client" || true
+            sleep 1
+            sudo ip netns exec btc /usr/local/bin/mqvpn --mode client --server 192.168.77.1:10020 \
+              --auth-key "$KEY" --insecure --log-level info >"$RUNNER_TEMP/client.log" 2>&1 &
+            for _ in $(seq 20); do
+              sudo ip netns exec btc ip -4 -o addr show | grep -q " 10\.8\.0\." && return 0
+              sleep 0.5
+            done
+            cat "$RUNNER_TEMP/client.log"; return 1
+          }
+          download() {
+            sudo ip netns exec btc iperf3 -c "$SIP" -t 6 -O 1 -R -J >"$RUNNER_TEMP/iperf.json"
+            jq '.end.sum_received.bits_per_second / 1000000 | floor' "$RUNNER_TEMP/iperf.json"
+          }
+          SIP=$(ip -4 -o addr show mqvpn0 | awk '{print $4}' | cut -d/ -f1)
+          iperf3 -s -B "$SIP" -D
+          client
+          sudo ip netns exec btc ping -c 3 -W 2 "$SIP"
+          FREE=$(download)
+          echo "download, nothing set: $FREE Mbit/s"
+          test "$FREE" -gt 60
+          sudo sed -i 's/^# limit-mbps = 0$/limit-mbps = 40/' /etc/mqvpn/bondtun.conf
+          sudo systemctl restart mqvpn-server
+          sleep 3
+          client
+          CAPPED=$(download)
+          echo "download, limit-mbps = 40: $CAPPED Mbit/s"
+          test "$CAPPED" -ge 20
+          test "$CAPPED" -le 42
+          sudo cp "$RUNNER_TEMP/template.conf" /etc/mqvpn/bondtun.conf
+          sudo pkill -f "mqvpn --mode client" || true
+
+      - name: Back to stock (--rollback)
+        run: |
+          sudo bash tools/server-engine.sh --rollback
+          sha256sum -c "$RUNNER_TEMP/stock.sha"
+          systemctl is-active mqvpn-server
+
+      - name: Switch again
+        run: |
+          sudo BONDTUN_SRC="$GITHUB_WORKSPACE" bash tools/server-engine.sh
+          systemctl is-active mqvpn-server
+          test "$(sudo sha256sum /var/lib/bondtun/stock-engine/bin/mqvpn | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$RUNNER_TEMP/stock.sha")"
+
+      - name: Logs
+        if: failure()
+        run: |
+          sudo journalctl -u mqvpn-server -n 80 --no-pager || true
+          cat "$RUNNER_TEMP/client.log" 2>/dev/null || true
+          sudo tail -60 /opt/bondtun-engine/build.log 2>/dev/null || true
