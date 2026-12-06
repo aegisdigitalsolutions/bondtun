@@ -138,8 +138,8 @@ xqc_bondtun_gov_on_acked(uint32_t bytes, xqc_usec_t now)
 }
 
 /* Back to nothing confirmed and a full budget (a new connection). */
-void xqc_bondtun_gov_forget(void);
-void
+XQC_EXPORT_PUBLIC_API void xqc_bondtun_gov_forget(void);
+XQC_EXPORT_PUBLIC_API void
 xqc_bondtun_gov_forget(void)
 {
     memset(bt_gov.bins, 0, sizeof bt_gov.bins);

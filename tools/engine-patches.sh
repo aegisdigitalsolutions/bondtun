@@ -501,6 +501,27 @@ patch("src/mqvpn_conn_settings.c",
       "    out->sndq_packets_used_max =\n",
       "upload budget: a new connection starts fresh")
 
+# 5 and 6 in the engine's Linux shared library (libmqvpn.so, part of a server
+# build): it links libxquic.so, which exports only what scripts/xquic.lds lists,
+# so the settings and the budget are listed there too.
+patch("third_party/xquic/scripts/xquic.lds",
+      "    local:\n        *;\n};\n",
+      "        xqc_bondtun_bbr2_set;\n"
+      "        xqc_bondtun_bbr2_get;\n"
+      "        xqc_bondtun_bbr2_base;\n"
+      "        xqc_bondtun_bbr2_reset;\n"
+      "        xqc_bondtun_bbr_set;\n"
+      "        xqc_bondtun_bbr_get;\n"
+      "        xqc_bondtun_bbr_base;\n"
+      "        xqc_bondtun_bbr_reset;\n"
+      "        xqc_bondtun_set_upload_limit;\n"
+      "        xqc_bondtun_set_follow;\n"
+      "        xqc_bondtun_set_upload_burst;\n"
+      "        xqc_bondtun_governor_stats;\n"
+      "        xqc_bondtun_gov_forget;\n"
+      "    local:\n        *;\n};\n",
+      "xquic's shared library exports Bondtun's settings and budget")
+
 # 7. The server's own sending (Linux server only), from /etc/mqvpn/bondtun.conf
 # (BONDTUN_CONF overrides the path; tools/engine/server_tuning.c): the same
 # [BBR2] and [BBR] numbers as a phone's profile, for the congestion control in
