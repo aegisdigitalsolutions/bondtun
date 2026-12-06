@@ -383,6 +383,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// app renders as "no data".
     override func handleAppMessage(_ messageData: Data,
                                    completionHandler: ((Data?) -> Void)?) {
+        // Test mode: the numbers to use now, on the tunnel's thread, without reconnecting.
+        if let live = TestModeMessage.decode(messageData) {
+            guard let engine, engine.perform({ engine.applyLive(live) }) else {
+                completionHandler?(nil)
+                return
+            }
+            completionHandler?(Data("ok".utf8))
+            return
+        }
         completionHandler?(snapshot?.read(request: SnapshotRequest.decode(messageData)))
     }
 

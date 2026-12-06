@@ -19,6 +19,9 @@ struct ProfilesView: View {
         NavigationStack {
             List {
                 Section {
+                    NavigationLink { TestModeView() } label: {
+                        Label("Test mode", systemImage: "testtube.2")
+                    }
                     NavigationLink { KeyFormView(section: "General") } label: {
                         Label("General", systemImage: "gearshape")
                     }

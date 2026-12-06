@@ -312,20 +312,9 @@ final class MqvpnEngine: NSObject {
         let holdMB = tuning.holdLimitMB ?? EngineTuning.iPhoneHoldLimitMB
         let held = EngineTuning.heldPackets(megabytes: holdMB)
         mqvpn_bondtun_set_hold_limit(UInt32(held))
-        // [BBR2] / [BBR] (engine-patches.sh): the protocol's numbers first, then the profile's.
-        mqvpn_bondtun_reset_cc_values()
-        for (k, v) in tuning.ccValues.sorted(by: { $0.key < $1.key }) {
-            let parts = k.split(separator: ".", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { continue }
-            let rc = mqvpn_bondtun_set_cc_value(parts[0], parts[1], v)
-            log.notice("[bondtun] \(k, privacy: .public) = \(v, privacy: .public)\(rc == 0 ? "" : " refused (\(rc))", privacy: .public)")
-        }
         log.notice("[bondtun] hold limit \(holdMB, privacy: .public) MB (\(held, privacy: .public) packets)")
-        // Upload limit and follow-% (engine-patches.sh section 6): one budget across every line.
-        mqvpn_bondtun_set_upload_limits(tuning.uploadLimitBps ?? 0, UInt32(tuning.followPercent ?? 0),
-                                        UInt32(tuning.followWindowMs), tuning.followStartBps,
-                                        UInt32(tuning.uploadBurstBytes))
-        log.notice("[bondtun] upload limit \(tuning.uploadLimitBps.map { "\($0 / 1_000_000) Mbit/s" } ?? "none", privacy: .public), follow \(tuning.followPercent.map { "\($0)%" } ?? "off", privacy: .public)")
+        // [BBR2] / [BBR] numbers and the upload limit and follow-% (engine-patches.sh).
+        applyLive(TestModeMessage(tuning))
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
         // on, at most what iOS takes; set on every connect, so Bond Tun resets it.
         let faxe = hybridOK ? min(tuning.faxeMTU ?? 0, EngineTuning.iPhoneFaxeMTU) : 0
@@ -465,6 +454,21 @@ final class MqvpnEngine: NSObject {
         }
         runLoop.add(t, forMode: .default)
         tickTimer = t
+    }
+
+    /// The BBR2 / BBR numbers (the protocol's first, then these) and the upload
+    /// limit and follow-%, from the next packet on: on each connect, and in test mode.
+    func applyLive(_ m: TestModeMessage) {
+        mqvpn_bondtun_reset_cc_values()
+        for (k, v) in m.cc.sorted(by: { $0.key < $1.key }) {
+            let parts = k.split(separator: ".", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let rc = mqvpn_bondtun_set_cc_value(parts[0], parts[1], v)
+            log.notice("[bondtun] \(k, privacy: .public) = \(v, privacy: .public)\(rc == 0 ? "" : " refused (\(rc))", privacy: .public)")
+        }
+        mqvpn_bondtun_set_upload_limits(m.uploadLimitBps, UInt32(m.followPercent), UInt32(m.followWindowMs),
+                                        m.followStartBps, UInt32(m.uploadBurstBytes))
+        log.notice("[bondtun] upload limit \(m.uploadLimitBps > 0 ? "\(m.uploadLimitBps / 1_000_000) Mbit/s" : "none", privacy: .public), follow \(m.followPercent > 0 ? "\(m.followPercent)%" : "off", privacy: .public)")
     }
 
     // All methods below assume the caller already hopped to the tick thread.

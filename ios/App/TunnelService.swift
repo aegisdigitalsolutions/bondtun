@@ -28,6 +28,8 @@ final class TunnelService: ObservableObject {
     @Published private(set) var appliedConfig: AppConfig?
     /// A settings change is being applied (the tunnel reconnects for a second).
     @Published private(set) var applying = false
+    /// Test mode: settings tried live on the running tunnel, not saved (key id: value).
+    @Published private(set) var testValues: [String: String] = [:]
 
     private var applyTask: Task<Void, Never>?
     private static let appliedKey = "bondtun.applied.v5"
@@ -126,6 +128,7 @@ final class TunnelService: ObservableObject {
 
     /// Saves `config` as the VPN configuration and connects (or reconnects).
     func connect(_ config: AppConfig) async {
+        testValues = [:] // a (re)connect starts from the profile
         guard let exit = config.currentExit else {
             lastError = "Add a location first: Home → Location."
             return
@@ -157,6 +160,7 @@ final class TunnelService: ObservableObject {
 
     func disconnect() {
         applyTask?.cancel()
+        testValues = [:]
         guard let m = manager else { return }
         // With on-demand (Always on) iOS would bring the tunnel straight back:
         // switch it off first. Connecting again turns it back on.
@@ -290,6 +294,39 @@ final class TunnelService: ObservableObject {
         poller?.cancel()
         poller = nil
         previous = nil
+    }
+
+    /// Test mode: tries `value` for `id` on the running tunnel, with whatever
+    /// else is being tried (nil puts that one back to the profile's).
+    @discardableResult
+    func tryLive(_ id: String, _ value: String?, config: AppConfig) async -> Bool {
+        var next = testValues
+        next[id] = value
+        guard await sendLive(TestModeMessage.live(config, trying: next)) else { return false }
+        testValues = next
+        return true
+    }
+
+    /// Test mode: back to the profile's own numbers.
+    func undoTest(config: AppConfig) async {
+        _ = await sendLive(TestModeMessage.live(config, trying: [:]))
+        testValues = [:]
+    }
+
+    /// Test mode: what was tried went into the profile.
+    func testKept() { testValues = [:] }
+
+    private func sendLive(_ message: TestModeMessage) async -> Bool {
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              session.status == .connected || session.status == .reasserting else { return false }
+        let reply: Data? = await withCheckedContinuation { cont in
+            do {
+                try session.sendProviderMessage(message.encode()) { cont.resume(returning: $0) }
+            } catch {
+                cont.resume(returning: nil)
+            }
+        }
+        return reply != nil
     }
 
     private func poll() async {

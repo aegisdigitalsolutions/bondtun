@@ -278,8 +278,17 @@ extension Scheduler {
 /// [Lines] settings the profile sets (key ids from ProfileKeys, raw text as
 /// written); anything it leaves out uses the table's default.
 extension TestModeMessage {
-    /// stub
-    static func live(_ config: AppConfig, trying values: [String: String]) -> TestModeMessage { TestModeMessage() }
+    /// The numbers the tunnel should use now: the profile's, with the tried
+    /// values over them. A value the profile would refuse is left out.
+    static func live(_ config: AppConfig, trying values: [String: String]) -> TestModeMessage {
+        var c = config
+        for (id, value) in values {
+            guard let key = ProfileKeys.byID[id], key.problem(value) == nil else { continue }
+            c.set(id, value)
+        }
+        let d = c.providerConfiguration(for: Exit(name: "test", host: "192.0.2.1", key: "k"))
+        return TestModeMessage(EngineTuning(providerConfiguration: d))
+    }
 }
 
 struct AppConfig: Codable, Equatable {
