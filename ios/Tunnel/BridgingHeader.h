@@ -40,5 +40,10 @@ void mqvpn_bondtun_set_faxe_mtu(int mtu);
 // Hold limit (tools/engine-patches.sh): the most upload packets the next
 // connection holds, waiting or sent and not yet confirmed; 0 keeps stock.
 void mqvpn_bondtun_set_hold_limit(uint32_t packets);
+// BBR2 / BBR numbers (tools/engine-patches.sh, tools/engine/cc_knobs.tsv):
+// algo "bbr2" or "bbr", the profile key, its value. 0 set, -1 unknown, -2 out of range.
+int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
+// Every BBR2 / BBR number back to the protocol's own.
+void mqvpn_bondtun_reset_cc_values(void);
 
 #endif

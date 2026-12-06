@@ -39,6 +39,9 @@ void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);
 void mqvpn_bondtun_set_faxe_mtu(int mtu);
 /* Added to the engine by tools/engine-patches.sh (mqvpn_conn_settings.c): hold limit. */
 void mqvpn_bondtun_set_hold_limit(uint32_t packets);
+/* Added to the engine by tools/engine-patches.sh: BBR2 / BBR numbers (tools/engine/cc_knobs.tsv). */
+int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
+void mqvpn_bondtun_reset_cc_values(void);
 
 JNIEXPORT jint JNICALL
 JNI_FN(configSetTunMtu)(JNIEnv *env, jobject thiz, jlong cfg, jint mtu)
@@ -124,6 +127,27 @@ JNI_FN(bondtunSetHoldLimit)(JNIEnv *env, jobject thiz, jint packets)
     (void)thiz;
     mqvpn_bondtun_set_hold_limit(packets > 0 ? (uint32_t)packets : 0);
 }
+
+JNIEXPORT jint JNICALL
+JNI_FN(bondtunSetCcValue)(JNIEnv *env, jobject thiz, jstring algo, jstring name, jdouble value)
+{
+    (void)thiz;
+    if (!algo || !name) return -1;
+    const char *a = (*env)->GetStringUTFChars(env, algo, NULL);
+    const char *n = (*env)->GetStringUTFChars(env, name, NULL);
+    int rc = (a && n) ? mqvpn_bondtun_set_cc_value(a, n, (double)value) : -1;
+    if (a) (*env)->ReleaseStringUTFChars(env, algo, a);
+    if (n) (*env)->ReleaseStringUTFChars(env, name, n);
+    return rc;
+}
+
+JNIEXPORT void JNICALL
+JNI_FN(bondtunResetCcValues)(JNIEnv *env, jobject thiz)
+{
+    (void)env;
+    (void)thiz;
+    mqvpn_bondtun_reset_cc_values();
+}
 """, "JNI wrappers for the Bondtun engine settings")
 
 # 2. Their Kotlin declarations.
@@ -160,6 +184,12 @@ patch(BRIDGE, anchor, anchor + """
 
     /** Upload packets a connection may hold, waiting or sent and not yet confirmed (engine-patches.sh), process-wide; 0 keeps stock. */
     external fun bondtunSetHoldLimit(packets: Int)
+
+    /** One BBR2 / BBR number (engine-patches.sh, tools/engine/cc_knobs.tsv): 0 set, -1 unknown, -2 out of range. */
+    external fun bondtunSetCcValue(algo: String, name: String, value: Double): Int
+
+    /** Every BBR2 / BBR number back to the protocol's own. */
+    external fun bondtunResetCcValues()
 """, "NativeBridge declarations")
 
 # 3. The settings themselves, appended to the config (callers may construct it
@@ -190,6 +220,8 @@ patch(CONFIG, "    val serverPin: String? = null,\n) : Parcelable {\n",
     val faxeMtu: Int = 0,
     /** Hold limit (engine-patches.sh): upload packets held, waiting or sent and not yet confirmed; 0 keeps stock. */
     val holdPackets: Int = 0,
+    /** BBR2 / BBR numbers ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
+    val ccValues: Map<String, Double> = emptyMap(),
 ) : Parcelable {
 """, "MqvpnConfig: Bondtun engine settings")
 patch(CONFIG, "        CUBIC(2),\n    }\n", "        CUBIC(2),\n        NONE(3),\n    }\n",
@@ -239,6 +271,12 @@ patch(TUNNEL,
             NativeBridge.bondtunSetUploadQueue(config.uploadQueuePackets, config.uploadFairQueueBytes)
             NativeBridge.bondtunSetFaxeMtu(config.faxeMtu)
             NativeBridge.bondtunSetHoldLimit(config.holdPackets)
+            // BBR2 / BBR numbers: the protocol's first, then the profile's
+            NativeBridge.bondtunResetCcValues()
+            for ((k, v) in config.ccValues.toSortedMap()) {
+                val dot = k.indexOf('.')
+                if (dot > 0) warnIf(NativeBridge.bondtunSetCcValue(k.substring(0, dot), k.substring(dot + 1), v), "BBR number $k")
+            }
             NativeBridge.configSetAndroidClock(cfg)
             applyReorder(cfg, planReorder(config))
             if (config.reorderEnabled && config.reorderMaxWaitMs > 0) {

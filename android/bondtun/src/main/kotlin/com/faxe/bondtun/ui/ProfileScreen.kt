@@ -208,6 +208,8 @@ fun ProfileScreen() {
             )
         }
         SettingsPanel("Engine", v, showAdvanced)
+        CcPanel("BBR2", v)
+        CcPanel("BBR", v)
 
         Panel {
             ToggleRow(
@@ -309,6 +311,32 @@ private fun SettingsPanel(
     }
 }
 
+/** [BBR2] / [BBR]: every number the engine takes, folded until opened. */
+@Composable
+private fun CcPanel(section: String, v: ProfileValues) {
+    var open by remember(section) { mutableStateOf(false) }
+    val keys = ProfileKeys.keys(section)
+    val set = keys.count { v.isSet(it.id) }
+    Panel(
+        section,
+        footer = "How this phone sends (uploads) while congestion is ${section.lowercase()}. Nothing is preset: " +
+            "a number you leave empty keeps the protocol's own, shown in grey.",
+    ) {
+        ActionRow(
+            "${keys.size} numbers",
+            if (set == 0) "All at the protocol's own" else "$set set by you",
+            value = if (open) "Hide" else "Show",
+            onClick = { open = !open },
+        )
+        if (open) {
+            keys.forEach { k ->
+                RowDivider()
+                KeyRow(k, v)
+            }
+        }
+    }
+}
+
 /** One setting: its name as written in the file, its control, its note. */
 @Composable
 private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String? = { null }) {
@@ -349,7 +377,7 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
                 modifier = Modifier.weight(1f),
             )
             if (!set) {
-                Pill("default", Dim)
+                Pill(if (key.protocolValue != null) "protocol" else "default", Dim)
                 Spacer(Modifier.width(8.dp))
             }
             when {
@@ -357,7 +385,13 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
                     Switch(checked = v.bool(id), onCheckedChange = { commit(if (it) "true" else "false") })
                 choices != null ->
                     TextButton(onClick = { choosing = true }) {
-                        Text(if (written == null && key.defaultValue == null) "engine default" else shown.ifEmpty { "–" })
+                        Text(
+                            if (written == null && key.defaultValue == null) {
+                                key.protocolValue?.let { "protocol ($it)" } ?: "engine default"
+                            } else {
+                                shown.ifEmpty { "–" }
+                            },
+                        )
                     }
             }
         }
@@ -370,7 +404,11 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
                     placeholder = { Text(placeholder(key), color = Dim) },
                     textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 15.sp),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = if (kind is Kind.Num) KeyboardType.Number else KeyboardType.Text,
+                        keyboardType = when (kind) {
+                            is Kind.Num -> KeyboardType.Number
+                            is Kind.Dec -> KeyboardType.Decimal
+                            else -> KeyboardType.Text
+                        },
                         capitalization = KeyboardCapitalization.None,
                         autoCorrectEnabled = false,
                     ),
@@ -379,8 +417,8 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
                 TextButton(
                     onClick = {
                         val t = draft.trim()
-                        if (t.isEmpty() && kind is Kind.Num) {
-                            commit(null) // an empty number goes back to the default
+                        if (t.isEmpty() && (kind is Kind.Num || kind is Kind.Dec || kind is Kind.Decs)) {
+                            commit(null) // an empty number goes back to the default (or the protocol's)
                         } else {
                             val p = key.problem(t)
                             if (p != null) error = p else commit(t)
@@ -406,7 +444,10 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
         Text(key.note, style = MaterialTheme.typography.bodySmall, color = Dim)
         if (differs) {
             TextButton(onClick = { commit(null) }) {
-                Text("Use the default" + (key.defaultValue?.let { if (it.isEmpty()) "" else " ($it)" } ?: ""))
+                Text(
+                    key.protocolValue?.let { "Use the protocol's ($it)" }
+                        ?: ("Use the default" + (key.defaultValue?.let { if (it.isEmpty()) "" else " ($it)" } ?: "")),
+                )
             }
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Bad) }
@@ -420,7 +461,7 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(key.note, style = MaterialTheme.typography.bodySmall, color = Dim)
                     if (key.defaultValue == null) {
-                        ChoiceRow("engine default", selected = written == null) {
+                        ChoiceRow(key.protocolValue?.let { "protocol's ($it)" } ?: "engine default", selected = written == null) {
                             choosing = false
                             commit(null)
                         }
@@ -441,7 +482,7 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
     }
 }
 
-private fun placeholder(key: ProfileKey): String = when (val k = key.kind) {
+private fun placeholder(key: ProfileKey): String = key.protocolValue ?: when (val k = key.kind) {
     is Kind.Num -> if (k.zero) "0 or ${k.range.first}-${k.range.last}" else "${k.range.first}-${k.range.last}"
     Kind.Ips -> "1.1.1.1, 8.8.8.8"
     Kind.Ports -> "443"

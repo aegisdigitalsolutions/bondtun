@@ -127,7 +127,7 @@ object ProfileCodec {
                 continue
             }
             when (section) {
-                "general", "engine", "lines" -> {
+                "general", "engine", "lines", "bbr2", "bbr" -> {
                     val seen = mutableSetOf<String>()
                     for (i in s.body) {
                         val l = doc.lines[i]
@@ -210,7 +210,8 @@ object ProfileCodec {
         ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps
 
     /** This phone's choices that a pasted profile changes only when it sets them. */
-    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard)
+    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard) +
+        ProfileKeys.keys("BBR2").map { it.id } + ProfileKeys.keys("BBR").map { it.id }
 
     /**
      * A profile pasted from another device (the iPhone's, say) brings its
@@ -256,7 +257,7 @@ object ProfileCodec {
         "bbr2-fast-convergence", "bbr2-rttvar-compensation" -> "true"
         "reinjection" -> "off"
         "download-limit-mbps", "tun-mtu" -> "0"
-        else -> ""
+        else -> key.protocolValue ?: ""
     }
 
     /** Every setting this phone uses, with its note; advanced ones are listed as notes until you set them. */
@@ -402,12 +403,34 @@ data class EngineSettings(
     val faxeMtu: Int,
     /** Upload packets the engine may hold, waiting or sent and not yet confirmed (engine-patches.sh). */
     val holdPackets: Int,
+    /** [BBR2] / [BBR] numbers set in the profile ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
+    val ccValues: Map<String, Double>,
 ) {
     companion object {
         /** One held packet: xquic's packet record (608 bytes) and its 1.4 KB buffer, as malloc rounds them up. */
         const val BYTES_PER_HELD_PACKET = 2200
 
         fun heldPackets(megabytes: Int): Int = (megabytes.toLong() * 1_048_576 / BYTES_PER_HELD_PACKET).toInt()
+
+        /** Only the numbers set (and valid); the 8 pacing gains go to the engine one by one. */
+        fun ccValues(p: ProfileValues): Map<String, Double> {
+            val out = LinkedHashMap<String, Double>()
+            for ((section, algo) in listOf("BBR2" to "bbr2", "BBR" to "bbr")) {
+                for (key in ProfileKeys.keys(section)) {
+                    if (!p.isSet(key.id)) continue
+                    val v = p.string(key.id)
+                    if (key.problem(v) != null) continue
+                    when (key.kind) {
+                        Kind.Bool -> out["$algo.${key.name}"] = if (p.bool(key.id)) 1.0 else 0.0
+                        is Kind.Decs -> ProfileKey.split(v).forEachIndexed { i, item ->
+                            out["$algo.pacing-gain-${i + 1}"] = item.toDouble()
+                        }
+                        else -> v.toDoubleOrNull()?.let { out["$algo.${key.name}"] = it }
+                    }
+                }
+            }
+            return out
+        }
 
         private const val MAX_COPY_PORTS = 16
 
@@ -475,6 +498,7 @@ data class EngineSettings(
                     p.int(K.holdLimit)?.takeIf { it in 2..64 }
                         ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
                 ),
+                ccValues = ccValues(p),
             )
         }
     }

@@ -94,7 +94,7 @@ struct ProfileDocument {
         Self.isComment(l) ? Self.keyValue(Self.uncommented(l))?.key : nil
     }
 
-    private static let order = ["general", "engine", "lines", "rule", "location"]
+    private static let order = ["general", "engine", "lines", "bbr2", "bbr", "rule", "location"]
 
     /// Where a new [section] goes: before the first existing section that
     /// comes after it in the usual order, otherwise at the end.
@@ -250,7 +250,7 @@ enum ProfileCodec {
                 continue
             }
             switch section {
-            case "general", "engine", "lines":
+            case "general", "engine", "lines", "bbr2", "bbr":
                 var seen: Set<String> = []
                 for i in s.body {
                     let l = doc.lines[i]
@@ -353,11 +353,12 @@ enum ProfileCodec {
     /// including its Bond Tun / Faxe Tun choice.
     static let deviceKeys = [K.location, K.teamKey, K.deviceName, K.peers, K.mode, K.faxeMTU,
                              K.holdLimit, K.memoryGuard]
+        + ProfileKeys.keys(in: "BBR2").map(\.id) + ProfileKeys.keys(in: "BBR").map(\.id)
 
     /// A profile downloaded from a link keeps this phone's own parts where the
     /// download leaves them out (or empty): its [Location] lines, and the
     /// location in use, team key, device name, peers, Bond Tun / Faxe Tun,
-    /// hold-limit and memory-guard.
+    /// hold-limit, memory-guard and its [BBR2] / [BBR] numbers.
     /// Profiles kept at a link therefore never need to hold server keys.
     static func keepLocal(remote: String, local: String) -> String {
         let r = parse(remote).config
@@ -393,7 +394,7 @@ enum ProfileCodec {
         case "bbr2-fast-convergence", "bbr2-rttvar-compensation": return "true"
         case "reinjection": return "off"
         case "download-limit-mbps", "tun-mtu": return "0"
-        default: return ""
+        default: return key.protocolValue ?? ""
         }
     }
 

@@ -298,6 +298,76 @@ class ProfileTest {
     }
 
     @Test
+    fun bbrNumbersMatchTheEngineAndHaveNoPresets() {
+        // every number the engine takes (tools/engine/cc_knobs.tsv) is a key with the same range
+        // the repo's copy: CI builds this module inside the engine checkout, so look upward
+        val tsv = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+            .map { java.io.File(it, "tools/engine/cc_knobs.tsv") }.first { it.exists() }
+        var seen = 0
+        for (line in tsv.readLines()) {
+            if (line.startsWith("#") || line.isBlank()) continue
+            val f = line.split("\t")
+            if (f.size != 7) continue
+            seen++
+            val name = if (f[1].startsWith("pacing-gain-")) "pacing-gains" else f[1]
+            val key = ProfileKeys.byId["${f[0]}.$name"]
+            assertTrue("no key for ${f[0]} ${f[1]}", key != null)
+            assertNull(key!!.id, key.defaultValue) // nothing preset: unset keeps the protocol's own
+            assertTrue(key.id, key.protocolValue != null)
+            val lo = f[5].toDouble()
+            val hi = f[6].toDouble()
+            when (val k = key.kind) {
+                is Kind.Dec -> assertEquals(key.id, lo..hi, k.range)
+                is Kind.Decs -> assertEquals(key.id, 8 to (lo..hi), k.count to k.range)
+                is Kind.Num -> assertEquals(key.id, lo.toInt()..hi.toInt(), k.range)
+                Kind.Bool -> assertEquals(key.id, 0.0 to 1.0, lo to hi)
+                else -> assertTrue("${key.id}: unexpected kind", false)
+            }
+        }
+        assertEquals(83, seen)
+        assertEquals(41, ProfileKeys.keys("BBR2").size)
+        assertEquals(28, ProfileKeys.keys("BBR").size)
+    }
+
+    @Test
+    fun bbrNumbersReachTheEngineOnlyWhenSet() {
+        fun cc(text: String) = EngineSettings.from(ProfileValues.of(text), relayed = false).ccValues
+        assertEquals(emptyMap<String, Double>(), cc("[Engine]\ncongestion = bbr2\n"))
+        val set = cc("[BBR2]\nloss-threshold = 10\npacing-gains = 1.5, 0.75, 1, 1, 1.1, 1, 1, 1\n" +
+            "extra-ack-in-startup = false\n[BBR]\ncwnd-gain = 3\n")
+        assertEquals(10.0, set.getValue("bbr2.loss-threshold"), 0.0)
+        assertEquals(1.5, set.getValue("bbr2.pacing-gain-1"), 0.0)
+        assertEquals(1.0, set.getValue("bbr2.pacing-gain-8"), 0.0)
+        assertEquals(0.0, set.getValue("bbr2.extra-ack-in-startup"), 0.0)
+        assertEquals(3.0, set.getValue("bbr.cwnd-gain"), 0.0)
+        assertEquals(11, set.size)
+        assertEquals(emptyMap<String, Double>(), cc("[BBR2]\nloss-threshold = 200\n")) // out of range: not sent
+    }
+
+    @Test
+    fun bbrNumbersAreChecked() {
+        val p = ProfileCodec.parse("[BBR2]\nloss-threshold = 200\npacing-gains = 1, 2\nstartup-gain = fast\n")
+        assertEquals(listOf(2, 3, 4), p.diagnostics.filter { it.isError }.map { it.line })
+        assertNull(ProfileKey("BBR2", "x", Kind.Dec(0.1..10.0), null, "").problem("2.885"))
+    }
+
+    @Test
+    fun pastingAProfileWithoutBbrNumbersKeepsThisPhones() {
+        val local = "[BBR2]\nloss-threshold = 12\n[BBR]\ncwnd-gain = 3\n"
+        val kept = ProfileCodec.parse(ProfileCodec.pasteKeepingLocal("[Engine]\nscheduler = minrtt\n", local)).values
+        assertEquals("12", kept["bbr2.loss-threshold"])
+        assertEquals("3", kept["bbr.cwnd-gain"])
+    }
+
+    @Test
+    fun theTemplateListsTheProtocolsNumbers() {
+        val t = ProfileCodec.template()
+        assertTrue(t.contains("[BBR2]\n"))
+        assertTrue(t.contains("# loss-threshold = 2\n"))
+        assertTrue(t.contains("# pacing-gains = 1.25, 0.75, 1, 1, 1.1, 1, 1, 1\n"))
+    }
+
+    @Test
     fun modeAndSizeAreChecked() {
         val p = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\n")
         assertEquals(listOf(2, 3), p.diagnostics.filter { it.isError }.map { it.line })
@@ -335,6 +405,23 @@ class ProfileTest {
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.memory-guard",
             "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
+            "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
+            "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",
+            "bbr2.probe-up-gain", "bbr2.probe-wait-ms", "bbr2.probe-wait-random-ms", "bbr2.probe-max-rounds",
+            "bbr2.probe-random-rounds", "bbr2.probe-reno-gain", "bbr2.loss-threshold", "bbr2.loss-backoff",
+            "bbr2.headroom", "bbr2.refill-and-increase", "bbr2.min-rtt-window-ms", "bbr2.probe-rtt-every-ms",
+            "bbr2.probe-rtt-ms", "bbr2.probe-rtt-gain", "bbr2.initial-cwnd", "bbr2.min-cwnd", "bbr2.extra-ack-gain",
+            "bbr2.extra-ack-max-ms", "bbr2.extra-ack-rounds", "bbr2.extra-ack-rounds-startup",
+            "bbr2.extra-ack-in-startup", "bbr2.ack-epoch-reset", "bbr2.pacing-margin", "bbr2.max-rtt-rounds",
+            "bbr2.rtt-comp-startup", "bbr2.rtt-comp", "bbr2.rtt-comp-cwnd", "bbr2.fast-conv-rounds",
+            "bbr2.fast-conv-random-rounds", "bbr2.fast-conv-rtt", "bbr2.fast-conv-jitter-us", "bbr2.fast-conv-again",
+            "bbr.startup-gain", "bbr.startup-cwnd-gain", "bbr.slow-startup-on-loss", "bbr.startup-gain-on-loss",
+            "bbr.full-growth", "bbr.full-rounds", "bbr.drain-gain", "bbr.cwnd-gain", "bbr.pacing-gains",
+            "bbr.bw-window-rounds", "bbr.min-rtt-window-ms", "bbr.probe-rtt-every-ms", "bbr.probe-rtt-ms",
+            "bbr.probe-rtt-gain", "bbr.initial-rtt-ms", "bbr.initial-cwnd", "bbr.min-cwnd", "bbr.extra-ack-gain",
+            "bbr.extra-ack-max-ms", "bbr.extra-ack-rounds", "bbr.extra-ack-rounds-startup",
+            "bbr.extra-ack-in-startup", "bbr.ack-epoch-reset", "bbr.pacing-margin", "bbr.max-rtt-rounds",
+            "bbr.rtt-comp-startup", "bbr.rtt-comp", "bbr.rtt-comp-cwnd",
         )
         for (id in iphoneKeys) assertTrue(id, ProfileKeys.byId.containsKey(id))
         assertEquals(iphoneKeys.size + 2, ProfileKeys.all.size) // + skip-apps and share-wifi

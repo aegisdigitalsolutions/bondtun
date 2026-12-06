@@ -278,6 +278,53 @@ check(memGuard.delay(nowMB: 46.5) > 0, "climbing again: pause")
 check(memGuard.delay(nowMB: 40) == 0, "back under: read")
 check(memGuard.pauses == 3 && memGuard.peakMB == 46.5, "counts pauses and the peak: \(memGuard.pauses) \(memGuard.peakMB)")
 
+// BBR2 and BBR numbers: every number the engine takes (tools/engine/cc_knobs.tsv)
+// is a key in [BBR2] or [BBR] with the same range; the 8 pacing gains are one list.
+if let tsv = try? String(contentsOfFile: "tools/engine/cc_knobs.tsv", encoding: .utf8) {
+    var seen = 0
+    for line in tsv.split(separator: "\n") where !line.hasPrefix("#") {
+        let f = line.split(separator: "\t").map(String.init)
+        guard f.count == 7, let lo = Double(f[5]), let hi = Double(f[6]) else { continue }
+        seen += 1
+        let section = f[0] == "bbr2" ? "bbr2" : "bbr"
+        let name = f[1].hasPrefix("pacing-gain-") ? "pacing-gains" : f[1]
+        guard let key = ProfileKeys.byID["\(section).\(name)"] else {
+            check(false, "no key for the engine's \(f[0]) \(f[1])")
+            continue
+        }
+        check(key.defaultValue == nil, "\(key.id): no preset, the protocol's own when unset")
+        switch key.kind {
+        case .decimal(let r): check(r.lowerBound == lo && r.upperBound == hi, "\(key.id) range \(r)")
+        case .decimals(let n, let r): check(n == 8 && r.lowerBound == lo && r.upperBound == hi, "\(key.id) list")
+        case .int(let r, _): check(Double(r.lowerBound) == lo && Double(r.upperBound) == hi, "\(key.id) range \(r)")
+        case .bool: check(lo == 0 && hi == 1, "\(key.id) on or off")
+        default: check(false, "\(key.id): unexpected kind")
+        }
+    }
+    check(seen == 83, "the engine's 83 numbers: \(seen)")
+    check(ProfileKeys.keys(in: "BBR2").count == 41 && ProfileKeys.keys(in: "BBR").count == 28,
+          "41 BBR2 keys and 28 BBR keys")
+} else {
+    check(false, "tools/engine/cc_knobs.tsv is missing")
+}
+func ccConfig(_ text: String) -> [String: Any] {
+    ProfileCodec.parse(text).config.providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k"))
+}
+check(EngineTuning(providerConfiguration: ccConfig("")).ccValues.isEmpty, "nothing set: the protocol's numbers")
+let ccSet = EngineTuning(providerConfiguration: ccConfig(
+    "[BBR2]\nloss-threshold = 10\npacing-gains = 1.5, 0.75, 1, 1, 1.1, 1, 1, 1\nextra-ack-in-startup = false\n[BBR]\ncwnd-gain = 3\n")).ccValues
+check(ccSet["bbr2.loss-threshold"] == 10 && ccSet["bbr2.pacing-gain-1"] == 1.5 && ccSet["bbr2.pacing-gain-8"] == 1
+      && ccSet["bbr2.extra-ack-in-startup"] == 0 && ccSet["bbr.cwnd-gain"] == 3 && ccSet.count == 11,
+      "set numbers reach the tunnel: \(ccSet)")
+let badCC = ProfileCodec.parse("[BBR2]\nloss-threshold = 200\npacing-gains = 1, 2\nstartup-gain = fast\n")
+check(badCC.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3, 4], "BBR2 numbers checked: \(badCC.diagnostics)")
+check(ProfileKey(section: "BBR2", name: "x", kind: .decimal(0.1...10), defaultValue: nil, note: "").problem("2.885") == nil,
+      "decimals accepted")
+let keptCC = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                       local: "[BBR2]\nloss-threshold = 12\n[BBR]\ncwnd-gain = 3\n")).config
+check(keptCC.string("bbr2.loss-threshold") == "12" && keptCC.string("bbr.cwnd-gain") == "3",
+      "a profile from a link keeps this phone's BBR2 and BBR numbers")
+
 if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) {
     let pp = ProfileCodec.parse(published)
     check(pp.diagnostics.filter { $0.isError }.isEmpty, "published profile is clean: \(pp.diagnostics)")

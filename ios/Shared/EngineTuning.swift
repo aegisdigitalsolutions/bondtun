@@ -47,6 +47,8 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// buffer, as malloc rounds them up.
     static let bytesPerHeldPacket = 2200
     static func heldPackets(megabytes: Int) -> Int { megabytes * 1_048_576 / bytesPerHeldPacket }
+    /// BBR2 / BBR numbers from the profile ("bbr2.loss-threshold" = 10); unset ones keep the protocol's.
+    var ccValues: [String: Double] = [:]
 
     private enum Key {
         static let ipv6 = "tune.ipv6", reconnect = "tune.reconnectInterval", log = "tune.logLevel"
@@ -59,6 +61,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         static let uploadQueue = "tune.uploadQueue", fairQueue = "tune.fairQueueBytes"
         static let faxeMTU = "tune.faxeMTU"
         static let holdLimit = "tune.holdLimitMB", memoryGuard = "tune.memoryGuardMB"
+        static let ccNumbers = "tune.ccNumbers"
     }
 
     init() {}
@@ -93,6 +96,12 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         faxeMTU = int(Key.faxeMTU, 1280...9000)
         holdLimitMB = int(Key.holdLimit, 2...64)
         memoryGuardMB = int(Key.memoryGuard, 0...48).flatMap { $0 == 0 || $0 >= 16 ? $0 : nil }
+        if let cc = d?[Key.ccNumbers] as? [String: NSNumber] {
+            for (k, n) in cc where (k.hasPrefix("bbr2.") || k.hasPrefix("bbr.")) && !ReorderSettings.isBool(n) {
+                let v = n.doubleValue
+                if v.isFinite { ccValues[k] = v }
+            }
+        }
     }
 
     func merged(into d: inout [String: Any]) {
@@ -115,5 +124,6 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         if let faxeMTU { d[Key.faxeMTU] = NSNumber(value: faxeMTU) }
         if let holdLimitMB { d[Key.holdLimit] = NSNumber(value: holdLimitMB) }
         if let memoryGuardMB { d[Key.memoryGuard] = NSNumber(value: memoryGuardMB) }
+        if !ccValues.isEmpty { d[Key.ccNumbers] = ccValues.mapValues { NSNumber(value: $0) } }
     }
 }
