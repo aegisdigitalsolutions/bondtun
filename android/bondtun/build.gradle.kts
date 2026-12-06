@@ -49,6 +49,9 @@ android {
             signingConfig = signingConfigs.getByName("bondtun")
         }
     }
+    // AGP 9 makes unit tests only for the tested build type (debug unless
+    // set). CI builds release only, so the profile tests run on release too.
+    testBuildType = "release"
 
     buildFeatures {
         compose = true
