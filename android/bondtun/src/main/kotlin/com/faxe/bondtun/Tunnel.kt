@@ -145,6 +145,7 @@ object Tunnel {
 
     fun disconnect() {
         applyJob?.cancel()
+        TestMode.clear()
         messageState.value = null
         appliedState.value = null
         manager.disconnect()
@@ -170,6 +171,7 @@ object Tunnel {
     }
 
     private suspend fun start() {
+        TestMode.clear() // a connect starts from the profile
         val before = ConfigStore.config.value
         val exit = before.currentExit
         if (exit == null) {

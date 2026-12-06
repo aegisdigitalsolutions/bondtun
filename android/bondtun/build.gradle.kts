@@ -75,6 +75,8 @@ android {
 
 dependencies {
     implementation(project(":sdk-core"))
+    // test mode hands tried numbers straight to the engine (NativeBridge)
+    implementation(project(":sdk-native"))
     implementation(project(":sdk-network"))
     // the line-sharing lender (Go, gomobile), built by CI into libs/
     implementation(files("libs/bondtun-mobile.aar"))
