@@ -33,10 +33,12 @@ jobs:
 
       # Faxe Tun's packet helpers (MSS clamp, IPv4 splitting), tested on their
       # own before they go into the engine.
-      - name: Engine packet tests (tools/engine/faxe_packets_test.c)
+      - name: Engine tests (tools/engine/*_test.c)
         run: |
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/faxe_test" tools/engine/faxe_packets_test.c
           "$RUNNER_TEMP/faxe_test"
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/cc_knobs_test" tools/engine/cc_knobs_test.c
+          "$RUNNER_TEMP/cc_knobs_test"
 
       - name: Apply Bondtun's engine changes (tools/engine-patches.sh)
         run: tools/engine-patches.sh engine/mqvpn

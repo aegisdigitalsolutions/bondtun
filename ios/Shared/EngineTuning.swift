@@ -47,6 +47,8 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// buffer, as malloc rounds them up.
     static let bytesPerHeldPacket = 2200
     static func heldPackets(megabytes: Int) -> Int { megabytes * 1_048_576 / bytesPerHeldPacket }
+    /// BBR2 / BBR numbers from the profile ("bbr2.loss-threshold" = 10); unset ones keep the protocol's.
+    var ccValues: [String: Double] = [:]
 
     private enum Key {
         static let ipv6 = "tune.ipv6", reconnect = "tune.reconnectInterval", log = "tune.logLevel"

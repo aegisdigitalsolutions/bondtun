@@ -278,4 +278,100 @@ patch("src/mqvpn_conn_settings.c",
       "    out->sndq_packets_used_max =\n"
       "        mqvpn_bondtun_hold_packets ? mqvpn_bondtun_hold_packets : XQC_SNDQ_MAX_PKTS;\n",
       "hold limit: the connection's send queue")
+
+# 5. BBR2 and BBR numbers as settings (profile sections [BBR2] and [BBR]).
+# xquic keeps each algorithm's numbers as file constants. They become plain
+# variables, starting at the same values, plus a setter by name; the list is
+# tools/engine/cc_knobs.tsv and the setter tools/engine/cc_knobs.c. The phone
+# resets them and sets the profile's before each connection. These are the
+# phone's own: they shape what the phone sends (uploads).
+import re
+
+def knob_rows(algo):
+    rows = []
+    for line in open(f"{TOOLS}/engine/cc_knobs.tsv"):
+        if not line.strip() or line.startswith("#"):
+            continue
+        a, key, var, typ, scale, lo, hi = line.rstrip("\n").split("\t")
+        if a == algo:
+            rows.append(f'    {{"{key}", &{var}, \'{typ}\', {scale}, {lo}, {hi}, 0}}, \\\n')
+    return "".join(rows)
+
+def unconst(rel, pattern, repl, expected, what):
+    path = f"{E}/{rel}"
+    s = open(path).read()
+    s2, n = re.subn(pattern, repl, s, flags=re.M)
+    if n != expected:
+        print(f"::error::engine-patches: {what}: {n} constants found in {rel}, expected {expected}")
+        sys.exit(1)
+    open(path, "w").write(s2)
+    print(f"engine-patches: {what} ({n})")
+
+def append(rel, text, what):
+    path = f"{E}/{rel}"
+    with open(path, "a") as f:
+        f.write(text)
+    print(f"engine-patches: {what}")
+
+KNOBS_C = open(f"{TOOLS}/engine/cc_knobs.c").read()
+BBR2 = "third_party/xquic/src/congestion_control/xqc_bbr2.c"
+BBR = "third_party/xquic/src/congestion_control/xqc_bbr.c"
+
+unconst(BBR2, r"^static const (float|bool|uint8_t|uint32_t|uint64_t|int) (xqc_bbr2_\w+)",
+        r"static \1 \2", 42, "BBR2's numbers become variables")
+patch(BBR2,
+      "static float xqc_bbr2_pacing_rate_margin_percent = 0.01;\n",
+      "static float xqc_bbr2_pacing_rate_margin_percent = 0.01;\n"
+      "/* Bondtun: packets sent before the first answer (was a literal 32). */\n"
+      "static uint32_t xqc_bbr2_initial_window_pkts = 32;\n",
+      "BBR2's first window as a number")
+patch(BBR2,
+      "    bbr2->initial_congestion_window = 32 * XQC_BBR2_MAX_DATAGRAM_SIZE; \n",
+      "    bbr2->initial_congestion_window =\n"
+      "        xqc_bbr2_initial_window_pkts * XQC_BBR2_MAX_DATAGRAM_SIZE;\n",
+      "BBR2's first window from that number")
+append(BBR2, "\n#define BT_FN(n) xqc_bondtun_bbr2_##n\n#define BT_KNOB_LIST \\\n" + knob_rows("bbr2")
+       + "\n" + KNOBS_C + "\n#undef BT_FN\n#undef BT_KNOB_LIST\n", "BBR2's numbers as settings")
+
+unconst(BBR, r"^(?:static )?const (float|bool|uint32_t|uint64_t) (xqc_bbr2?_\w+)",
+        r"\1 \2", 36, "BBR's numbers become variables")
+patch(BBR,
+      "#define XQC_BBR_INITIAL_WINDOW                                           \\\n"
+      "    xqc_min(10 * XQC_BBR_MAX_DATAGRAMSIZE,                               \\\n"
+      "            xqc_max(2 * XQC_BBR_MAX_DATAGRAMSIZE,                        \\\n"
+      "                    XQC_BBR_INITIAL_WINDOW_MIN_BYTES))\n",
+      "/* Bondtun: as a number of packets, 10 (the same at xquic's packet size). */\n"
+      "uint32_t xqc_bbr_initial_window_pkts = 10;\n"
+      "#define XQC_BBR_INITIAL_WINDOW (xqc_bbr_initial_window_pkts * XQC_BBR_MAX_DATAGRAMSIZE)\n",
+      "BBR's first window as a number")
+append(BBR, "\n#define BT_FN(n) xqc_bondtun_bbr_##n\n#define BT_KNOB_LIST \\\n" + knob_rows("bbr")
+       + "\n" + KNOBS_C + "\n#undef BT_FN\n#undef BT_KNOB_LIST\n", "BBR's numbers as settings")
+
+patch("src/mqvpn_conn_settings.c",
+      "void mqvpn_bondtun_set_hold_limit(uint32_t packets);\n",
+      "void mqvpn_bondtun_set_hold_limit(uint32_t packets);\n"
+      "/* BBR2 and BBR numbers (tools/engine/cc_knobs.tsv), kept in xquic. */\n"
+      "int xqc_bondtun_bbr2_set(const char *name, double value);\n"
+      "void xqc_bondtun_bbr2_reset(void);\n"
+      "int xqc_bondtun_bbr_set(const char *name, double value);\n"
+      "void xqc_bondtun_bbr_reset(void);\n"
+      "int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);\n"
+      "void mqvpn_bondtun_reset_cc_values(void);\n"
+      "\n"
+      "/* 0: set. -1: no such number. -2: outside its range. */\n"
+      "int\n"
+      "mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value)\n"
+      "{\n"
+      "    if (algo && strcmp(algo, \"bbr2\") == 0) return xqc_bondtun_bbr2_set(name, value);\n"
+      "    if (algo && strcmp(algo, \"bbr\") == 0) return xqc_bondtun_bbr_set(name, value);\n"
+      "    return -1;\n"
+      "}\n"
+      "\n"
+      "void\n"
+      "mqvpn_bondtun_reset_cc_values(void)\n"
+      "{\n"
+      "    xqc_bondtun_bbr2_reset();\n"
+      "    xqc_bondtun_bbr_reset();\n"
+      "}\n",
+      "BBR2 and BBR numbers: the engine's setter")
 PY

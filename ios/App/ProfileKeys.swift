@@ -20,6 +20,10 @@ struct ProfileKey: Identifiable {
         case copyPorts
         /// Any text.
         case text
+        /// A number with decimals in the range.
+        case decimal(ClosedRange<Double>)
+        /// `count` comma-separated numbers with decimals, each in the range.
+        case decimals(count: Int, ClosedRange<Double>)
     }
 
     let section: String
@@ -67,6 +71,8 @@ struct ProfileKey: Identifiable {
             }
             return items.count > 16 ? "\(name): at most 16 ports" : nil
         case .names, .text:
+            return nil
+        case .decimal, .decimals:
             return nil
         }
     }

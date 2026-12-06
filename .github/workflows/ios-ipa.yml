@@ -61,7 +61,8 @@ jobs:
           path: |
             engine/mqvpn/third_party/xquic/third_party/boringssl/build-ios
             engine/mqvpn/third_party/xquic/build-ios
-          key: engine-ios-${{ env.MQVPN_REF }}-v1
+          # xquic itself is patched now (BBR2/BBR numbers), so the patches are in the key.
+          key: engine-ios-${{ env.MQVPN_REF }}-v1-${{ hashFiles('tools/engine-patches.sh', 'tools/engine/**') }}
 
       - name: Build the engine for iOS (libmqvpn + xquic + lwIP + BoringSSL)
         run: |
