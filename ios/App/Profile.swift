@@ -351,11 +351,13 @@ enum ProfileCodec {
 
     /// Settings that belong to this phone rather than to a shared profile,
     /// including its Bond Tun / Faxe Tun choice.
-    static let deviceKeys = [K.location, K.teamKey, K.deviceName, K.peers, K.mode, K.faxeMTU]
+    static let deviceKeys = [K.location, K.teamKey, K.deviceName, K.peers, K.mode, K.faxeMTU,
+                             K.holdLimit, K.memoryGuard]
 
     /// A profile downloaded from a link keeps this phone's own parts where the
     /// download leaves them out (or empty): its [Location] lines, and the
-    /// location in use, team key, device name, peers and Bond Tun / Faxe Tun.
+    /// location in use, team key, device name, peers, Bond Tun / Faxe Tun,
+    /// hold-limit and memory-guard.
     /// Profiles kept at a link therefore never need to hold server keys.
     static func keepLocal(remote: String, local: String) -> String {
         let r = parse(remote).config
