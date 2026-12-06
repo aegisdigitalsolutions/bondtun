@@ -249,6 +249,10 @@ let keptFaxe = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nsche
 check(keptFaxe.string(K.mode) == "faxe-tun" && keptFaxe.string(K.faxeMTU) == "3000",
       "a profile from a link that leaves Faxe Tun out keeps this phone's")
 check(keptFaxe.string(K.scheduler) == "minrtt", "the link's other settings still apply")
+let keptHold = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                         local: "[Engine]\nhold-limit = 8\nmemory-guard = 0\n")).config
+check(keptHold.string(K.holdLimit) == "8" && keptHold.string(K.memoryGuard) == "0",
+      "a profile from a link that leaves hold-limit and memory-guard out keeps this phone's")
 
 // Hold limit and memory guard: the iPhone holds 16 MB of upload packets by
 // default (stock ~35 MB with a 50 MB ceiling) and guards at 44 MB.

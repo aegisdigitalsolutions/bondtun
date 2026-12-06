@@ -123,6 +123,10 @@ struct BondtunExtras: Codable, Equatable {
     var directRoutes: Int = 0
     var blockedPackets: UInt64 = 0
     var resolveNote: String?
+    /// The tunnel's memory now and at most (MB), and the memory guard's waits.
+    var memoryMB: Double?
+    var memoryPeakMB: Double?
+    var guardPauses: Int?
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the

@@ -36,6 +36,7 @@ final class SnapshotCache {
     var blockedPackets: (() -> UInt64)?
     var directRoutes = 0
     var resolveNote: String?
+    var memory: MemoryBrake?
 
     init(engine: MqvpnEngine, binder: PathBinder) {
         self.engine = engine
@@ -114,6 +115,11 @@ final class SnapshotCache {
         extras.directRoutes = directRoutes
         extras.blockedPackets = blockedPackets?() ?? 0
         extras.resolveNote = resolveNote
+        if let memory, memory.refresh() != nil {
+            extras.memoryMB = memory.nowMB
+            extras.memoryPeakMB = memory.peakMB
+            extras.guardPauses = memory.pauses
+        }
         let snap = TunnelSnapshot(timestamp: now, clientState: Int32(state.rawValue),
                                   connectedSince: connectedSince, paths: paths,
                                   seq: seq, reorderConfigured: engine.reorderConfigured,

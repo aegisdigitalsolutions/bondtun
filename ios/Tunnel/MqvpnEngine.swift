@@ -307,6 +307,12 @@ final class MqvpnEngine: NSObject {
         if let mtu = tuning.tunMTU { mqvpn_config_set_tun_mtu(cfg, Int32(mtu)) }
         // Upload queue sizes (engine-patches.sh): 0 keeps the built-in values.
         mqvpn_bondtun_set_upload_queue(UInt32(tuning.uploadQueuePackets ?? 0), tuning.fairQueueBytes ?? 0)
+        // Hold limit (engine-patches.sh): the engine's own hold is about 35 MB
+        // of a tunnel iOS ends at 50.
+        let holdMB = tuning.holdLimitMB ?? EngineTuning.iPhoneHoldLimitMB
+        let held = EngineTuning.heldPackets(megabytes: holdMB)
+        mqvpn_bondtun_set_hold_limit(UInt32(held))
+        log.notice("[bondtun] hold limit \(holdMB, privacy: .public) MB (\(held, privacy: .public) packets)")
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
         // on, at most what iOS takes; set on every connect, so Bond Tun resets it.
         let faxe = hybridOK ? min(tuning.faxeMTU ?? 0, EngineTuning.iPhoneFaxeMTU) : 0

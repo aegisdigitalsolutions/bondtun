@@ -40,6 +40,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Profile ipv6: use the server's IPv6 address (off: IPv6 stays blocked inside the tunnel).
     private var allowIPv6 = false
     private var blockFilter = BlockFilter([])
+    /// Profile memory-guard; tick-thread-confined after start.
+    private var memoryBrake = MemoryBrake(guardMB: 0)
 
     // Written once before the continuation closure runs; read by every
     // applySettings (reconnects included). Independent of the publish gate.
@@ -99,6 +101,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             : "Couldn't look up: " + unresolved.prefix(4).joined(separator: ", ")
         let directCount = direct.count
         let filter = blockFilter
+        memoryBrake = MemoryBrake(guardMB: tuning.memoryGuardMB ?? EngineTuning.iPhoneMemoryGuardMB)
+        let brake = memoryBrake
         return try await withCheckedThrowingContinuation { cont in
             // (1) Terminal check + continuation registration, one critical
             // section (D8): a stopRequested that already ran turned the
@@ -127,6 +131,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             snapshot.directRoutes = directCount
             snapshot.resolveNote = resolveNote
             snapshot.blockedPackets = { filter.dropped }
+            snapshot.memory = brake
 
             engine.onTunOutput = { [weak self] data in
                 // NEPacketTunnelFlow requires a protocol family per packet;
@@ -315,7 +320,18 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 // Bondtun "Block" rules: dropped here, before the engine.
                 let kept = self?.blockFilter.keep(packets) ?? packets
                 engine.feedTunPackets(kept) { [weak engine = engine] in
-                    if let engine { self?.readLoop(engine) }
+                    guard let engine, let self else { return }
+                    // Memory guard: at the guard and climbing, the next read
+                    // waits while what is held drains.
+                    let wait = self.memoryBrake.nextWait()
+                    if wait > 0 {
+                        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + wait) {
+                            [weak self, weak engine] in
+                            if let self, let engine { self.readLoop(engine) }
+                        }
+                    } else {
+                        self.readLoop(engine)
+                    }
                 }
             }
         }

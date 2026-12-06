@@ -37,5 +37,8 @@ void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);
 // Faxe Tun (tools/engine-patches.sh): the tunnel's size while the TCP lane is
 // on, for the next connection; 0 is Bond Tun.
 void mqvpn_bondtun_set_faxe_mtu(int mtu);
+// Hold limit (tools/engine-patches.sh): the most upload packets the next
+// connection holds, waiting or sent and not yet confirmed; 0 keeps stock.
+void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 
 #endif

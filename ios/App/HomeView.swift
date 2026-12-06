@@ -213,6 +213,11 @@ private struct LiveFooter: View {
         if let x, x.directRoutes > 0 { parts.append("\(x.directRoutes) direct routes") }
         if let x, x.blockedPackets > 0 { parts.append("\(x.blockedPackets) packets blocked") }
         if let note = x?.resolveNote { parts.append(note) }
+        if let mb = x?.memoryMB {
+            let peak = x?.memoryPeakMB ?? mb
+            parts.append(String(format: peak >= mb + 1 ? "memory %.0f MB (peak %.0f)" : "memory %.0f MB", mb, peak))
+        }
+        if let n = x?.guardPauses, n > 0 { parts.append("guard waits \(n)") }
         return Text(parts.joined(separator: " · "))
     }
 }
