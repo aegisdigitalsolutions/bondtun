@@ -210,7 +210,7 @@ object ProfileCodec {
         ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps
 
     /** This phone's choices that a pasted profile changes only when it sets them. */
-    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU)
+    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard)
 
     /**
      * A profile pasted from another device (the iPhone's, say) brings its
@@ -400,8 +400,15 @@ data class EngineSettings(
     val cellularBackup: Boolean,
     /** Faxe Tun's tunnel size; 0: Bond Tun. */
     val faxeMtu: Int,
+    /** Upload packets the engine may hold, waiting or sent and not yet confirmed (engine-patches.sh). */
+    val holdPackets: Int,
 ) {
     companion object {
+        /** One held packet: xquic's packet record (608 bytes) and its 1.4 KB buffer, as malloc rounds them up. */
+        const val BYTES_PER_HELD_PACKET = 2200
+
+        fun heldPackets(megabytes: Int): Int = (megabytes.toLong() * 1_048_576 / BYTES_PER_HELD_PACKET).toInt()
+
         private const val MAX_COPY_PORTS = 16
 
         /** [relayed]: a country location reached through your server (the TCP lane stays off there). */
@@ -464,6 +471,10 @@ data class EngineSettings(
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",
                 faxeMtu = if (faxe) p.int(K.faxeMTU)?.takeIf { it in 1280..9000 } ?: 9000 else 0,
+                holdPackets = heldPackets(
+                    p.int(K.holdLimit)?.takeIf { it in 2..64 }
+                        ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
+                ),
             )
         }
     }

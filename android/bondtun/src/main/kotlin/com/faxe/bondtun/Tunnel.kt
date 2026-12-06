@@ -185,7 +185,8 @@ object Tunnel {
                 "${if (cfg.faxeMtu > 0) "Faxe Tun ${cfg.faxeMtu}" else "Bond Tun"}, " +
                 "Wi-Fi ${profile.string(K.wifi)}, cellular ${profile.string(K.cellular)}, " +
                 "scheduler ${profile.string(K.scheduler)}, path-mtu ${profile.string(K.pathMTU)}, " +
-                "TCP lane ${if (cfg.hybridEnabled) "on" else "off"}, ${profile.skipApps.size} apps skip",
+                "TCP lane ${if (cfg.hybridEnabled) "on" else "off"}, hold-limit ${profile.string(K.holdLimit)} MB, " +
+                "${profile.skipApps.size} apps skip",
         )
         try {
             manager.connect(cfg, BondtunVpnService::class.java)

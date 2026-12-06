@@ -275,6 +275,29 @@ class ProfileTest {
     }
 
     @Test
+    fun holdLimitIsThePhonesOwnAndSetsHeldPackets() {
+        fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
+        assertEquals("35", ProfileKeys.byId.getValue(K.holdLimit).defaultValue) // about the engine's own 16384
+        assertEquals(16681, engine("").holdPackets) // 35 MB at 2200 bytes a held packet
+        assertEquals(3813, engine("hold-limit = 8").holdPackets)
+        assertEquals(16681, engine("hold-limit = 1").holdPackets) // out of range: the default
+        assertEquals(listOf(2), ProfileCodec.parse("[Engine]\nhold-limit = 1\n").diagnostics.filter { it.isError }.map { it.line })
+    }
+
+    @Test
+    fun memoryGuardIsTheIPhonesOnly() {
+        assertFalse(ProfileKeys.byId.getValue(K.memoryGuard).onThisPhone)
+    }
+
+    @Test
+    fun pastingAProfileWithoutHoldLimitKeepsThisPhones() {
+        val local = "[Engine]\nhold-limit = 20\nmemory-guard = 40\n"
+        val kept = ProfileCodec.parse(ProfileCodec.pasteKeepingLocal("[Engine]\nscheduler = minrtt\n", local)).values
+        assertEquals("20", kept[K.holdLimit])
+        assertEquals("40", kept[K.memoryGuard])
+    }
+
+    @Test
     fun modeAndSizeAreChecked() {
         val p = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\n")
         assertEquals(listOf(2, 3), p.diagnostics.filter { it.isError }.map { it.line })
@@ -309,7 +332,7 @@ class ProfileTest {
             "engine.reorder-profile", "engine.reorder-max-wait-ms", "engine.tcp-lane", "engine.tcp-lane-mode",
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
             "engine.download-limit-mbps", "engine.multipath", "engine.path-mtu", "engine.pmtud", "engine.tun-mtu",
-            "engine.upload-queue", "engine.upload-fair-queue-kb",
+            "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.memory-guard",
             "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
         )
