@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Bondtun's changes to the pinned engine source (engine.lock). CI runs this
-# right after checking the engine out, before building it for the phones; the
-# server keeps the stock engine. Each change stops the build if the source no
-# longer looks as expected, so a new engine pin can't drop one silently.
+# right after checking the engine out, before building it for the phones, and
+# tools/server-engine.sh before building the server. Nothing here changes how
+# a server sends until /etc/mqvpn/bondtun.conf says so (section 7). Each change
+# stops the build if the source no longer looks as expected, so a new engine
+# pin can't drop one silently.
 #   tools/engine-patches.sh [engine dir, default engine/mqvpn]
 set -euo pipefail
 E=${1:-engine/mqvpn}
@@ -28,15 +30,21 @@ def patch(rel, old, new, what):
 # is 256, tuned for 50+20 Mbit/s links. On a 2-4 Mbit/s phone uplink that is
 # over a second of shared queue, so call audio waited behind uploads (robot
 # voice) and upload ping reached 3.6 s. At 32 the shared part drains in about
-# 150 ms at 2.3 Mbit/s and 10 ms at 30 Mbit/s.
+# 150 ms at 2.3 Mbit/s and 10 ms at 30 Mbit/s. That is the phones' own: a
+# server's sending (downloads, many lines' worth) keeps the engine's 256 unless
+# bondtun.conf [Send] queue says otherwise (section 7).
 patch("src/mqvpn_conn_settings.h",
-      "#  define MQVPN_DGRAM_UNSENT_PACKETS 256\n",
-      "#  define MQVPN_DGRAM_UNSENT_PACKETS 32\n",
-      "shared datagram queue 256 -> 32 packets")
+      "#  define MQVPN_DGRAM_UNSENT_PACKETS 256\n#endif\n",
+      "#  define MQVPN_DGRAM_UNSENT_PACKETS 256\n#endif\n"
+      "/* Bondtun (tools/engine-patches.sh 1): a phone's own, for its uplink; a\n"
+      " * server keeps the engine's above. */\n"
+      "#define MQVPN_BONDTUN_CLIENT_DGRAM_UNSENT_PACKETS 32\n",
+      "shared datagram queue: 32 packets on a phone")
 
 # 2. Both queue sizes as settings (profile keys upload-queue and
-# upload-fair-queue-kb): the app sets them before connecting; 0 keeps the
-# built-in value, so the S26 (which never calls this) gets the one above.
+# upload-fair-queue-kb; a server's bondtun.conf [Send] queue and
+# fair-queue-kb): set before connecting, or before the server starts; 0 keeps
+# the built-in value (section 1 for the shared queue).
 patch("src/mqvpn_conn_settings.c",
       "#define XQC_SNDQ_MAX_PKTS 16384\n",
       "#define XQC_SNDQ_MAX_PKTS 16384\n"
@@ -57,7 +65,9 @@ patch("src/mqvpn_conn_settings.c",
 patch("src/mqvpn_conn_settings.c",
       "    out->max_dgram_unsent_packets = MQVPN_DGRAM_UNSENT_PACKETS;\n",
       "    out->max_dgram_unsent_packets =\n"
-      "        mqvpn_bondtun_dgram_unsent ? mqvpn_bondtun_dgram_unsent : MQVPN_DGRAM_UNSENT_PACKETS;\n",
+      "        mqvpn_bondtun_dgram_unsent ? mqvpn_bondtun_dgram_unsent\n"
+      "        : in->is_server            ? MQVPN_DGRAM_UNSENT_PACKETS\n"
+      "                                   : MQVPN_BONDTUN_CLIENT_DGRAM_UNSENT_PACKETS;\n",
       "shared queue reads the runtime size")
 patch("src/mqvpn_client.c",
       '#include "dgram_fq.h"\n',
@@ -70,6 +80,17 @@ patch("src/mqvpn_client.c",
       "        mqvpn_bondtun_dgram_fq_bytes ? mqvpn_bondtun_dgram_fq_bytes : MQVPN_DGRAM_FQ_MAX_BYTES,\n"
       "        MQVPN_DGRAM_FQ_QUANTUM);\n",
       "fair queue reads the runtime size")
+patch("src/mqvpn_server.c",
+      '#include "dgram_fq.h"\n',
+      '#include "dgram_fq.h"\n'
+      "extern size_t mqvpn_bondtun_dgram_fq_bytes; /* Bondtun: mqvpn_conn_settings.c */\n",
+      "server fair queue sees the runtime size")
+patch("src/mqvpn_server.c",
+      "            mqvpn_dgram_fq_new(MQVPN_DGRAM_FQ_MAX_BYTES, MQVPN_DGRAM_FQ_QUANTUM);\n",
+      "            mqvpn_dgram_fq_new(mqvpn_bondtun_dgram_fq_bytes ? mqvpn_bondtun_dgram_fq_bytes\n"
+      "                                                            : MQVPN_DGRAM_FQ_MAX_BYTES,\n"
+      "                               MQVPN_DGRAM_FQ_QUANTUM);\n",
+      "server fair queue reads the runtime size")
 
 # 3. Faxe Tun (profile: mode = faxe-tun, faxe-mtu). Stock, the phone's tunnel
 # is as small as one QUIC DATAGRAM (about 1174 bytes at path-mtu 1280), so
@@ -479,4 +500,49 @@ patch("src/mqvpn_conn_settings.c",
       "    xqc_bondtun_gov_forget(); /* a new connection starts with nothing confirmed */\n"
       "    out->sndq_packets_used_max =\n",
       "upload budget: a new connection starts fresh")
+
+# 7. The server's own sending (Linux server only), from /etc/mqvpn/bondtun.conf
+# (BONDTUN_CONF overrides the path; tools/engine/server_tuning.c): the same
+# [BBR2] and [BBR] numbers as a phone's profile, for the congestion control in
+# server.conf, and [Send] for the budget (limit, follow-%), the queues and the
+# hold limit on everything the server sends. Read once at start, before the
+# server builds its connection settings (mqvpn_server_new); without the file,
+# or for what it leaves out, everything stays the engine's own.
+LINUX = "src/platform/linux/platform_linux.c"
+patch(LINUX,
+      "int\nlinux_platform_run_server(const mqvpn_server_cfg_t *cfg)\n{\n",
+      "/* Bondtun: the server's own sending (tools/engine/server_tuning.c). */\n"
+      "int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);\n"
+      "void mqvpn_bondtun_set_upload_limits(uint64_t limit_bps, uint32_t follow_percent,\n"
+      "                                     uint32_t follow_window_ms, uint64_t follow_start_bps,\n"
+      "                                     uint32_t burst_bytes);\n"
+      "void mqvpn_bondtun_set_upload_queue(uint32_t packets, size_t fair_queue_bytes);\n"
+      "void mqvpn_bondtun_set_hold_limit(uint32_t packets);\n"
+      "static void\n"
+      "bondtun_log(const char *msg)\n"
+      "{\n"
+      "    LOG_INF(\"%s\", msg);\n"
+      "}\n"
+      "#define BT_SET_CC mqvpn_bondtun_set_cc_value\n"
+      "#define BT_SET_LIMITS mqvpn_bondtun_set_upload_limits\n"
+      "#define BT_SET_QUEUE mqvpn_bondtun_set_upload_queue\n"
+      "#define BT_SET_HOLD mqvpn_bondtun_set_hold_limit\n"
+      "#define BT_LOG bondtun_log\n"
+      + open(f"{TOOLS}/engine/server_tuning.c").read() +
+      "\nint\nlinux_platform_run_server(const mqvpn_server_cfg_t *cfg)\n{\n",
+      "server tuning: the file's reader")
+patch(LINUX,
+      "    /* Create server */\n"
+      "    sp.server = mqvpn_server_new(lib_cfg, &cbs, &sp);\n",
+      "    /* Bondtun: the server's own sending, from bondtun.conf, before the\n"
+      "     * server builds its connection settings */\n"
+      "    {\n"
+      "        const char *bt = getenv(\"BONDTUN_CONF\");\n"
+      "        if (bondtun_server_tuning(bt && *bt ? bt : \"/etc/mqvpn/bondtun.conf\") < 0)\n"
+      "            LOG_INF(\"bondtun.conf: none, so the engine's own numbers\");\n"
+      "    }\n"
+      "\n"
+      "    /* Create server */\n"
+      "    sp.server = mqvpn_server_new(lib_cfg, &cbs, &sp);\n",
+      "server tuning: read before the server is made")
 PY
