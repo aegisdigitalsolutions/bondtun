@@ -11,6 +11,7 @@ line sharing between your own devices.
 | Android app for the S26 (bonds its own lines, skip-the-VPN apps, lends its lines) | `android/bondtun` |
 | Line lender used by the Android app (Go, gomobile) | `core/lender.go`, `mobile/` |
 | Exit server setup (also adds new locations) | `tools/exit-server.sh` |
+| The server on Bondtun's engine, and its own sending | `tools/server-engine.sh`, `/etc/mqvpn/bondtun.conf` |
 | Engine version | `engine.lock` |
 
 ## Server (once, and for every new location)
@@ -18,6 +19,22 @@ line sharing between your own devices.
     curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/exit-server.sh | sh
 
 It prints an `mqvpn://` link: in the app, Location → Paste server link.
+
+### The server on Bondtun's engine
+`exit-server.sh` installs the stock mqvpn release. This builds the same pinned
+engine the phones run, with Bondtun's changes, and swaps it in (keys, users,
+`server.conf` and the link stay as they are; the old engine is kept):
+
+    curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/server-engine.sh | bash
+
+Back to the engine it had: `... | bash -s -- --rollback`. Run it again after an
+engine change. It adds `/etc/mqvpn/bondtun.conf`, the server's own sending
+(your downloads): every `[BBR2]` / `[BBR]` number with the engine's own value,
+and `[Send]` (limit, follow-%, queues, hold limit), all commented out, so as
+written it changes nothing. Take the `#` off a line, set it, and
+`systemctl reset-failed mqvpn-server; systemctl restart mqvpn-server` (systemd
+refuses a 4th start within a minute without the reset); the log lists what it
+took (`journalctl -u mqvpn-server --no-pager | grep bondtun.conf`).
 
 ## Devices
 - iPhone / iPad: install from TestFlight, paste the link, Lines → Make a new team key.
