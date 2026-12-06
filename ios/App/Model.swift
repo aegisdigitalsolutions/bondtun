@@ -485,6 +485,8 @@ struct AppConfig: Codable, Equatable {
         t.tunMTU = int(K.tunMTU)
         t.uploadQueuePackets = int(K.uploadQueue)
         t.fairQueueBytes = int(K.fairQueueKB).map { $0 * 1024 }
+        t.holdLimitMB = int(K.holdLimit)
+        t.memoryGuardMB = int(K.memoryGuard)
         if faxe {
             let size = int(K.faxeMTU).flatMap { (1280...9000).contains($0) ? $0 : nil } ?? EngineTuning.iPhoneFaxeMTU
             t.faxeMTU = min(size, EngineTuning.iPhoneFaxeMTU)

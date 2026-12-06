@@ -249,6 +249,34 @@ let keptFaxe = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nsche
 check(keptFaxe.string(K.mode) == "faxe-tun" && keptFaxe.string(K.faxeMTU) == "3000",
       "a profile from a link that leaves Faxe Tun out keeps this phone's")
 check(keptFaxe.string(K.scheduler) == "minrtt", "the link's other settings still apply")
+let keptHold = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                         local: "[Engine]\nhold-limit = 8\nmemory-guard = 0\n")).config
+check(keptHold.string(K.holdLimit) == "8" && keptHold.string(K.memoryGuard) == "0",
+      "a profile from a link that leaves hold-limit and memory-guard out keeps this phone's")
+
+// Hold limit and memory guard: the iPhone holds 16 MB of upload packets by
+// default (stock ~35 MB with a 50 MB ceiling) and guards at 44 MB.
+let holdDefault = EngineTuning(providerConfiguration: tunnelConfig(""))
+check(holdDefault.holdLimitMB == 16, "hold-limit 16 MB on the iPhone: \(String(describing: holdDefault.holdLimitMB))")
+check(holdDefault.memoryGuardMB == 44, "memory-guard 44 MB: \(String(describing: holdDefault.memoryGuardMB))")
+check(EngineTuning.heldPackets(megabytes: 16) == 7626, "16 MB holds 7626 packets: \(EngineTuning.heldPackets(megabytes: 16))")
+let holdSet = EngineTuning(providerConfiguration: tunnelConfig("hold-limit = 8\nmemory-guard = 0"))
+check(holdSet.holdLimitMB == 8 && holdSet.memoryGuardMB == 0, "hold-limit 8, memory-guard off")
+let badHold = ProfileCodec.parse("[Engine]\nhold-limit = 1\nmemory-guard = 60\n")
+check(badHold.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3], "hold-limit and memory-guard checked: \(badHold.diagnostics)")
+
+// The guard pauses reading only while memory is at the guard and climbing,
+// so held memory that iOS keeps (and reuses) never blocks reading for good.
+var guardOff = MemoryGuard(limitMB: 0)
+check(guardOff.delay(nowMB: 49) == 0, "guard off never pauses")
+var memGuard = MemoryGuard(limitMB: 44)
+check(memGuard.delay(nowMB: 30) == 0, "below the guard: read")
+check(memGuard.delay(nowMB: 44.5) > 0, "at the guard: pause")
+check(memGuard.delay(nowMB: 45.5) > 0, "still climbing: pause again")
+check(memGuard.delay(nowMB: 45.6) == 0, "steady at the guard: read")
+check(memGuard.delay(nowMB: 46.5) > 0, "climbing again: pause")
+check(memGuard.delay(nowMB: 40) == 0, "back under: read")
+check(memGuard.pauses == 3 && memGuard.peakMB == 46.5, "counts pauses and the peak: \(memGuard.pauses) \(memGuard.peakMB)")
 
 if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) {
     let pp = ProfileCodec.parse(published)

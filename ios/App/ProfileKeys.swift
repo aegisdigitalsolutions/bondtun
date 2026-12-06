@@ -135,6 +135,8 @@ enum K {
     static let tunMTU = "engine.tun-mtu"
     static let uploadQueue = "engine.upload-queue"
     static let fairQueueKB = "engine.upload-fair-queue-kb"
+    static let holdLimit = "engine.hold-limit"
+    static let memoryGuard = "engine.memory-guard"
 
     static let wifi = "lines.wifi"
     static let cellular = "lines.cellular"
@@ -246,6 +248,12 @@ enum ProfileKeys {
                    note: "Packets that may wait in the one shared line before each connection takes turns. Lower: calls and games skip ahead of uploads sooner. Higher: a little more top speed on fast lines."),
         ProfileKey(section: "Engine", name: "upload-fair-queue-kb", kind: .int(16...4096, zero: false), defaultValue: "256",
                    note: "Most data (KB) waiting in the take-turns queue before the biggest sender loses packets.", advanced: true),
+        ProfileKey(section: "Engine", name: "hold-limit", kind: .int(2...64, zero: false),
+                   defaultValue: String(EngineTuning.iPhoneHoldLimitMB),
+                   note: "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. The iPhone's tunnel has 50 MB in all, so keep this well under it; the engine's own limit is about 35."),
+        ProfileKey(section: "Engine", name: "memory-guard", kind: .int(16...48, zero: true),
+                   defaultValue: String(EngineTuning.iPhoneMemoryGuardMB),
+                   note: "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off."),
 
         // MARK: Lines
         ProfileKey(section: "Lines", name: "wifi", kind: .choice(["on", "off", "backup"]), defaultValue: "on",

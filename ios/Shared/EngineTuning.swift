@@ -34,6 +34,19 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// The most the iPhone's tunnel interface takes: NetworkExtension clips a
     /// bigger MTU to 1500 (4096-byte buffers less headroom).
     static let iPhoneFaxeMTU = 4064
+    /// Most memory (MB) for upload packets the tunnel holds (engine-patches.sh
+    /// hold limit): waiting, or sent and not yet confirmed. nil = iPhoneHoldLimitMB.
+    var holdLimitMB: Int?
+    /// The tunnel's memory (MB) at which reading waits while memory climbs
+    /// (MemoryGuard); 0 = off; nil = iPhoneMemoryGuardMB.
+    var memoryGuardMB: Int?
+    /// iOS ends a packet tunnel past 50 MB; the engine's own hold is about 35.
+    static let iPhoneHoldLimitMB = 16
+    static let iPhoneMemoryGuardMB = 44
+    /// One held packet: xquic's packet record (608 bytes) and its 1.4 KB
+    /// buffer, as malloc rounds them up.
+    static let bytesPerHeldPacket = 2200
+    static func heldPackets(megabytes: Int) -> Int { megabytes * 1_048_576 / bytesPerHeldPacket }
 
     private enum Key {
         static let ipv6 = "tune.ipv6", reconnect = "tune.reconnectInterval", log = "tune.logLevel"
@@ -45,6 +58,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         static let multipath = "tune.multipath", tunMTU = "tune.tunMTU"
         static let uploadQueue = "tune.uploadQueue", fairQueue = "tune.fairQueueBytes"
         static let faxeMTU = "tune.faxeMTU"
+        static let holdLimit = "tune.holdLimitMB", memoryGuard = "tune.memoryGuardMB"
     }
 
     init() {}
@@ -77,6 +91,8 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         uploadQueuePackets = int(Key.uploadQueue, 8...1024)
         fairQueueBytes = int(Key.fairQueue, 16 * 1024...4 * 1024 * 1024)
         faxeMTU = int(Key.faxeMTU, 1280...9000)
+        holdLimitMB = int(Key.holdLimit, 2...64)
+        memoryGuardMB = int(Key.memoryGuard, 0...48).flatMap { $0 == 0 || $0 >= 16 ? $0 : nil }
     }
 
     func merged(into d: inout [String: Any]) {
@@ -97,5 +113,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         if let uploadQueuePackets { d[Key.uploadQueue] = NSNumber(value: uploadQueuePackets) }
         if let fairQueueBytes { d[Key.fairQueue] = NSNumber(value: fairQueueBytes) }
         if let faxeMTU { d[Key.faxeMTU] = NSNumber(value: faxeMTU) }
+        if let holdLimitMB { d[Key.holdLimit] = NSNumber(value: holdLimitMB) }
+        if let memoryGuardMB { d[Key.memoryGuard] = NSNumber(value: memoryGuardMB) }
     }
 }

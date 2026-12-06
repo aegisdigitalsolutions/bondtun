@@ -169,6 +169,8 @@ object K {
     const val tunMTU = "engine.tun-mtu"
     const val uploadQueue = "engine.upload-queue"
     const val fairQueueKB = "engine.upload-fair-queue-kb"
+    const val holdLimit = "engine.hold-limit"
+    const val memoryGuard = "engine.memory-guard"
 
     const val wifi = "lines.wifi"
     const val cellular = "lines.cellular"
@@ -291,6 +293,13 @@ object ProfileKeys {
             "Packets that may wait in the one shared line before each connection takes turns. Lower: calls and games skip ahead of uploads sooner. Higher: a little more top speed on fast lines."),
         ProfileKey("Engine", "upload-fair-queue-kb", Kind.Num(16..4096, zero = false), "256",
             "Most data (KB) waiting in the take-turns queue before the biggest sender loses packets.", advanced = true),
+        ProfileKey("Engine", "hold-limit", Kind.Num(2..64, zero = false), "16",
+            "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. The iPhone's tunnel has 50 MB in all, so keep this well under it; the engine's own limit is about 35.",
+            androidDefault = "35",
+            androidNote = "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. 35 is about the engine's own limit; lower it to keep less waiting."),
+        ProfileKey("Engine", "memory-guard", Kind.Num(16..48, zero = true), "44",
+            "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off.",
+            platform = P),
 
         // Lines
         ProfileKey("Lines", "wifi", Kind.Choice(listOf("on", "off", "backup")), "on",
