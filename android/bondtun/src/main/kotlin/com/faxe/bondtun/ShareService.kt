@@ -137,7 +137,7 @@ class ShareService : Service() {
     /** Called by the lender (Go) for every forwarded flow. */
     private val host = object : LenderHost {
         override fun bind(fd: Long, uplink: Long): Boolean {
-            val n = (if (uplink == 0L) cell else wifi) ?: return false
+            val n = (if (uplink == UPLINK_CELL) cell else wifi) ?: return false
             return try {
                 // fromFd duplicates the descriptor; binding the duplicate binds the socket
                 ParcelFileDescriptor.fromFd(fd.toInt()).use { n.bindSocket(it.fileDescriptor) }
@@ -160,11 +160,17 @@ class ShareService : Service() {
         // requestNetwork keeps cellular data up even while Wi-Fi is connected.
         val cellCb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                cell = network
+                if (network != cell) {
+                    cell = network
+                    uplinkChanged(UPLINK_CELL, network)
+                }
             }
 
             override fun onLost(network: Network) {
-                if (network == cell) cell = null
+                if (network == cell) {
+                    cell = null
+                    uplinkChanged(UPLINK_CELL, null)
+                }
             }
         }
         cm.requestNetwork(
@@ -178,11 +184,17 @@ class ShareService : Service() {
 
         val wifiCb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                wifi = network
+                if (network != wifi) {
+                    wifi = network
+                    uplinkChanged(UPLINK_WIFI, network)
+                }
             }
 
             override fun onLost(network: Network) {
-                if (network == wifi) wifi = null
+                if (network == wifi) {
+                    wifi = null
+                    uplinkChanged(UPLINK_WIFI, null)
+                }
             }
         }
         cm.registerNetworkCallback(
@@ -193,6 +205,23 @@ class ShareService : Service() {
             wifiCb,
         )
         callbacks += wifiCb
+    }
+
+    /**
+     * The network behind an uplink changed (Android handed the phone a new
+     * connection, after a drop say) or went away. A borrowed line's socket is
+     * pinned to the network it was opened on, so the lender moves every line on
+     * this uplink to the new network, or tells its device the line is down.
+     */
+    private fun uplinkChanged(uplink: Long, now: Network?) {
+        val l = lender ?: return
+        val moved = l.uplinkChanged(uplink)
+        val what = if (uplink == UPLINK_CELL) "mobile data" else "Wi-Fi uplink"
+        if (now == null) {
+            EventLog.add("Sharing: $what lost; lines borrowed on it are down")
+        } else if (moved > 0) {
+            EventLog.add("Sharing: new $what connection; moved $moved borrowed line(s) to it")
+        }
     }
 
     private fun publish() {
@@ -210,6 +239,9 @@ class ShareService : Service() {
 
     companion object {
         const val PORT = 4600
+        /** Uplink numbers shared with the lender (Go: LendCell, LendWiFi). */
+        private const val UPLINK_CELL = 0L
+        private const val UPLINK_WIFI = 1L
         private val status = MutableStateFlow(ShareStatus())
         val state: StateFlow<ShareStatus> = status.asStateFlow()
 

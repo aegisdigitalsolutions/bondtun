@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -42,6 +44,7 @@ func helloMsg(tok [8]byte, uplink byte, target *net.UDPAddr) []byte {
 }
 
 func readMsg(t *testing.T, c *net.UDPConn) []byte {
+	t.Helper()
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	b := make([]byte, 2048)
 	n, err := c.Read(b)
@@ -98,5 +101,224 @@ func TestLenderForwardsAfterHello(t *testing.T) {
 	if st.Name != "S26" || st.Uplinks != 1 || len(st.Devices) != 1 || st.Flows != 1 ||
 		st.CellUp != 2 || st.CellDown != 7 || st.Refused != 1 {
 		t.Fatalf("stats %+v", st)
+	}
+}
+
+// netHost stands in for Android's networks: an uplink socket is pinned to the
+// source address of the network that uplink is on right now (nil: none), the
+// way Network.bindSocket pins it to one mobile data connection.
+type netHost struct {
+	mu sync.Mutex
+	ip [2]net.IP
+}
+
+func (h *netHost) Bind(fd int, uplink int) bool {
+	h.mu.Lock()
+	ip := h.ip[uplink]
+	h.mu.Unlock()
+	if ip == nil {
+		return false
+	}
+	sa := &syscall.SockaddrInet4{}
+	copy(sa.Addr[:], ip.To4())
+	return syscall.Bind(fd, sa) == nil
+}
+
+func (h *netHost) Uplinks() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m := 0
+	for u, ip := range h.ip {
+		if ip != nil {
+			m |= 1 << u
+		}
+	}
+	return m
+}
+
+func (h *netHost) use(uplink int, ip net.IP) {
+	h.mu.Lock()
+	h.ip[uplink] = ip
+	h.mu.Unlock()
+}
+
+// liveNet is the one network whose packets still get anywhere.
+type liveNet struct {
+	mu sync.Mutex
+	ip net.IP
+}
+
+func (n *liveNet) set(ip net.IP) { n.mu.Lock(); n.ip = ip; n.mu.Unlock() }
+func (n *liveNet) has(ip net.IP) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.ip.Equal(ip)
+}
+
+// echoOn answers like udpEcho on addr. With live set, it answers only packets
+// that left through the live network: one sent out of a gone network goes
+// nowhere.
+func echoOn(t *testing.T, addr *net.UDPAddr, live *liveNet) *net.UDPConn {
+	c, err := net.ListenUDP("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	go func() {
+		b := make([]byte, 2048)
+		for {
+			n, a, err := c.ReadFromUDP(b)
+			if err != nil {
+				return
+			}
+			if live != nil && !live.has(a.IP) {
+				continue
+			}
+			_, _ = c.WriteToUDP(append([]byte("echo:"), b[:n]...), a)
+		}
+	}()
+	return c
+}
+
+func startLending(t *testing.T, host LenderHost) (*Lender, *net.UDPConn, [8]byte) {
+	l, err := StartLender("127.0.0.1:0", "team", "S26", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Close)
+	la, _ := net.ResolveUDPAddr("udp", l.Addr())
+	c, err := net.DialUDP("udp", nil, la)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return l, c, LendToken("team")
+}
+
+// borrow says hello for uplink and wants the line up.
+func borrow(t *testing.T, c *net.UDPConn, tok [8]byte, uplink byte, target *net.UDPAddr) {
+	t.Helper()
+	_, _ = c.Write(helloMsg(tok, uplink, target))
+	if m := readMsg(t, c); m[1] != 'A' || m[3] != uplink || m[4] != ackUp {
+		t.Fatalf("want ack up, got %q", m)
+	}
+}
+
+// through sends s down the borrowed line and wants the exit's answer back.
+func through(t *testing.T, c *net.UDPConn, s string) {
+	t.Helper()
+	_, _ = c.Write(append([]byte{lendData}, s...))
+	if m := readMsg(t, c); string(m) != "echo:"+s {
+		t.Fatalf("relayed %q, want %q", m, "echo:"+s)
+	}
+}
+
+// Android hands the S26 a new mobile data connection (after a drop, say) and
+// the old one is gone: borrowed lines must move to the new one, not keep
+// sending into the old one while the S26 still answers hellos with "up".
+func TestLenderMovesLinesToANewMobileDataConnection(t *testing.T) {
+	oldNet, newNet := net.IPv4(127, 0, 0, 2), net.IPv4(127, 0, 0, 3)
+	live := &liveNet{}
+	live.set(oldNet)
+	exit := echoOn(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, live)
+	h := &netHost{}
+	h.use(LendCell, oldNet)
+	l, c, tok := startLending(t, h)
+	borrow(t, c, tok, LendCell, exit.LocalAddr().(*net.UDPAddr))
+	through(t, c, "A")
+
+	h.use(LendCell, newNet)
+	live.set(newNet)
+	l.UplinkChanged(LendCell)
+
+	through(t, c, "B")
+	_, _ = c.Write(helloMsg(tok, LendCell, exit.LocalAddr().(*net.UDPAddr)))
+	if m := readMsg(t, c); m[1] != 'A' || m[4] != ackUp {
+		t.Fatalf("want the line still up, got %q", m)
+	}
+}
+
+// The exit server restarts: for a moment its port is closed and a packet
+// sent then is refused. That is news about one packet, not a dead line: once
+// the server is back, the line must carry downloads again.
+func TestLenderKeepsLinesThroughAServerRestart(t *testing.T) {
+	exit := echoOn(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, nil)
+	addr := exit.LocalAddr().(*net.UDPAddr)
+	_, c, tok := startLending(t, lendHost{mask: 1})
+	borrow(t, c, tok, LendCell, addr)
+	through(t, c, "A")
+
+	exit.Close()
+	_, _ = c.Write([]byte{lendData, 'B'}) // refused: nothing listening
+	time.Sleep(200 * time.Millisecond)
+	echoOn(t, addr, nil)
+
+	through(t, c, "C")
+}
+
+// Mobile data goes away on the S26: devices borrowing it are told the line is
+// down right away, so they stop using it and pick it up again when it's back.
+func TestLenderTellsBorrowersWhenMobileDataIsGone(t *testing.T) {
+	exit := echoOn(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, nil)
+	h := &netHost{}
+	h.use(LendCell, net.IPv4(127, 0, 0, 2))
+	l, c, tok := startLending(t, h)
+	borrow(t, c, tok, LendCell, exit.LocalAddr().(*net.UDPAddr))
+	through(t, c, "A")
+
+	h.use(LendCell, nil)
+	l.UplinkChanged(LendCell)
+
+	if m := readMsg(t, c); m[1] != 'A' || m[3] != LendCell || m[4] != ackDown {
+		t.Fatalf("want ack down, got %q", m)
+	}
+	var st LenderStats
+	_ = json.Unmarshal([]byte(l.StatsJson()), &st)
+	if st.Flows != 0 {
+		t.Fatalf("line still held: %+v", st)
+	}
+}
+
+// breakLines closes every borrowed line's socket under the lender, the way a
+// socket fails when the network it was pinned to disappears.
+func breakLines(l *Lender) {
+	l.mu.Lock()
+	for _, p := range l.peers {
+		p.up.Close()
+	}
+	l.mu.Unlock()
+}
+
+// A line's socket breaks: the line moves to a new socket on the network the
+// uplink has now, instead of staying listed while carrying nothing.
+func TestLenderReopensALineWhoseSocketBroke(t *testing.T) {
+	exit := echoOn(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, nil)
+	h := &netHost{}
+	h.use(LendCell, net.IPv4(127, 0, 0, 2))
+	l, c, tok := startLending(t, h)
+	borrow(t, c, tok, LendCell, exit.LocalAddr().(*net.UDPAddr))
+	through(t, c, "A")
+
+	breakLines(l)
+	time.Sleep(100 * time.Millisecond)
+
+	through(t, c, "B")
+}
+
+// A line's socket breaks and the uplink has no network to move to: the
+// borrower is told the line is down.
+func TestLenderReportsDownWhenABrokenLineHasNoNetwork(t *testing.T) {
+	exit := echoOn(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, nil)
+	h := &netHost{}
+	h.use(LendCell, net.IPv4(127, 0, 0, 2))
+	l, c, tok := startLending(t, h)
+	borrow(t, c, tok, LendCell, exit.LocalAddr().(*net.UDPAddr))
+	through(t, c, "A")
+
+	h.use(LendCell, nil) // gone, and Android hasn't said so yet
+	breakLines(l)
+
+	if m := readMsg(t, c); m[1] != 'A' || m[3] != LendCell || m[4] != ackDown {
+		t.Fatalf("want ack down, got %q", m)
 	}
 }

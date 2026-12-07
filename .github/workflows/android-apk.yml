@@ -113,6 +113,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # The S26's line sharing (core/lender.go) is tested before it goes into
+      # the app.
+      - name: Line-sharing tests (go test ./core/)
+        run: go test ./core/
+
       - name: Line-sharing library (Go → bondtun-mobile.aar)
         run: |
           export ANDROID_NDK_HOME="$NDK"

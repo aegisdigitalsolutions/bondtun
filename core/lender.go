@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -62,8 +63,9 @@ type lendPeer struct {
 	client *net.UDPAddr
 	target *net.UDPAddr
 	uplink int
-	up     *net.UDPConn
+	up     *net.UDPConn // pinned to the uplink's network when it was opened
 	last   time.Time
+	moved  time.Time // when up was last reopened (moveLine)
 }
 
 type Lender struct {
@@ -74,6 +76,7 @@ type Lender struct {
 
 	mu       sync.Mutex
 	peers    map[string]*lendPeer
+	moveMu   sync.Mutex // one moveLine at a time
 	upB      [2]uint64
 	downB    [2]uint64
 	badToken uint64
@@ -154,6 +157,10 @@ func (l *Lender) readLoop() {
 			l.mu.Lock()
 			l.upB[u] += uint64(n - 1)
 			l.mu.Unlock()
+		} else if !errors.Is(err, syscall.ECONNREFUSED) {
+			// Refused is the exit's answer to an earlier packet (see
+			// icmpReport); anything else is this socket failing.
+			go l.moveLine(p, up)
 		}
 	}
 }
@@ -236,7 +243,7 @@ func (l *Lender) hello(b []byte, from *net.UDPAddr) {
 	}
 	l.peers[key] = p
 	l.mu.Unlock()
-	go l.downLoop(p)
+	go l.downLoop(p, up)
 	l.sendAck(from, uplink, ackUp)
 }
 
@@ -264,11 +271,25 @@ func (l *Lender) dialUplink(u int, target *net.UDPAddr) (*net.UDPConn, error) {
 	return uc, nil
 }
 
-func (l *Lender) downLoop(p *lendPeer) {
+// icmpReport: the exit side or a router answered an earlier packet with
+// "nothing listening there" (the exit server restarting) or "can't get
+// there". It is news about that packet, not about the socket, which still
+// works: a line that stopped reading on it would stay listed as up while
+// carrying no downloads for good.
+func icmpReport(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTDOWN)
+}
+
+func (l *Lender) downLoop(p *lendPeer, up *net.UDPConn) {
 	buf := make([]byte, 65535)
 	for {
-		n, err := p.up.Read(buf)
+		n, err := up.Read(buf)
 		if err != nil {
+			if icmpReport(err) {
+				continue
+			}
+			l.moveLine(p, up)
 			return
 		}
 		if n == 0 || buf[0] == 0x00 {
@@ -280,6 +301,79 @@ func (l *Lender) downLoop(p *lendPeer) {
 			l.mu.Unlock()
 		}
 	}
+}
+
+// UplinkChanged is told by the app whenever the network behind uplink
+// changes: Android handed the phone a new connection (after a drop, say) or
+// took it away. A socket pinned to the old network goes nowhere, so every
+// line on uplink moves to a new socket on the network there now; with none,
+// its device is told the line is down. Returns how many lines moved.
+func (l *Lender) UplinkChanged(uplink int) int {
+	l.mu.Lock()
+	var ps []*lendPeer
+	for _, p := range l.peers {
+		if p.uplink == uplink {
+			ps = append(ps, p)
+		}
+	}
+	l.mu.Unlock()
+	moved := 0
+	for _, p := range ps {
+		if l.moveLine(p, nil) {
+			moved++
+		}
+	}
+	return moved
+}
+
+// moveLine opens a new uplink socket for p on the network its uplink has now
+// and swaps it in. failed is the socket that stopped working (nil: the
+// network changed): nothing happens if p already moved off it or is gone.
+// If the uplink has no network, or failed broke within a second of the last
+// move, p is dropped and its device told the line is down, so it stops using
+// it and borrows it again once the phone offers it. Returns true if p moved.
+func (l *Lender) moveLine(p *lendPeer, failed *net.UDPConn) bool {
+	l.moveMu.Lock()
+	defer l.moveMu.Unlock()
+	key := p.client.String()
+	l.mu.Lock()
+	if l.closed || l.peers[key] != p || (failed != nil && p.up != failed) {
+		l.mu.Unlock()
+		return false
+	}
+	if failed != nil && time.Since(p.moved) < time.Second {
+		delete(l.peers, key)
+		l.mu.Unlock()
+		failed.Close()
+		l.sendAck(p.client, byte(p.uplink), ackDown)
+		return false
+	}
+	l.mu.Unlock()
+
+	up, err := l.dialUplink(p.uplink, p.target)
+
+	l.mu.Lock()
+	if l.closed || l.peers[key] != p {
+		l.mu.Unlock()
+		if err == nil {
+			up.Close()
+		}
+		return false
+	}
+	old := p.up
+	if err != nil {
+		delete(l.peers, key)
+		l.mu.Unlock()
+		old.Close()
+		l.sendAck(p.client, byte(p.uplink), ackDown)
+		return false
+	}
+	p.up = up
+	p.moved = time.Now()
+	l.mu.Unlock()
+	old.Close() // its downLoop sees p moved on and ends
+	go l.downLoop(p, up)
+	return true
 }
 
 func (l *Lender) drop(key string) {
