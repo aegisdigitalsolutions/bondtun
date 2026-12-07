@@ -77,6 +77,25 @@ jobs:
         working-directory: engine/mqvpn
         run: scripts/build_android.sh --abi arm64-v8a --ndk "$NDK"
 
+      # Without xquic's unlimited congestion control, the engine runs BBR2 when
+      # the profile says none (engine-patches.sh section 8). Checked before the
+      # libraries are saved, and on every run that takes them from the cache.
+      - name: Check congestion none is in the engine
+        run: |
+          NM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          P=engine/mqvpn/android/sdk-native/prebuilt/arm64-v8a
+          "$NM" "$P/libxquic.a" > "$RUNNER_TEMP/xquic.nm" 2>/dev/null
+          "$NM" "$P/libmqvpn.a" > "$RUNNER_TEMP/mqvpn.nm" 2>/dev/null
+          if ! grep -Eq " [DdRr] xqc_unlimited_cc_cb$" "$RUNNER_TEMP/xquic.nm"; then
+            echo "::error::xquic was built without its unlimited congestion control"
+            exit 1
+          fi
+          if ! grep -q " U xqc_unlimited_cc_cb$" "$RUNNER_TEMP/mqvpn.nm"; then
+            echo "::error::the engine was built without congestion none, so none would run BBR2"
+            exit 1
+          fi
+          echo "congestion none: built into xquic and used by the engine"
+
       - name: Save the engine's Android libraries
         if: steps.enginecache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
