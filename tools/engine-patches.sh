@@ -576,4 +576,68 @@ patch("scripts/build_android.sh",
       "            -DXQC_ENABLE_BBR2=ON \\\n"
       "            -DXQC_ENABLE_UNLIMITED=ON \\\n",
       "S26: congestion none built in, as on the iPhone and the server")
+
+# 9. A line whose sends are refused. While any other line is attached, a send
+# the phone refuses on a line (its socket tied to a network or an interface
+# that went away) is retried later on that same line (path_send_dead_retcode),
+# so every packet waiting for that line stays there. It never left, so no
+# timeout marks the line dead and nothing moves it; only removing the line
+# does. The engine now keeps how long each line's sends have been refused
+# without one going through, and the iPhone app removes a line refused for a
+# second (PathBinder, RelayManager), which moves its waiting data to the
+# other lines.
+patch("src/path_entry_internal.h",
+      "    uint64_t bytes_tx;\n    uint64_t bytes_rx;\n    uint64_t recreate_after_us;\n",
+      "    uint64_t bytes_tx;\n    uint64_t bytes_rx;\n"
+      "    /* Bondtun (tools/engine-patches.sh 9): when the platform started\n"
+      "     * refusing every send on this line, 0 while sends go through. */\n"
+      "    uint64_t bt_refused_since_us;\n"
+      "    uint64_t recreate_after_us;\n",
+      "refused sends: each line keeps when they started")
+patch("src/mqvpn_client.c",
+      "    int k = p->ops.send(p->transport_ctx, bufs, n, peer, peerlen);\n"
+      "    if (k == 0) {\n",
+      "    int k = p->ops.send(p->transport_ctx, bufs, n, peer, peerlen);\n"
+      "    /* Bondtun (tools/engine-patches.sh 9): a refused send starts the line's\n"
+      "     * refused streak and one that goes through ends it. WOULD_BLOCK (a full\n"
+      "     * socket buffer) is the line busy, not refusing: it does neither. */\n"
+      "    if (k >= 1) {\n"
+      "        p->bt_refused_since_us = 0;\n"
+      "    } else if (k != MQVPN_TX_WOULD_BLOCK && p->bt_refused_since_us == 0) {\n"
+      "        uint64_t now = client_now_us(c);\n"
+      "        p->bt_refused_since_us = now ? now : 1;\n"
+      "    }\n"
+      "    if (k == 0) {\n",
+      "refused sends: counted where every send goes out")
+patch("src/mqvpn_client.c",
+      "int\nmqvpn_client_get_interest(const mqvpn_client_t *c, mqvpn_interest_t *out)\n{",
+      "/* Bondtun (tools/engine-patches.sh 9): how long the platform has refused\n"
+      " * every send on this line, in ms; 0 if its last send went through (or it\n"
+      " * has sent nothing yet); -1 if there is no such line. Tick thread. */\n"
+      "int mqvpn_bondtun_send_refused_ms(mqvpn_client_t *c, mqvpn_path_handle_t path);\n"
+      "\n"
+      "int\n"
+      "mqvpn_bondtun_send_refused_ms(mqvpn_client_t *c, mqvpn_path_handle_t path)\n"
+      "{\n"
+      "    if (!c) return -1;\n"
+      "    const path_entry_t *p = find_path_by_handle(c, path);\n"
+      "    if (!p || p->state == PATH_LC_CLOSED_FREE) return -1;\n"
+      "    if (!p->bt_refused_since_us) return 0;\n"
+      "    uint64_t now = client_now_us(c);\n"
+      "    uint64_t ms = now > p->bt_refused_since_us ? (now - p->bt_refused_since_us) / 1000 : 0;\n"
+      "    return ms > 0x7fffffffu ? 0x7fffffff : (int)ms;\n"
+      "}\n"
+      "\n"
+      "int\nmqvpn_client_get_interest(const mqvpn_client_t *c, mqvpn_interest_t *out)\n{",
+      "refused sends: the apps can ask how long")
+patch("tests/test_api.c",
+      "\n/* ── Redundant mode: client send path ── */\n",
+      open(f"{TOOLS}/engine/test_api_refused_sends.c").read() +
+      "\n/* ── Redundant mode: client send path ── */\n",
+      "refused sends: the engine's API test")
+patch("tests/test_api.c",
+      "    run_transport_send_mapping_partial_would_block_zero_bogus();\n",
+      "    run_transport_send_mapping_partial_would_block_zero_bogus();\n"
+      "    run_bondtun_send_refused_ms_follows_refused_sends();\n",
+      "refused sends: the test runs with the others")
 PY

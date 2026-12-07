@@ -33,6 +33,11 @@ jobs:
       - name: Build the server engine, as on the Linode
         run: sudo BONDTUN_SRC="$GITHUB_WORKSPACE" bash tools/server-engine.sh --build-only
 
+      # The engine's API tests, built with Bondtun's changes (and with
+      # Bondtun's own tests that tools/engine-patches.sh adds to them).
+      - name: The engine's API tests, on this build
+        run: sudo "$ENG/build/tests/test_api"
+
       - name: The engine's own network tests, on this build
         run: |
           sudo apt-get install -y -qq iperf3 netcat-openbsd iptables jq >/dev/null

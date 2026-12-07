@@ -22,6 +22,11 @@ final class PathBinder {
     private var slots: [NWInterface.InterfaceType: PathSlot] = [:]  // tick-thread confined
     private var monitors: [NWInterface.InterfaceType: NWPathMonitor] = [:]
     private var pollTimer: Timer?   // tick-thread confined
+    /// A line whose sends the phone has refused this long (ms) is dropped
+    /// (dropRefusedLines). RelayManager uses it for borrowed lines.
+    static let refusedDropMs: Int32 = 1000
+    /// Lines dropped for refused sends, by type, and when each may come back.
+    private var refusedHold: [NWInterface.InterfaceType: RefusedHold] = [:]  // tick-thread confined
     private let monitorQueue = DispatchQueue(label: "org.mqvpn.app.pathmon")
     // One enter per read source (PathReadSource.init) against the leave at
     // the end of its cancel chain: stop(completion:) notifies on it once
@@ -98,8 +103,27 @@ final class PathBinder {
     /// addPath/removePath, whose guards make repeats no-ops.
     func reconcile() {
         guard !isStopped else { return }   // after stop(): no-op
+        dropRefusedLines()
         probeChain(monitoredTypes[...])
     }
+
+    /// While another line is up, the engine retries a send the phone refuses
+    /// on the same line (its socket tied to an interface state that went
+    /// away), so everything waiting for that line stays there: it never left,
+    /// so no timeout marks the line dead. Only removing the line moves that
+    /// data to the other lines. A line refused for refusedDropMs straight is
+    /// dropped; addPath builds it again on a fresh socket once its hold is
+    /// over, if iOS still shows it up.
+    private func dropRefusedLines() {
+        let now = Self.nowMs()
+        for (type, slot) in slots where engine.sendRefusedMs(slot.handle) >= Self.refusedDropMs {
+            let wait = refusedHold[type, default: RefusedHold()].dropped(at: now)
+            log.notice("path dropped type=\(String(describing: type), privacy: .public): sends refused, back in \(wait) ms")
+            removePath(type: type)
+        }
+    }
+
+    private static func nowMs() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000 }
 
     private func probeChain(_ types: ArraySlice<NWInterface.InterfaceType>) {
         guard let first = types.first else { return }
@@ -155,6 +179,7 @@ final class PathBinder {
         // would enter the fence after the notify was registered and the
         // fence would never close.
         guard !isStopped, slots[type] == nil else { return }   // stopped / already bound
+        if let h = refusedHold[type], !h.allows(Self.nowMs()) { return }   // dropped for refused sends: not yet
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { log.error("socket() errno=\(errno)"); return }
         // 1. non-blocking (Darwin Swift imports fcntl with 3 args)

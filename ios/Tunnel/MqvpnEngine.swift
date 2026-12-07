@@ -526,6 +526,14 @@ final class MqvpnEngine: NSObject {
         guard let c = client else { return }
         mqvpn_client_remove_path(c, handle)
     }
+    /// How long the phone has refused every send on this line, ms: 0 if its
+    /// last send went through, -1 if there is no such line. While other lines
+    /// are up, the engine keeps a refused line's waiting data on it (retrying
+    /// there) until the line is removed. Tick thread.
+    func sendRefusedMs(_ handle: mqvpn_path_handle_t) -> Int32 {
+        guard let c = client else { return -1 }
+        return mqvpn_bondtun_send_refused_ms(c, handle)
+    }
     /// Reads the path's socket until it would block, delivering into the
     /// library (tick thread). A hard error is ignored: NWPathMonitor and
     /// reconcile own drop detection.
