@@ -34,3 +34,9 @@ func (l *Lender) Close() { l.l.Close() }
 // cellular, bit 1 Wi-Fi), devices, flows, cellUp, cellDown, wifiUp, wifiDown
 // (bytes) and refused (hellos with the wrong team key).
 func (l *Lender) StatsJson() string { return l.l.StatsJson() }
+
+// UplinkChanged tells the lender that the network behind uplink (0 cellular,
+// 1 Wi-Fi uplink) changed: Android handed the phone a new connection, or
+// none is left. Lines on it move to the new one, or their devices are told
+// they are down. Returns how many lines moved.
+func (l *Lender) UplinkChanged(uplink int) int { return l.l.UplinkChanged(uplink) }
