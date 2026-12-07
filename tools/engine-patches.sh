@@ -566,4 +566,14 @@ patch(LINUX,
       "    /* Create server */\n"
       "    sp.server = mqvpn_server_new(lib_cfg, &cbs, &sp);\n",
       "server tuning: read before the server is made")
+
+# 8. Congestion "none" on the S26. The engine's iOS and Linux builds include
+# xquic's unlimited congestion control; its Android build leaves it out, and
+# then the engine quietly runs BBR2 when the profile says none
+# (mqvpn_conn_settings.c). Build it in there too.
+patch("scripts/build_android.sh",
+      "            -DXQC_ENABLE_BBR2=ON \\\n",
+      "            -DXQC_ENABLE_BBR2=ON \\\n"
+      "            -DXQC_ENABLE_UNLIMITED=ON \\\n",
+      "S26: congestion none built in, as on the iPhone and the server")
 PY
