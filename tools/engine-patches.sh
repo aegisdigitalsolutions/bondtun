@@ -594,6 +594,28 @@ patch("src/path_entry_internal.h",
       "    uint64_t bt_refused_since_us;\n"
       "    uint64_t recreate_after_us;\n",
       "refused sends: each line keeps when they started")
+# The engine's slot oracle (formal/oracle, built with the engine's tests) pins
+# path_entry_t's size so that every new field gets classified: this one is
+# written by sends only, never by the line state machine, like bytes_tx.
+patch("formal/oracle/oracle_abs.h",
+      " * 304 is the LP64 size. The pin catches a new field that grows the struct,\n",
+      " * 312 is the LP64 size (304 before Bondtun's bt_refused_since_us). The pin\n"
+      " * catches a new field that grows the struct,\n",
+      "refused sends: the slot oracle's note on the size")
+patch("formal/oracle/oracle_abs.h",
+      "_Static_assert(sizeof(void *) != 8 || sizeof(path_entry_t) == 304,\n"
+      "               \"path_entry_t is no longer 304 bytes (its LP64 size) - classify the new \"\n",
+      "_Static_assert(sizeof(void *) != 8 || sizeof(path_entry_t) == 312,\n"
+      "               \"path_entry_t is no longer 312 bytes (its LP64 size) - classify the new \"\n",
+      "refused sends: the slot oracle knows the new size")
+patch("formal/oracle/oracle_abs.h",
+      "           x->srtt_ms == y->srtt_ms && x->bytes_tx == y->bytes_tx &&\n"
+      "           x->bytes_rx == y->bytes_rx;\n",
+      "           x->srtt_ms == y->srtt_ms && x->bytes_tx == y->bytes_tx &&\n"
+      "           x->bytes_rx == y->bytes_rx &&\n"
+      "           /* Bondtun (tools/engine-patches.sh 9): sends set it, never the FSM */\n"
+      "           x->bt_refused_since_us == y->bt_refused_since_us;\n",
+      "refused sends: the slot oracle checks the state machine leaves it alone")
 patch("src/mqvpn_client.c",
       "    int k = p->ops.send(p->transport_ctx, bufs, n, peer, peerlen);\n"
       "    if (k == 0) {\n",
