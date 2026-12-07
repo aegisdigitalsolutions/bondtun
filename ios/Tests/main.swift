@@ -370,5 +370,19 @@ if let published = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding
     check(false, "profiles/Bondtun.conf is missing")
 }
 
+// A line dropped for refused sends (PathBinder) comes back after a second,
+// then after twice the last wait, up to a minute, while it keeps being dropped
+// soon after coming back; a minute fine resets it.
+var hold = RefusedHold()
+check(hold.allows(0), "a line never dropped can be added")
+check(hold.dropped(at: 10_000) == 1000, "first drop: back in 1 s")
+check(!hold.allows(10_999) && hold.allows(11_000), "added back after 1 s")
+check(hold.dropped(at: 12_000) == 2000, "dropped again soon after: 2 s")
+check(hold.dropped(at: 15_000) == 4000, "and again: 4 s")
+var longestWait: UInt64 = 0
+for _ in 0..<10 { longestWait = hold.dropped(at: hold.until + 1) }
+check(longestWait == 60_000, "never more than a minute: \(longestWait)")
+check(hold.dropped(at: hold.until + 60_000) == 1000, "a minute fine after coming back: 1 s again")
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

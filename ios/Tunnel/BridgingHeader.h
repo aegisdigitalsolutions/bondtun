@@ -53,5 +53,9 @@ void mqvpn_bondtun_set_upload_limits(uint64_t limit_bps, uint32_t follow_percent
                                      uint32_t burst_bytes);
 // The upload budget now and what the server confirmed lately, bits a second (0, 0: off).
 void mqvpn_bondtun_upload_stats(uint64_t *rate_bps, uint64_t *delivered_bps);
+// A line whose sends are refused (tools/engine-patches.sh section 9): how long the
+// phone has refused every send on it, ms; 0 if its last send went through; -1 if
+// there is no such line. Tick thread.
+int mqvpn_bondtun_send_refused_ms(mqvpn_client_t *c, mqvpn_path_handle_t path);
 
 #endif

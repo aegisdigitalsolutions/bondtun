@@ -122,6 +122,10 @@ final class RelayManager {
                 dropSlot(key, why: "line not connected on the sharing device")
             } else if age > 15_000 && (st.acked_ms == 0 || now > st.acked_ms + 15_000) {
                 dropSlot(key, why: "no answer from the sharing device")
+            } else if engine.sendRefusedMs(slot.handle) >= PathBinder.refusedDropMs {
+                // The phone refuses every send to the sharing device: the
+                // engine keeps this line's waiting data on it until it's gone.
+                dropSlot(key, why: "sends refused")
             }
         }
         // forget devices that stopped answering probes
