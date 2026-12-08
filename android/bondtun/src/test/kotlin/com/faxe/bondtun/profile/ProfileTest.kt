@@ -434,7 +434,7 @@ class ProfileTest {
     fun keysMatchTheIPhone() {
         // every key the iPhone has (ios/App/ProfileKeys.swift), so a pasted iPhone profile reads cleanly
         val iphoneKeys = listOf(
-            "general.location", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch",
+            "general.location", "general.sni", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch",
             "general.include-all-networks", "general.exclude-local-networks", "general.exclude-apns",
             "general.exclude-cellular-services", "general.exclude-device-communication", "general.enforce-routes",
             "general.disconnect-on-sleep", "general.auto-reconnect", "general.reconnect-interval", "general.on-demand",
