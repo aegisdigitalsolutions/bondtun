@@ -602,6 +602,7 @@ private fun placeholder(key: ProfileKey): String = key.protocolValue ?: when (va
     Kind.Ports -> "443"
     Kind.Names -> if (key.id == K.skipApps) "com.example.bank" else "Home, Office"
     Kind.CopyPorts -> "off, all-udp or 5060, 3478"
+    Kind.Host -> "www.google.com"
     else -> key.defaultValue ?: ""
 }
 

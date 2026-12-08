@@ -505,4 +505,17 @@ class ProfileTest {
         assertEquals("sdk", kept["engine.tun-reader"])
         assertEquals("-8", kept["engine.thread-priority"])
     }
+
+    @Test
+    fun theTunnelShowsASiteNameOnlyForAKeyedServerLink() {
+        val key = ProfileKeys.byId.getValue("general.sni")
+        assertNull(key.problem("www.google.com"))
+        assertNull(key.problem(""))
+        assertTrue(key.problem("203.0.113.5") != null)
+        assertTrue(key.problem("-bad-.com") != null && key.problem("a..com") != null)
+        val named = ProfileValues(ProfileCodec.parse("[General]\nsni = WWW.Google.com\n").values)
+        assertEquals("www.google.com", tunnelSiteName("pin", named))
+        assertNull(tunnelSiteName("", named)) // no key to check the server by
+        assertNull(tunnelSiteName("pin", ProfileValues(emptyMap()))) // none set
+    }
 }

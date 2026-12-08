@@ -418,11 +418,22 @@ struct AppConfig: Codable, Equatable {
                       pauseOnCellular: bool(K.pauseOnCellular))
     }
 
+    /// The website name the tunnel shows in its opening handshake (sni), so
+    /// the carrier sees an ordinary visit to that site. Only for a server link
+    /// with the server's key (or insecure): the phone then checks the server by
+    /// that key, so any name works. Without one it would check the server's
+    /// certificate against this name and fail, so the server's address is used.
+    func tunnelSiteName(for exit: Exit) -> String {
+        let n = string(K.sni).trimmingCharacters(in: .whitespaces).lowercased()
+        guard !n.isEmpty, ProfileKey.isHostName(n), !exit.pin.isEmpty || exit.insecure else { return "" }
+        return n
+    }
+
     /// The tunnel's configuration for this profile and location.
     func providerConfiguration(for exit: Exit) -> [String: Any] {
         var d: [String: Any] = [:]
-        ServerSettings(host: exit.host, port: exit.port, serverName: "", authKey: exit.key,
-                       insecure: exit.insecure, pin: exit.pin).merged(into: &d)
+        ServerSettings(host: exit.host, port: exit.port, serverName: tunnelSiteName(for: exit),
+                       authKey: exit.key, insecure: exit.insecure, pin: exit.pin).merged(into: &d)
 
         // Copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost.
         let copy = string(K.copyToEveryLine).lowercased()

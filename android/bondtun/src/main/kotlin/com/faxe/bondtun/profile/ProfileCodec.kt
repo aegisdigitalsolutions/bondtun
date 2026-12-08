@@ -328,6 +328,17 @@ object ProfileCodec {
 }
 
 /** A profile's settings with this phone's defaults filled in. */
+/**
+ * The website name the tunnel shows in its opening handshake (profile sni), so the carrier sees an
+ * ordinary visit to that site. Only for a server link with the server's key ([serverPin]): the
+ * phone then checks the server by that key, so any name works. Without one it would check the
+ * server's certificate against this name and fail, so the server's address is used (null).
+ */
+fun tunnelSiteName(serverPin: String, profile: ProfileValues): String? {
+    val n = profile.string(K.sni).lowercase()
+    return n.takeIf { it.isNotEmpty() && serverPin.isNotBlank() && ProfileKey.isHostName(it) }
+}
+
 class ProfileValues(val values: Map<String, String>, val rules: List<Rule> = emptyList()) {
     fun isSet(id: String): Boolean = values.containsKey(id)
 
