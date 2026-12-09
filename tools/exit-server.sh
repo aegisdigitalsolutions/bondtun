@@ -1,9 +1,9 @@
 #!/bin/sh
 # Bondtun exit server: the mqvpn multipath engine on UDP 443, the port every
 # HTTP/3 website uses, so to a carrier the tunnel is one more site (the phones
-# also show a real site's name in it: profile sni). Wide open: congestion
-# control none and no speed cap on the server; each phone's profile does the
-# regulating.
+# also show a real site's name in it: profile sni). No speed cap on the server;
+# each phone's profile does the regulating. The installer does not touch the
+# engine's congestion control — you set that yourself.
 # Run as root on your Linode (or on a fresh Ubuntu server in another region to
 # add a location). Safe to run again: it puts back whatever is off.
 #
@@ -42,14 +42,15 @@ if ! command -v mqvpn >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
   bash /tmp/mqvpn-install.sh --start --port "$PORT" --subnet 10.8.0.0/24 </dev/null
 fi
 
-# Settings Bondtun relies on: the port; congestion control none (wide open:
-# the phones regulate); the per-client download scheduler; TCP streams
-# (Hybrid) and the QUIC reorder buffer.
+# Settings Bondtun relies on to work: the port; the per-client download
+# scheduler; TCP streams (Hybrid) and the QUIC reorder buffer. Congestion
+# control is left alone — the installer never writes a CC line, so set it
+# yourself in [Multipath] (e.g. CC = bbr).
 python3 - "$CONF" "$PORT" <<'PY'
 import re, sys
 path, port = sys.argv[1], sys.argv[2]
 text = open(path).read()
-want = {"Multipath": {"AllowClientScheduler": "true", "CC": "none"},
+want = {"Multipath": {"AllowClientScheduler": "true"},
         "Hybrid": {"Enabled": "true"},
         "Reorder": {"Enabled": "true"}}
 lines = text.splitlines()
@@ -148,8 +149,23 @@ curl -fsSL "$RAW/exit-locations.sh" -o "$LIB/exit-locations.sh.new" && mv "$LIB/
 chmod 755 "$LIB/bondtun-agent.py" "$LIB/exit-locations.sh"
 cat >"$LIB/agent-firewall" <<'FW'
 #!/bin/sh
-# Your devices reach each other through the server (the super network).
-iptables -C FORWARD -i mqvpn0 -o mqvpn0 -j ACCEPT 2>/dev/null || iptables -I FORWARD -i mqvpn0 -o mqvpn0 -j ACCEPT
+# The super network: your devices reach each other through the server, on the
+# main link and on every country location. Their addresses (the main subnet,
+# and 10.9.0.0/16 for the locations) are routed here, ahead of the rule that
+# sends a location's traffic out through its country's VPN (exit-net).
+MAIN=$(sed -n '/^\[Interface\]/,/^\[/ s/^[[:space:]]*Subnet[[:space:]]*=[[:space:]]*\([0-9./]*\).*/\1/p' /etc/mqvpn/server.conf | head -1)
+MAIN=${MAIN:-10.8.0.0/24}
+ip rule del to "$MAIN" lookup main priority 490 2>/dev/null
+ip rule add to "$MAIN" lookup main priority 490
+ip rule del to 10.9.0.0/16 lookup main priority 491 2>/dev/null
+ip rule add to 10.9.0.0/16 lookup main priority 491
+# a location that isn't running: refused here, never sent on anywhere
+ip route replace unreachable 10.9.0.0/16 metric 4000
+for pair in "mqvpn0 mqvpn0" "mqvpn0 btm+" "btm+ mqvpn0" "btm+ btm+"; do
+  # shellcheck disable=SC2086
+  set -- $pair
+  iptables -C FORWARD -i "$1" -o "$2" -j ACCEPT 2>/dev/null || iptables -I FORWARD -i "$1" -o "$2" -j ACCEPT
+done
 # The agent's port (TCP 8765) only from the tunnels; everything else is dropped.
 for dev in mqvpn0 btm+; do
   iptables -C INPUT -p tcp --dport 8765 -i "$dev" -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 8765 -i "$dev" -j ACCEPT
@@ -190,6 +206,6 @@ fi
 
 IP=$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
 echo
-echo "OK  engine running on UDP $PORT, congestion control none. Copy this link and paste it in Bondtun → Location → Paste server link:"
+echo "OK  engine running on UDP $PORT, Copy this link and paste it in Bondtun → Location → Paste server link:"
 echo
 mqvpn-server-info --host "$IP:$PORT" </dev/null

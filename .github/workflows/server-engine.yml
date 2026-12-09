@@ -79,8 +79,8 @@ jobs:
           sudo ip netns exec btc ip link set lo up
 
       # An old sing-box holds UDP 443 (as on the Linode): the installer stops
-      # it and the engine takes 443, with congestion control none and the
-      # wide-open buffers.
+      # it and the engine takes 443, with the wide-open buffers. The installer
+      # does not touch congestion control.
       - name: A stock server, set up as tools/exit-server.sh does
         run: |
           sudo systemd-run --unit=sing-box --property=Restart=always python3 -c \
@@ -97,7 +97,8 @@ jobs:
           sudo ss -lunpH 'sport = :443' | tee "$RUNNER_TEMP/443.txt"
           grep -q '"mqvpn"' "$RUNNER_TEMP/443.txt"
           if grep -v '"mqvpn"' "$RUNNER_TEMP/443.txt" | grep -q .; then echo "something else is on 443"; exit 1; fi
-          sudo grep -qx 'CC = none' /etc/mqvpn/server.conf
+          # no baked defaults: the installer must not write a congestion-control line
+          if grep -qiE '^[[:space:]]*CC[[:space:]]*=' /etc/mqvpn/server.conf; then echo "installer baked a CC line"; exit 1; fi
           sudo grep -q '^Listen = 0.0.0.0:443$' /etc/mqvpn/server.conf
           test "$(sysctl -n net.core.rmem_default)" = 16777216
           test "$(sysctl -n net.core.wmem_default)" = 16777216

@@ -47,6 +47,27 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     // applySettings (reconnects included). Independent of the publish gate.
     private var resolvedIP = ""
 
+    // Super network: the hello loop runs here (not in the app) so it keeps
+    // going while the app is backgrounded. Set at publish / first settings.
+    var networkTask: Task<Void, Never>?
+    var networkAuthKey = ""
+    var networkBT: BondtunTunnelConfig?
+    var networkGateway: String?
+
+    // The hello loop (TunnelNetwork, another file) reaches the private engine
+    // and relays only through these — `private` keeps them to this file.
+    var networkConnected: Bool { engine != nil }
+    func networkLineNames() -> [String] {
+        var names: [String] = []
+        _ = engine?.perform { names = self.relays?.lastLineNames ?? [] }
+        return names
+    }
+    func networkApply(_ devices: [NetDevice]) {
+        _ = engine?.perform { [weak self] in
+            self?.relays?.setNetwork(devices, me: PacketTunnelProvider.networkID)
+        }
+    }
+
     override func startTunnel(options: [String: NSObject]?) async throws {
         let proto = self.protocolConfiguration as? NETunnelProviderProtocol
         let providerConfig = proto?.providerConfiguration
@@ -206,6 +227,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             self.snapshot = snapshot
             self.relays = relays
             self.defaultPathObservation = observation
+            self.networkAuthKey = authKey
+            self.networkBT = bt
             published = true
             lock.unlock()
         }
@@ -231,6 +254,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                      metrics: GateMetrics?, snapshot: SnapshotCache?) {
         switch action {
         case .applySettings(let info):
+            // Super network: the gateway is the first host of our tunnel /24;
+            // start the hello loop (idempotent) now that we have an address.
+            networkGateway = Self.gateway(fromAssignedIP: MqvpnEngine.ip4String(info.assigned_ip))
+            startNetworkLoop()
             // tunnelRemoteAddress must be an IP literal (NE rejects
             // hostnames); the engine/TLS side still gets server.host/SNI.
             let settings = Self.makeSettings(from: info, server: resolvedIP, directV4: directV4,
@@ -392,20 +419,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler?(Data("ok".utf8))
             return
         }
-        // The super network: where your devices that share lines can be reached.
-        if let peers = NetworkPeersMessage.decode(messageData) {
-            guard let engine, engine.perform({ [weak self] in self?.relays?.setNetworkPeers(peers.addresses) }) else {
-                completionHandler?(nil)
-                return
-            }
-            completionHandler?(Data("ok".utf8))
-            return
-        }
+        // The super-network hello now runs inside this extension (see
+        // TunnelNetwork), so the app no longer sends peer lists here.
         completionHandler?(snapshot?.read(request: SnapshotRequest.decode(messageData)))
     }
 
     override func stopTunnel(with reason: NEProviderStopReason) async {
         log.notice("GATE| STOP_BEGIN")
+        stopNetworkLoop()
         lock.lock()
         guard published else {
             // Pre-publish stop: there is nothing to tear down here —

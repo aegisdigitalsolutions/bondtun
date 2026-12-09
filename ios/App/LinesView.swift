@@ -62,7 +62,7 @@ struct LinesView: View {
                             .foregroundColor(tunnel.networkNote == nil ? .secondary : .btBad)
                     }
                     ForEach(tunnel.network) { d in
-                        NetworkDeviceRow(d: d, me: d.id == TunnelService.networkID)
+                        NetworkDeviceRow(d: d, me: d.id == tunnel.networkSelfID)
                     }
                     if !tunnel.network.isEmpty, let note = tunnel.networkNote {
                         Label("Last hello failed: \(note)", systemImage: "exclamationmark.triangle")
