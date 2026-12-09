@@ -130,6 +130,11 @@ struct BondtunExtras: Codable, Equatable {
     /// The upload budget (limit / follow-%) and what the server confirmed lately, Mbit/s; nil while off.
     var uploadBudgetMbps: Double?
     var uploadConfirmedMbps: Double?
+    /// The super network, filled by the extension's hello loop (so it keeps
+    /// going while the app is backgrounded): every device signed in to your
+    /// server, and this device's own id in that list.
+    var network: [NetDevice] = []
+    var networkSelfID: String?
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the

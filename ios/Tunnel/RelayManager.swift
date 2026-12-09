@@ -40,9 +40,14 @@ final class RelayManager {
 
     private var lenders: [UInt32: Lender] = [:]
     /// The super network: local addresses of your devices that share lines,
-    /// from your server (app → NetworkPeersMessage). Asked directly, on any
-    /// subnet your Wi-Fi reaches, besides the search of its own subnet.
+    /// worked out from the device list the hello loop fetches. Asked directly,
+    /// on any subnet your Wi-Fi reaches, besides the search of its own subnet.
     private var networkPeers: [UInt32] = []
+    /// The whole device list and our own id, for the snapshot the app shows.
+    private(set) var networkDevices: [NetDevice] = []
+    private var networkSelfID: String?
+    /// Line display names from the last snapshot, for the hello.
+    private(set) var lastLineNames: [String] = []
     private var slots: [Key: Slot] = [:]
     private var cooldown: [Key: UInt64] = [:]
     private var probeFD: Int32 = -1
@@ -183,7 +188,16 @@ final class RelayManager {
         }
     }
 
-    /// From the app (tick thread): where your devices that share lines are.
+    /// From the hello loop (engine thread): the whole device list and our own
+    /// id. Keeps the list for the snapshot and points probing at the sharing
+    /// devices' local addresses.
+    func setNetwork(_ devices: [NetDevice], me: String) {
+        networkDevices = devices
+        networkSelfID = me
+        setNetworkPeers(SuperNetwork.lenderAddresses(devices, me: me))
+    }
+
+    /// Where your devices that share lines are (engine thread).
     func setNetworkPeers(_ addresses: [String]) {
         var out: [UInt32] = []
         for p in addresses {
@@ -367,6 +381,9 @@ final class RelayManager {
                                         downBytes: st.down_bytes.0 &+ st.down_bytes.1,
                                         refusedKeys: st.bad_token)
         }
+        lastLineNames = x.lines.map(\.name)
+        x.network = networkDevices
+        x.networkSelfID = networkSelfID
         return x
     }
 
