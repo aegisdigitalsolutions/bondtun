@@ -5,20 +5,25 @@
 #   SCEP      gives each device its identity certificate (micromdm/scep)
 #   Caddy     HTTPS for both, with a free Let's Encrypt certificate, on TCP
 #             443 only: HTTP/3 stays off, since UDP 443 is Bondtun's
-#   mdm       the command you run it with (mdm help)
+#   mdmutil   signs your push certificate request (micromdm/mdmutil)
+#   mdm       the command you run it with (tools/mdm.py; mdm help)
 #
 # First point a name at this server (Linode DNS: an A record, e.g. mdm under
 # faxespeed.com, to this server's IP), then, as root:
 #   curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/mdm-server.sh | MDM_HOST=mdm.faxespeed.com bash
-# Safe to run again (it keeps its keys and your devices).
-#   MDM_HOST   the name devices reach it by (required)
-#   MDM_TLS    internal: a self-made certificate instead of Let's Encrypt (tests)
+# Safe to run again (it keeps its keys, its enrollment link and your devices).
+#   MDM_HOST     the name devices reach it by (required)
+#   BONDTUN_REF  the branch to take mdm from (default main)
+#   MDM_TLS      internal: a self-made certificate instead of Let's Encrypt (tests)
 #   MDM_SKIP_DNS_CHECK=1  don't check that MDM_HOST points here (tests)
 set -euo pipefail
 
 HOST=${MDM_HOST:-}
+REF=${BONDTUN_REF:-main}
+RAW="https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/$REF/tools"
 NANOMDM_VER=v0.9.0
 SCEP_VER=v2.3.0
+MDMUTIL_VER=v0.3.1
 OPT=/opt/bondtun-mdm
 VAR=/var/lib/bondtun-mdm
 ETC=/etc/bondtun-mdm
@@ -49,7 +54,7 @@ main() {
   apt-get update -qq </dev/null
   apt-get install -y -qq caddy unzip curl python3 openssl </dev/null >/dev/null
 
-  say "NanoMDM $NANOMDM_VER and SCEP $SCEP_VER"
+  say "NanoMDM $NANOMDM_VER, SCEP $SCEP_VER, mdmutil $MDMUTIL_VER"
   mkdir -p "$OPT/bin" "$VAR/www" "$VAR/scep" "$ETC"
   chmod 700 "$ETC" "$VAR/scep"
   local arch=amd64
@@ -58,10 +63,14 @@ main() {
     "nanomdm-linux-$arch" "$OPT/bin/nanomdm"
   fetch "https://github.com/micromdm/scep/releases/download/$SCEP_VER/scepserver-linux-$arch-$SCEP_VER.zip" \
     "scepserver-linux-$arch" "$OPT/bin/scepserver"
+  fetch "https://github.com/micromdm/mdmutil/releases/download/$MDMUTIL_VER/mdmutil-linux-$arch-$MDMUTIL_VER.zip" \
+    "mdmutil-linux-$arch" "$OPT/bin/mdmutil"
 
   say "Keys"
   [ -s "$ETC/api.key" ] || openssl rand -hex 24 >"$ETC/api.key"
   [ -s "$ETC/scep.challenge" ] || openssl rand -hex 16 >"$ETC/scep.challenge"
+  # The enrollment link carries this, so only devices you give it to enroll.
+  [ -s "$ETC/enroll.token" ] || openssl rand -hex 12 >"$ETC/enroll.token"
   printf '%s\n' "$HOST" >"$ETC/host"
   chmod 600 "$ETC"/*
   if [ ! -s "$VAR/scep/depot/ca.pem" ]; then
@@ -70,6 +79,8 @@ main() {
   printf 'NANOMDM_API=%s\n' "$(cat "$ETC/api.key")" >"$ETC/nanomdm.env"
   printf 'SCEP_CHALLENGE=%s\n' "$(cat "$ETC/scep.challenge")" >"$ETC/scep.env"
   chmod 600 "$ETC/nanomdm.env" "$ETC/scep.env"
+  local token
+  token=$(cat "$ETC/enroll.token")
 
   say "Services"
   cat >/etc/systemd/system/bondtun-scep.service <<EOF
@@ -82,7 +93,8 @@ WorkingDirectory=$VAR/scep
 EnvironmentFile=$ETC/scep.env
 # Only Caddy (on this server) may reach it.
 ExecStartPre=/bin/sh -c 'iptables -C INPUT -p tcp --dport 8080 ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport 8080 ! -i lo -j DROP'
-ExecStart=$OPT/bin/scepserver -depot depot -port 8080 -allowrenew 0 -challenge \${SCEP_CHALLENGE}
+# A device's identity lasts 10 years, so devices don't drop off after one.
+ExecStart=$OPT/bin/scepserver -depot depot -port 8080 -allowrenew 0 -crtvalid 3650 -challenge \${SCEP_CHALLENGE}
 Restart=always
 RestartSec=3
 
@@ -103,6 +115,27 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
+  # mdm reads what devices say from NanoMDM's log; this keeps it, so the log
+  # can rotate.
+  cat >/etc/systemd/system/bondtun-mdm-refresh.service <<EOF
+[Unit]
+Description=Bondtun MDM: keep what your devices said (mdm refresh)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mdm refresh
+EOF
+  cat >/etc/systemd/system/bondtun-mdm-refresh.timer <<EOF
+[Unit]
+Description=Bondtun MDM: read NanoMDM's log every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
   local tls=""
   [ "${MDM_TLS:-}" = internal ] && tls="	tls internal"
   cat >/etc/caddy/Caddyfile <<EOF
@@ -121,7 +154,7 @@ $tls
 	handle /scep* {
 		reverse_proxy 127.0.0.1:8080
 	}
-	handle /enroll {
+	handle /enroll/$token {
 		root * $VAR/www
 		rewrite * /enroll.mobileconfig
 		header Content-Type application/x-apple-aspen-config
@@ -136,14 +169,15 @@ EOF
     { caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; die "Caddy's configuration didn't check out (above)."; }
   command -v ufw >/dev/null 2>&1 && { ufw allow 80/tcp >/dev/null 2>&1 || true; ufw allow 443/tcp >/dev/null 2>&1 || true; }
 
-  install_mdm_command
+  install_mdm
   systemctl daemon-reload
   for u in bondtun-scep bondtun-nanomdm caddy; do
     systemctl enable "$u" >/dev/null 2>&1
     systemctl restart "$u"
   done
+  systemctl enable --now bondtun-mdm-refresh.timer >/dev/null 2>&1
   sleep 2
-  for u in bondtun-scep bondtun-nanomdm caddy; do
+  for u in bondtun-scep bondtun-nanomdm caddy bondtun-mdm-refresh.timer; do
     systemctl is-active --quiet "$u" || { journalctl -u "$u" -n 20 --no-pager; die "$u didn't start (above)."; }
   done
   if ss -lunpH 'sport = :443' | grep -q '"caddy"'; then die "Caddy took UDP 443, which is Bondtun's."; fi
@@ -152,10 +186,9 @@ EOF
   echo
   echo "OK  Your MDM server runs at https://$HOST"
   if [ -s "$ETC/topic" ]; then
-    echo "Enroll a device: open https://$HOST/enroll in Safari on it."
+    echo "Enroll a device: open https://$HOST/enroll/$token in Safari on it."
   else
-    echo "Next: the Apple push certificate. When you have it here as push.pem and push.key:"
-    echo "  mdm pushcert push.pem push.key"
+    echo "Next: Apple's push certificate. Start with: mdm csr YOUR-EMAIL"
   fi
 }
 
@@ -172,208 +205,15 @@ fetch() {
   rm -rf "$tmp"
 }
 
-install_mdm_command() {
-  cat >/usr/local/bin/mdm <<'MDM'
-#!/usr/bin/env bash
-# Bondtun MDM (tools/mdm-server.sh): send your devices commands.
-set -euo pipefail
-ETC=/etc/bondtun-mdm
-VAR=/var/lib/bondtun-mdm
-API=http://127.0.0.1:9000
-KEY=$(cat "$ETC/api.key")
-HOST=$(cat "$ETC/host")
-
-usage() {
-  cat <<'H'
-mdm pushcert PUSH.pem PUSH.key   upload Apple's push certificate; makes the enrollment profile
-mdm profile                      make the enrollment profile again (https://HOST/enroll)
-mdm devices                      your enrolled devices
-mdm push ID|all                  wake a device so it picks up waiting commands
-mdm info ID|all                  name, model, iOS, phone number, carrier, roaming, battery
-mdm apps ID|all                  the apps installed
-mdm lock ID                      lock the screen
-mdm manage ID BUNDLE-ID          take management of an app you installed (the device asks first)
-mdm send ID|all RequestType [Key=Value ...]   any MDM command
-mdm results [N]                  the last N answers from your devices (default 20)
-ID is a device's enrollment ID from mdm devices.
-H
-}
-
-# What the devices said (NanoMDM -dump writes every request to its log).
-said() { journalctl -u bondtun-nanomdm --no-pager -o cat 2>/dev/null || true; }
-
-devices_json() {
-  said >"$VAR/said.txt"
-  python3 - "$VAR/said.txt" <<'PY'
-import json, plistlib, re, sys
-text = open(sys.argv[1]).read()
-seen = {}
-for block in re.findall(r"<\?xml.*?</plist>", text, re.S):
-    try:
-        p = plistlib.loads(block.encode())
-    except Exception:
-        continue
-    udid = p.get("UDID") or p.get("EnrollmentID")
-    if not udid:
-        continue
-    d = seen.setdefault(udid, {"id": udid})
-    mt = p.get("MessageType")
-    if mt == "Authenticate":
-        d.update({k: p[k] for k in ("DeviceName", "Model", "OSVersion", "ProductName") if k in p})
-    if mt == "CheckOut":
-        d["removed"] = True
-    if mt in ("Authenticate", "TokenUpdate"):
-        d.pop("removed", None)
-    q = p.get("QueryResponses")
-    if isinstance(q, dict):
-        d.update({k: q[k] for k in ("DeviceName", "Model", "OSVersion", "ProductName", "PhoneNumber") if k in q})
-print(json.dumps([d for d in seen.values() if not d.get("removed")]))
-PY
-}
-
-targets() {
-  if [ "$1" = all ]; then
-    devices_json >"$VAR/devices.json"
-    python3 -c 'import json,sys; print(",".join(d["id"] for d in json.load(open(sys.argv[1]))))' "$VAR/devices.json"
-  else
-    printf '%s\n' "$1"
-  fi
-}
-
-# command RequestType [Key=Value ...]: the command plist
-command_plist() {
-  python3 - "$@" <<'PY'
-import plistlib, sys, uuid
-cmd = {"RequestType": sys.argv[1]}
-for kv in sys.argv[2:]:
-    k, _, v = kv.partition("=")
-    if v in ("true", "false"):
-        v = v == "true"
-    elif v.lstrip("-").isdigit():
-        v = int(v)
-    elif "," in v:
-        v = [x for x in v.split(",") if x]
-    cmd[k] = v
-sys.stdout.buffer.write(plistlib.dumps({"Command": cmd, "CommandUUID": str(uuid.uuid4())}))
-PY
-}
-
-enqueue() { # targets, then command args
-  local ids=$1; shift
-  [ -n "$ids" ] || { echo "No devices enrolled yet."; exit 1; }
-  command_plist "$@" | curl -fsS -T - -u "nanomdm:$KEY" "$API/v1/enqueue/$ids"
-  echo
-}
-
-case "${1:-help}" in
-  pushcert)
-    [ $# -eq 3 ] || { usage; exit 2; }
-    out=$(cat "$2" "$3" | curl -fsS -T - -u "nanomdm:$KEY" "$API/v1/pushcert")
-    topic=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["topic"])')
-    printf '%s\n' "$topic" >"$ETC/topic"
-    echo "Push certificate in. Topic: $topic"
-    exec "$0" profile
-    ;;
-  profile)
-    [ -s "$ETC/topic" ] || { echo "Upload the push certificate first: mdm pushcert PUSH.pem PUSH.key"; exit 1; }
-    python3 - "$HOST" "$(cat "$ETC/topic")" "$(cat "$ETC/scep.challenge")" "$VAR/www/enroll.mobileconfig" <<'PY'
-import plistlib, sys, uuid
-host, topic, challenge, path = sys.argv[1:5]
-scep_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, host + "/scep")).upper()
-profile = {
-    "PayloadContent": [
-        {
-            "PayloadContent": {"Key Type": "RSA", "Challenge": challenge, "Key Usage": 5, "Keysize": 2048,
-                               "URL": f"https://{host}/scep", "Subject": [[["CN", "Bondtun MDM device"]]]},
-            "PayloadIdentifier": "com.faxe.bondtun.mdm.scep",
-            "PayloadType": "com.apple.security.scep",
-            "PayloadUUID": scep_uuid,
-            "PayloadVersion": 1,
-        },
-        {
-            "AccessRights": 8191,
-            "CheckOutWhenRemoved": True,
-            "IdentityCertificateUUID": scep_uuid,
-            "PayloadIdentifier": "com.faxe.bondtun.mdm.mdm",
-            "PayloadType": "com.apple.mdm",
-            "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_DNS, host + "/mdm")).upper(),
-            "PayloadVersion": 1,
-            "ServerCapabilities": ["com.apple.mdm.per-user-connections", "com.apple.mdm.bootstraptoken",
-                                   "com.apple.mdm.token"],
-            "ServerURL": f"https://{host}/mdm",
-            "SignMessage": True,
-            "Topic": topic,
-        },
-    ],
-    "PayloadDisplayName": "Bondtun MDM",
-    "PayloadDescription": "Lets your own server manage this device.",
-    "PayloadIdentifier": "com.faxe.bondtun.mdm",
-    "PayloadType": "Configuration",
-    "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_DNS, host)).upper(),
-    "PayloadVersion": 1,
-}
-with open(path, "wb") as f:
-    plistlib.dump(profile, f)
-PY
-    echo "Enrollment profile ready: open https://$HOST/enroll in Safari on each device."
-    ;;
-  devices)
-    devices_json >"$VAR/devices.json"
-    python3 - "$VAR/devices.json" <<'PY'
-import json, sys
-ds = json.load(open(sys.argv[1]))
-if not ds:
-    print("No devices enrolled yet. Open the /enroll link in Safari on a device.")
-for d in ds:
-    extra = " ".join(str(d[k]) for k in ("DeviceName", "ProductName", "OSVersion", "PhoneNumber") if k in d)
-    print(d["id"], extra)
-PY
-    ;;
-  push)
-    [ $# -eq 2 ] || { usage; exit 2; }
-    curl -fsS -u "nanomdm:$KEY" "$API/v1/push/$(targets "$2")"; echo ;;
-  info)
-    [ $# -eq 2 ] || { usage; exit 2; }
-    enqueue "$(targets "$2")" DeviceInformation \
-      Queries=DeviceName,Model,ProductName,OSVersion,PhoneNumber,CurrentCarrierNetwork,SubscriberCarrierNetwork,IsRoaming,BatteryLevel,ICCID,IMEI,WiFiMAC,IsSupervised
-    echo "Answers come back in a few seconds: mdm results" ;;
-  apps)
-    [ $# -eq 2 ] || { usage; exit 2; }
-    enqueue "$(targets "$2")" InstalledApplicationList
-    echo "Answers come back in a few seconds: mdm results" ;;
-  lock)
-    [ $# -eq 2 ] || { usage; exit 2; }
-    enqueue "$2" DeviceLock ;;
-  manage)
-    [ $# -eq 3 ] || { usage; exit 2; }
-    enqueue "$2" InstallApplication Identifier="$3" ChangeManagementState=Managed InstallAsManaged=true ManagementFlags=1 ;;
-  send)
-    [ $# -ge 3 ] || { usage; exit 2; }
-    ids=$(targets "$2"); shift 2
-    enqueue "$ids" "$@" ;;
-  results)
-    said >"$VAR/said.txt"
-    python3 - "$VAR/said.txt" "${2:-20}" <<'PY'
-import plistlib, re, sys
-text, n = open(sys.argv[1]).read(), int(sys.argv[2])
-out = []
-for block in re.findall(r"<\?xml.*?</plist>", text, re.S):
-    try:
-        p = plistlib.loads(block.encode())
-    except Exception:
-        continue
-    if "CommandUUID" in p and "Status" in p:
-        who, status, cmd = p.get("UDID", "?"), p["Status"], p["CommandUUID"]
-        body = {k: v for k, v in p.items() if k not in ("UDID", "CommandUUID", "Status", "EnrollmentID")}
-        out.append(f"{who} {status} {cmd}\n  {body}")
-print("\n".join(out[-n:]) or "Nothing yet.")
-PY
-    ;;
-  help|-h|--help) usage ;;
-  *) usage; exit 2 ;;
-esac
-MDM
-  chmod 755 /usr/local/bin/mdm
+# mdm, the command (tools/mdm.py from the same branch as this script).
+install_mdm() {
+  local tmp
+  tmp=$(mktemp)
+  curl -fsSL "$RAW/mdm.py" -o "$tmp" || die "Couldn't download $RAW/mdm.py"
+  python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$tmp" ||
+    die "$RAW/mdm.py came down broken; run this again."
+  install -m 755 "$tmp" /usr/local/bin/mdm
+  rm -f "$tmp"
 }
 
 # Everything above is read before any of it runs, so a cut-off download does
