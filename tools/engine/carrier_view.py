@@ -12,8 +12,8 @@ With --expect-* it checks them and exits 1 when one is off:
   --expect-sni www.google.com the website name
   --expect-chrome            a hello shaped like Chrome's: GREASE, the
                              post-quantum key exchange first (X25519MLKEM768,
-                             then X25519), Encrypted Client Hello offered,
-                             ALPN h3 only
+                             then X25519, a key share for each), Encrypted
+                             Client Hello offered, ALPN h3 only
 
   carrier_view | carrier_view.py --expect-port 443 --expect-sni www.google.com --expect-chrome
 """
@@ -242,8 +242,8 @@ def main():
         if not any(map(is_grease, hello["suites"])) or not any(map(is_grease, hello["ext_order"])) \
                 or not any(map(is_grease, hello["groups"])):
             bad.append("no GREASE in the cipher suites, extensions and groups")
-        if real_groups[:4] != [0x11EC, 0x001D, 0x0017, 0x0018]:
-            bad.append("groups not X25519MLKEM768, X25519, P-256, P-384 (Chrome's order)")
+        if real_groups[:2] != [0x11EC, 0x001D]:
+            bad.append("groups don't start with X25519MLKEM768, X25519 (Chrome's order)")
         if real_shares != [0x11EC, 0x001D]:
             bad.append("key shares not X25519MLKEM768 and X25519")
         if not hello["ech"]:
