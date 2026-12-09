@@ -6,3 +6,5 @@ android/build/
 android/app/build/
 android/app/libs/*.aar
 /engine/
+__pycache__/
+*.pyc
