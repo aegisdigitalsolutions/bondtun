@@ -302,7 +302,7 @@ enum ProfileCodec {
                     let name = ProfileDocument.trimmed(String(l[..<eq]))
                     let link = ProfileDocument.trimmed(String(l[l.index(after: eq)...]))
                     guard !name.isEmpty, var exit = ExitLink.parse(link, name: name) else {
-                        fail(i, "Not a server link. It should look like  Miami = mqvpn://1.2.3.4:10020?key=…")
+                        fail(i, "Not a server link. It should look like  Miami = mqvpn://1.2.3.4:443?key=…")
                         continue
                     }
                     if config.exits.contains(where: { $0.name == name }) {

@@ -662,4 +662,94 @@ patch("tests/test_api.c",
       "    run_transport_send_mapping_partial_would_block_zero_bogus();\n"
       "    run_bondtun_send_refused_ms_follows_refused_sends();\n",
       "refused sends: the test runs with the others")
+
+# 10. The tunnel's hello looks like Chrome's. Anyone on the path can open a
+# QUIC connection's first packets (their keys come from the packet itself) and
+# read the TLS hello: the website name (profile sni), the app protocol (h3) and
+# the details a fingerprint is made of. Stock, the engine's hello offered P-256
+# first and nothing else Chrome sends, so it looked like no browser. Now the
+# phones offer Chrome's groups in Chrome's order (the post-quantum
+# X25519MLKEM768, then X25519, P-256, P-384) with key shares for the first two,
+# GREASE values, extensions in a new random order on every connection, and a
+# GREASE Encrypted Client Hello, as Chrome and Google's apps do.
+# tools/engine/carrier_view.c and carrier_view.py check it as a carrier sees it.
+# The server takes the phone's first choice among X25519MLKEM768, X25519 and
+# P-256, so neither these phones nor an older app is asked to say hello again
+# (a HelloRetryRequest costs a round trip). A server not yet on this engine
+# still answers these phones, one round trip later.
+patch("src/mqvpn_client.c",
+      "    engine_ssl.ciphers = XQC_TLS_CIPHERS;\n"
+      "    engine_ssl.groups = XQC_TLS_GROUPS;\n"
+      "\n"
+      "    xqc_engine_callback_t engine_cbs = {\n",
+      "    engine_ssl.ciphers = XQC_TLS_CIPHERS;\n"
+      "    /* Bondtun (tools/engine-patches.sh 10): Chrome's groups, in its order */\n"
+      "    engine_ssl.groups = \"X25519MLKEM768:X25519:P-256:P-384\";\n"
+      "\n"
+      "    xqc_engine_callback_t engine_cbs = {\n",
+      "Chrome's hello: the phones offer Chrome's groups")
+TLS_CTX = "third_party/xquic/src/tls/xqc_tls_ctx.c"
+patch(TLS_CTX,
+      "    if (SSL_CTX_set1_curves_list(ssl_ctx, ctx->cfg.groups) != XQC_SSL_SUCCESS) {\n"
+      "        xqc_log(ctx->log, XQC_LOG_ERROR, \"|SSL_CTX_set1_groups_list failed| error info:%s|\", \n"
+      "                ERR_error_string(ERR_get_error(), NULL));\n"
+      "        goto fail;\n"
+      "    }\n"
+      "\n"
+      "    /* enable session cache */\n",
+      "    if (SSL_CTX_set1_curves_list(ssl_ctx, ctx->cfg.groups) != XQC_SSL_SUCCESS) {\n"
+      "        xqc_log(ctx->log, XQC_LOG_ERROR, \"|SSL_CTX_set1_groups_list failed| error info:%s|\", \n"
+      "                ERR_error_string(ERR_get_error(), NULL));\n"
+      "        goto fail;\n"
+      "    }\n"
+      "\n"
+      "#ifdef OPENSSL_IS_BORINGSSL\n"
+      "    /* Bondtun (tools/engine-patches.sh 10): GREASE values and a new random\n"
+      "     * extension order on every connection, as Chrome sends */\n"
+      "    SSL_CTX_set_grease_enabled(ssl_ctx, 1);\n"
+      "    SSL_CTX_set_permute_extensions(ssl_ctx, 1);\n"
+      "#endif\n"
+      "\n"
+      "    /* enable session cache */\n",
+      "Chrome's hello: GREASE and extensions in random order")
+patch(TLS_CTX,
+      "    /* set curves list */\n"
+      "    if (SSL_CTX_set1_curves_list(ssl_ctx, ctx->cfg.groups) != XQC_SSL_SUCCESS) {\n"
+      "        xqc_log(ctx->log, XQC_LOG_ERROR, \"|SSL_CTX_set1_groups_list failed| error info:%s|\",\n"
+      "                ERR_error_string(ERR_get_error(), NULL));\n"
+      "        goto fail;\n"
+      "    }\n",
+      "    /* set curves list */\n"
+      "    if (SSL_CTX_set1_curves_list(ssl_ctx, ctx->cfg.groups) != XQC_SSL_SUCCESS) {\n"
+      "        xqc_log(ctx->log, XQC_LOG_ERROR, \"|SSL_CTX_set1_groups_list failed| error info:%s|\",\n"
+      "                ERR_error_string(ERR_get_error(), NULL));\n"
+      "        goto fail;\n"
+      "    }\n"
+      "\n"
+      "#ifdef OPENSSL_IS_BORINGSSL\n"
+      "    /* Bondtun (tools/engine-patches.sh 10): the client's first choice among\n"
+      "     * the first three, so a phone sending X25519MLKEM768 + X25519 (Chrome's\n"
+      "     * hello) or one still sending P-256 gets no HelloRetryRequest. */\n"
+      "    {\n"
+      "        static const uint16_t bt_groups[] = {SSL_GROUP_X25519_MLKEM768, SSL_GROUP_X25519,\n"
+      "                                             SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1,\n"
+      "                                             SSL_GROUP_SECP521R1};\n"
+      "        static const uint32_t bt_flags[] = {SSL_GROUP_FLAG_EQUAL_PREFERENCE_WITH_NEXT,\n"
+      "                                            SSL_GROUP_FLAG_EQUAL_PREFERENCE_WITH_NEXT, 0, 0, 0};\n"
+      "        if (!SSL_CTX_set1_group_ids_with_flags(ssl_ctx, bt_groups, bt_flags, 5)) {\n"
+      "            xqc_log(ctx->log, XQC_LOG_ERROR, \"|bondtun server groups failed|\");\n"
+      "            goto fail;\n"
+      "        }\n"
+      "    }\n"
+      "#endif\n",
+      "Chrome's hello: the server takes the phone's first choice")
+patch("third_party/xquic/src/tls/xqc_tls.c",
+      "    SSL_set_tlsext_host_name(ssl, hostname);\n",
+      "    SSL_set_tlsext_host_name(ssl, hostname);\n"
+      "#ifdef OPENSSL_IS_BORINGSSL\n"
+      "    /* Bondtun (tools/engine-patches.sh 10): a GREASE Encrypted Client Hello,\n"
+      "     * as Chrome sends; a server without ECH keys ignores it */\n"
+      "    SSL_set_enable_ech_grease(ssl, 1);\n"
+      "#endif\n",
+      "Chrome's hello: Encrypted Client Hello GREASE")
 PY

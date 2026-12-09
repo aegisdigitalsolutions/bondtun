@@ -19,7 +19,7 @@ data class Exit(
     val name: String,
     val flag: String = "🌐",
     val host: String,
-    val port: Int = 10020,
+    val port: Int = 443,
     val key: String,
     val pin: String = "",
     /** Reached through your server and another VPN (link has relay=1). */

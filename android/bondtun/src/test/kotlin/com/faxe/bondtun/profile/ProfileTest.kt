@@ -516,6 +516,7 @@ class ProfileTest {
         val named = ProfileValues(ProfileCodec.parse("[General]\nsni = WWW.Google.com\n").values)
         assertEquals("www.google.com", tunnelSiteName("pin", named))
         assertNull(tunnelSiteName("", named)) // no key to check the server by
-        assertNull(tunnelSiteName("pin", ProfileValues(emptyMap()))) // none set
+        assertEquals("www.google.com", tunnelSiteName("pin", ProfileValues(emptyMap()))) // the default
+        assertNull(tunnelSiteName("pin", ProfileValues(ProfileCodec.parse("[General]\nsni =\n").values))) // sni = (empty)
     }
 }

@@ -1,10 +1,12 @@
 name: Server → Bondtun's engine
 
 # tools/server-engine.sh, end to end, the way it runs on the Linode: build the
-# pinned engine with Bondtun's changes, run the engine's own network tests on
-# that build, set up a stock server as tools/exit-server.sh does, switch it,
-# check bondtun.conf (read, refused, the budget on a real download), go back
-# to stock, and switch again.
+# pinned engine with Bondtun's changes, check what a carrier sees of the
+# phones' tunnel, run the engine's own network tests on that build, set up a
+# stock server as tools/exit-server.sh does (on UDP 443, taking it from an old
+# sing-box), connect this build's client to it, switch it, check bondtun.conf
+# (read, refused, the budget on a real download), go back to stock, and switch
+# again.
 on:
   push:
     paths: ['engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/server-engine.sh', 'tools/exit-server.sh', '.github/workflows/server-engine.yml']
@@ -23,6 +25,9 @@ jobs:
         run: |
           bash -n tools/server-engine.sh
           shellcheck -S warning tools/server-engine.sh
+          sh -n tools/exit-server.sh
+          shellcheck -S warning tools/exit-server.sh
+          python3 -m py_compile tools/engine/carrier_view.py
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_tuning_test" tools/engine/server_tuning_test.c
           "$RUNNER_TEMP/server_tuning_test"
 
@@ -32,6 +37,23 @@ jobs:
 
       - name: Build the server engine, as on the Linode
         run: sudo BONDTUN_SRC="$GITHUB_WORKSPACE" bash tools/server-engine.sh --build-only
+
+      # The phones' engine, as a carrier sees it: their first packets opened
+      # the way anyone on the path can (tools/engine/carrier_view.py), for
+      # the port, the website name and a hello shaped like Chrome's.
+      - name: What a carrier sees of the tunnel
+        run: |
+          sudo apt-get install -y -qq python3-cryptography >/dev/null
+          B=$(sudo find "$ENG/third_party/xquic/third_party/boringssl/build" -name libssl.a | head -1)
+          C=$(sudo find "$ENG/third_party/xquic/third_party/boringssl/build" -name libcrypto.a | head -1)
+          sudo cc -O1 -Wall -Werror -I "$ENG/include" -o "$RUNNER_TEMP/carrier_view" tools/engine/carrier_view.c \
+            "$ENG/build/libmqvpn.a" "$ENG/build/liblwip_core.a" "$ENG/third_party/xquic/build/libxquic-static.a" \
+            "$B" "$C" -lm -lpthread -ldl -lstdc++
+          for run in 1 2; do
+            "$RUNNER_TEMP/carrier_view" www.google.com 443 >"$RUNNER_TEMP/first-packets.txt"
+            python3 tools/engine/carrier_view.py --expect-port 443 --expect-sni www.google.com --expect-chrome \
+              <"$RUNNER_TEMP/first-packets.txt"
+          done
 
       # The engine's API tests, built with Bondtun's changes (and with
       # Bondtun's own tests that tools/engine-patches.sh adds to them).
@@ -44,12 +66,59 @@ jobs:
           sudo "$ENG/scripts/ci_e2e/run_test.sh" "$ENG/build/mqvpn" --log-level info
           sudo "$ENG/scripts/ci_e2e/run_throughput_floor_test.sh" "$ENG/build/mqvpn"
 
+      - name: A phone's network (a namespace with its own link to the server)
+        run: |
+          sudo ip netns add btc
+          sudo ip link add btc0 type veth peer name btc1
+          sudo ip link set btc1 netns btc
+          sudo ip addr add 192.168.77.1/24 dev btc0
+          sudo ip link set btc0 up
+          sudo ip netns exec btc ip addr add 192.168.77.2/24 dev btc1
+          sudo ip netns exec btc ip link set btc1 up
+          sudo ip netns exec btc ip link set lo up
+
+      # An old sing-box holds UDP 443 (as on the Linode): the installer stops
+      # it and the engine takes 443, with congestion control none and the
+      # wide-open buffers.
       - name: A stock server, set up as tools/exit-server.sh does
         run: |
+          sudo systemd-run --unit=sing-box --property=Restart=always python3 -c \
+            "import socket,time; s=socket.socket(socket.AF_INET6, socket.SOCK_DGRAM); s.bind(('::', 443)); time.sleep(86400)"
+          sleep 1
+          sudo ss -lunp 'sport = :443' | grep -q python3
           sudo sh tools/exit-server.sh >"$RUNNER_TEMP/exit-server.log" 2>&1 || { grep -v "mqvpn://" "$RUNNER_TEMP/exit-server.log"; exit 1; }
+          grep -v "mqvpn://" "$RUNNER_TEMP/exit-server.log" | grep -i "stopped\|congestion" || true
           systemctl is-active mqvpn-server
+          if systemctl is-active --quiet sing-box; then echo "sing-box still runs"; exit 1; fi
+          sudo ss -lunpH 'sport = :443' | tee "$RUNNER_TEMP/443.txt"
+          grep -q '"mqvpn"' "$RUNNER_TEMP/443.txt"
+          if grep -v '"mqvpn"' "$RUNNER_TEMP/443.txt" | grep -q .; then echo "something else is on 443"; exit 1; fi
+          sudo grep -qx 'CC = none' /etc/mqvpn/server.conf
+          sudo grep -q '^Listen = 0.0.0.0:443$' /etc/mqvpn/server.conf
+          test "$(sysctl -n net.core.rmem_default)" = 16777216
+          test "$(sysctl -n net.core.wmem_default)" = 16777216
+          # run again: nothing left to change
+          sudo sh tools/exit-server.sh >"$RUNNER_TEMP/exit-server-2.log" 2>&1
+          grep -q "server.conf: already set" "$RUNNER_TEMP/exit-server-2.log"
           sha256sum /usr/local/bin/mqvpn | tee "$RUNNER_TEMP/stock.sha"
           /usr/local/bin/mqvpn --version | head -1
+
+      # The phones' new hello on a server not yet on this engine: it asks
+      # for one more round trip, and the tunnel still comes up.
+      - name: This build's client on the stock server
+        run: |
+          KEY=$(sudo sed -n '/^\[Auth\]/,/^\[/{s/^Key *= *//p}' /etc/mqvpn/server.conf | head -1)
+          test -n "$KEY"
+          sudo ip netns exec btc "$ENG/build/mqvpn" --mode client --server 192.168.77.1:443 \
+            --auth-key "$KEY" --insecure --log-level info >"$RUNNER_TEMP/client-stock.log" 2>&1 &
+          for _ in $(seq 30); do
+            sudo ip netns exec btc ip -4 -o addr show | grep -q " 10\.8\.0\." && break
+            sleep 0.5
+          done
+          SIP=$(ip -4 -o addr show mqvpn0 | awk '{print $4}' | cut -d/ -f1)
+          sudo ip netns exec btc ping -c 3 -W 2 "$SIP" || { cat "$RUNNER_TEMP/client-stock.log"; exit 1; }
+          sudo pkill -f "mqvpn --mode client" || true
+          sleep 1
 
       - name: Switch it to Bondtun's engine
         run: |
@@ -89,20 +158,12 @@ jobs:
 
       - name: A download through it, then with limit-mbps
         run: |
-          sudo ip netns add btc
-          sudo ip link add btc0 type veth peer name btc1
-          sudo ip link set btc1 netns btc
-          sudo ip addr add 192.168.77.1/24 dev btc0
-          sudo ip link set btc0 up
-          sudo ip netns exec btc ip addr add 192.168.77.2/24 dev btc1
-          sudo ip netns exec btc ip link set btc1 up
-          sudo ip netns exec btc ip link set lo up
           KEY=$(sudo sed -n '/^\[Auth\]/,/^\[/{s/^Key *= *//p}' /etc/mqvpn/server.conf | head -1)
           test -n "$KEY"
           client() {
             sudo pkill -f "mqvpn --mode client" || true
             sleep 1
-            sudo ip netns exec btc /usr/local/bin/mqvpn --mode client --server 192.168.77.1:10020 \
+            sudo ip netns exec btc /usr/local/bin/mqvpn --mode client --server 192.168.77.1:443 \
               --auth-key "$KEY" --insecure --log-level info >"$RUNNER_TEMP/client.log" 2>&1 &
             for _ in $(seq 20); do
               sudo ip netns exec btc ip -4 -o addr show | grep -q " 10\.8\.0\." && return 0
@@ -150,4 +211,6 @@ jobs:
         run: |
           sudo journalctl -u mqvpn-server -n 80 --no-pager || true
           cat "$RUNNER_TEMP/client.log" 2>/dev/null || true
+          cat "$RUNNER_TEMP/client-stock.log" 2>/dev/null || true
+          cat "$RUNNER_TEMP/exit-server.log" 2>/dev/null | grep -v "mqvpn://" || true
           sudo tail -60 /opt/bondtun-engine/build.log 2>/dev/null || true

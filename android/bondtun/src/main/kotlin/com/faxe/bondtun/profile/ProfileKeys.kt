@@ -238,8 +238,8 @@ object ProfileKeys {
         // General
         ProfileKey("General", "location", Kind.Text, null,
             "Which [Location] to use, by its name. Empty: the first one.", platform = P),
-        ProfileKey("General", "sni", Kind.Host, "",
-            "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works (www.google.com). Not used for a server link without a key. Empty: none (the server's address)."),
+        ProfileKey("General", "sni", Kind.Host, "www.google.com",
+            "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works. Not used for a server link without a key. Empty: the server's address, which no website shows."),
         ProfileKey("General", "dns-server", Kind.Ips, "1.1.1.1, 8.8.8.8, 1.0.0.1, 8.8.4.4",
             "DNS servers while connected, fastest first; the rest are backups. They are reached through the tunnel."),
         ProfileKey("General", "dns-boost", Kind.Bool, "true",
