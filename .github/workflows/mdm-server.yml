@@ -1,0 +1,88 @@
+name: Server → your own MDM
+
+# tools/mdm-server.sh on a fresh Ubuntu, as on the Linode: NanoMDM, SCEP and
+# Caddy come up, Caddy stays off UDP 443 (Bondtun's), the API stays on the
+# server, a push certificate goes in and the enrollment profile comes out.
+# (A self-made certificate stands in for Let's Encrypt and Apple's push
+# certificate here.)
+on:
+  push:
+    paths: ['tools/mdm-server.sh', '.github/workflows/mdm-server.yml']
+  workflow_dispatch:
+
+jobs:
+  mdm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      H: mdm.bondtun.test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Script checks
+        run: |
+          bash -n tools/mdm-server.sh
+          shellcheck -S warning tools/mdm-server.sh
+
+      - name: Apt mirror
+        run: sudo sed -i '/azure.archive.ubuntu.com/d' /etc/apt/apt-mirrors.txt || true
+
+      - name: Install, as on the Linode
+        run: |
+          echo "127.0.0.1 $H" | sudo tee -a /etc/hosts
+          sudo MDM_HOST=$H MDM_TLS=internal MDM_SKIP_DNS_CHECK=1 bash tools/mdm-server.sh
+          for u in bondtun-scep bondtun-nanomdm caddy; do systemctl is-active "$u"; done
+          sudo test -s /usr/local/bin/mdm
+
+      - name: What it serves, and what it doesn't
+        run: |
+          # SCEP hands out its CA through Caddy
+          curl -fsSk "https://$H/scep?operation=GetCACert" | openssl x509 -inform DER -noout -subject
+          # the MDM endpoint answers (a device without its identity is refused, not a 502)
+          code=$(curl -sk -o /dev/null -w '%{http_code}' -X PUT "https://$H/mdm")
+          echo "/mdm: $code"; test "$code" != 502; test "$code" != 404
+          # the API is not on the internet side
+          test "$(curl -sk -o /dev/null -w '%{http_code}' "https://$H/v1/pushcert")" = 404
+          # it is on the server
+          curl -fsS -u "nanomdm:$(sudo cat /etc/bondtun-mdm/api.key)" http://127.0.0.1:9000/version
+          # UDP 443 stays Bondtun's
+          if sudo ss -lunpH 'sport = :443' | grep -q caddy; then echo "Caddy took UDP 443"; exit 1; fi
+          # SCEP's port isn't reachable from outside the server
+          sudo iptables -C INPUT -p tcp --dport 8080 ! -i lo -j DROP
+
+      - name: A push certificate in, the enrollment profile out
+        run: |
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout push.key -out push.pem \
+            -subj "/UID=com.apple.mgmt.External.ci-test/CN=APSP:ci-test" 2>/dev/null
+          sudo mdm pushcert push.pem push.key | tee pushcert.log
+          grep -q "com.apple.mgmt.External.ci-test" pushcert.log
+          curl -fsSk -D headers.txt "https://$H/enroll" -o enroll.mobileconfig
+          grep -qi "content-type: application/x-apple-aspen-config" headers.txt
+          python3 - <<'PY'
+          import plistlib
+          p = plistlib.load(open("enroll.mobileconfig", "rb"))
+          scep, mdm = p["PayloadContent"]
+          assert scep["PayloadType"] == "com.apple.security.scep"
+          assert scep["PayloadContent"]["URL"] == "https://mdm.bondtun.test/scep"
+          assert mdm["PayloadType"] == "com.apple.mdm"
+          assert mdm["ServerURL"] == "https://mdm.bondtun.test/mdm"
+          assert mdm["Topic"] == "com.apple.mgmt.External.ci-test"
+          assert mdm["IdentityCertificateUUID"] == scep["PayloadUUID"]
+          print("enrollment profile: ok")
+          PY
+          sudo mdm devices
+          sudo mdm results
+
+      - name: "Run again, nothing lost"
+        run: |
+          KEY=$(sudo cat /etc/bondtun-mdm/api.key)
+          sudo MDM_HOST=$H MDM_TLS=internal MDM_SKIP_DNS_CHECK=1 bash tools/mdm-server.sh
+          test "$(sudo cat /etc/bondtun-mdm/api.key)" = "$KEY"
+          sudo test -s /var/lib/bondtun-mdm/www/enroll.mobileconfig
+          for u in bondtun-scep bondtun-nanomdm caddy; do systemctl is-active "$u"; done
+
+      - name: Logs
+        if: failure()
+        run: |
+          for u in bondtun-scep bondtun-nanomdm caddy; do sudo journalctl -u "$u" -n 40 --no-pager || true; done
