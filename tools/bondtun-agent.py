@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -50,11 +51,13 @@ busy = threading.Lock()
 NETWORK = os.environ.get("BONDTUN_NETWORK_FILE", "/etc/bondtun/network.json")
 ONLINE_S = 45            # a device that said hello this recently is online
 FORGET_S = 30 * 86400    # one not heard from in a month leaves the list
+CHECKPOINT_S = 300       # a hello that changes nothing still saves its time this often
 DEVICE_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 DEVICE_NAME = re.compile(r"^[^\x00-\x1f]{1,40}$")
 PLATFORMS = ("ios", "ipados", "android", "other")
 net_lock = threading.Lock()
 devices = {}             # id -> the device's last hello
+saved_at = 0.0           # when the list was last written
 
 
 def load_network():
@@ -70,14 +73,23 @@ def load_network():
 
 
 def save_network():
+    global saved_at
     tmp = NETWORK + ".new"
     try:
         os.makedirs(os.path.dirname(NETWORK), mode=0o700, exist_ok=True)
         with open(tmp, "w") as out:
             json.dump({"devices": list(devices.values())}, out)
         os.replace(tmp, NETWORK)
+        saved_at = time.time()
     except OSError as e:
         sys.stderr.write(f"bondtun-agent: couldn't save the network list: {e}\n")
+
+
+def final_save():
+    """On the way out (systemd stopping or restarting the agent): the latest
+    check-in times, so devices come back online at once."""
+    with net_lock:
+        save_network()
 
 
 def network_view(now=None):
@@ -240,7 +252,8 @@ class Handler(BaseHTTPRequestHandler):
             old = devices.get(dev["id"], {})
             devices[dev["id"]] = dev
             changed = not known or any(old.get(k) != dev[k] for k in ("name", "platform", "ip", "lan", "lines", "sharing"))
-            if changed:
+            # a changed device is saved now; the check-in time alone every few minutes
+            if changed or dev["seen"] - saved_at >= CHECKPOINT_S:
                 save_network()
         self.reply(200, {"devices": network_view(), "you": dev["id"]})
 
@@ -337,6 +350,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     load_network()
+
+    def stop(_signum, _frame):
+        final_save()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
     httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     httpd.daemon_threads = True
     sys.stderr.write(f"bondtun-agent: listening on {PORT}\n")
