@@ -2,6 +2,7 @@
 // configuration, starts/stops/reconnects, and polls live numbers once a second.
 import Foundation
 import NetworkExtension
+import UIKit
 
 struct LineRate: Identifiable, Equatable {
     var id: String { name }
@@ -30,6 +31,10 @@ final class TunnelService: ObservableObject {
     @Published private(set) var applying = false
     /// Test mode: settings tried live on the running tunnel, not saved (key id: value).
     @Published private(set) var testValues: [String: String] = [:]
+    /// The super network: every device signed in with this server's link.
+    @Published private(set) var network: [NetDevice] = []
+    /// Why the last hello to your server failed; nil when it went through.
+    @Published private(set) var networkNote: String?
 
     private var applyTask: Task<Void, Never>?
     private static let appliedKey = "bondtun.applied.v5"
@@ -37,6 +42,18 @@ final class TunnelService: ObservableObject {
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
     private var poller: Task<Void, Never>?
+    private var networkTask: Task<Void, Never>?
+    private var lastPeers: [String]?
+
+    /// This device's id in the super network: random, kept on the device, so
+    /// two devices with one name stay two.
+    static let networkID: String = {
+        let d = UserDefaults.standard
+        if let id = d.string(forKey: "bondtun.network.id") { return id }
+        let id = "ios-" + UUID().uuidString.lowercased()
+        d.set(id, forKey: "bondtun.network.id")
+        return id
+    }()
     private var previous: (time: Double, bytes: [String: (tx: UInt64, rx: UInt64)])?
 
     var isRunning: Bool { status == .connected || status == .connecting || status == .reasserting }
@@ -288,12 +305,54 @@ final class TunnelService: ObservableObject {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+        networkTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.helloNetwork()
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
     }
 
     private func stopPolling() {
         poller?.cancel()
         poller = nil
+        networkTask?.cancel()
+        networkTask = nil
+        lastPeers = nil
         previous = nil
+    }
+
+    /// The super network: this device says hello to your server's agent and
+    /// gets the list of your devices back; the tunnel gets the local
+    /// addresses of the ones that share their lines.
+    private func helloNetwork() async {
+        guard isConnected, let cfg = appliedConfig, let exit = cfg.currentExit,
+              let ip = snapshot?.tunnel?.assignedIp, let gw = ServerAgent.gateway(forAssigned: ip) else { return }
+        let name = cfg.lines.deviceName.trimmingCharacters(in: .whitespaces)
+        let hello = NetHello(
+            id: Self.networkID,
+            name: String((name.isEmpty ? UIDevice.current.name : name).prefix(40)),
+            platform: UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios",
+            lan: SuperNetwork.localNetworks(),
+            lines: Array(lines.map(\.name).prefix(8)),
+            sharing: cfg.lines.share && !cfg.lines.teamKey.isEmpty)
+        do {
+            network = try await ServerAgent(host: gw, key: exit.key).network(hello)
+            networkNote = nil
+        } catch {
+            networkNote = error.localizedDescription
+            return
+        }
+        let peers = SuperNetwork.lenderAddresses(network, me: Self.networkID)
+        guard peers != lastPeers, let session = manager?.connection as? NETunnelProviderSession else { return }
+        let sent: Data? = await withCheckedContinuation { cont in
+            do {
+                try session.sendProviderMessage(NetworkPeersMessage(addresses: peers).encode()) { cont.resume(returning: $0) }
+            } catch {
+                cont.resume(returning: nil)
+            }
+        }
+        if sent != nil { lastPeers = peers }
     }
 
     /// Test mode: tries `value` for `id` on the running tunnel, with whatever

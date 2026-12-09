@@ -39,6 +39,10 @@ final class RelayManager {
     private let fence = DispatchGroup()
 
     private var lenders: [UInt32: Lender] = [:]
+    /// The super network: local addresses of your devices that share lines,
+    /// from your server (app → NetworkPeersMessage). Asked directly, on any
+    /// subnet your Wi-Fi reaches, besides the search of its own subnet.
+    private var networkPeers: [UInt32] = []
     private var slots: [Key: Slot] = [:]
     private var cooldown: [Key: UInt64] = [:]
     private var probeFD: Int32 = -1
@@ -179,9 +183,24 @@ final class RelayManager {
         }
     }
 
+    /// From the app (tick thread): where your devices that share lines are.
+    func setNetworkPeers(_ addresses: [String]) {
+        var out: [UInt32] = []
+        for p in addresses {
+            var a = in_addr()
+            if inet_pton(AF_INET, p.trimmingCharacters(in: .whitespaces), &a) == 1 {
+                out.append(UInt32(bigEndian: a.s_addr))
+            }
+        }
+        guard out != networkPeers else { return }
+        networkPeers = out
+        lastProbe = 0   // ask them now
+        log.notice("[relay] super network: \(out.count, privacy: .public) sharing device address(es)")
+    }
+
     private func probe(token: [UInt8]) {
         guard let l = lan else { return }
-        var targets: [UInt32] = []
+        var targets: [UInt32] = networkPeers
         for p in config.peers {
             var a = in_addr()
             if inet_pton(AF_INET, p.trimmingCharacters(in: .whitespaces), &a) == 1 {
