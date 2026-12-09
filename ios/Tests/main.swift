@@ -152,7 +152,11 @@ check(ServerSettings(providerConfiguration: named.providerConfiguration(for: pin
 check(ServerSettings(providerConfiguration: named.providerConfiguration(for: c.exits[0]), authKey: "k")?.serverName
       == "", "no site name for a server link without a key")
 check(ServerSettings(providerConfiguration: c.providerConfiguration(for: pinned), authKey: "k")?.serverName
-      == "", "no site name unless the profile sets one")
+      == "www.google.com", "www.google.com unless the profile says otherwise")
+var bare = c
+bare.set(K.sni, "")
+check(ServerSettings(providerConfiguration: bare.providerConfiguration(for: pinned), authKey: "k")?.serverName
+      == "", "sni = (empty): the server's address")
 
 var allUDP = c
 allUDP.set(K.copyToEveryLine, "all-udp")

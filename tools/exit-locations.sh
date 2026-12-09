@@ -486,7 +486,10 @@ fi
 # ---- the links -------------------------------------------------------------
 
 IP=$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
-LINK=$(mqvpn-server-info --host "$IP:$BASEPORT" </dev/null 2>/dev/null | grep -o 'mqvpn://[^[:space:]]*' | head -1)
+# The main server's own port (443 since tools/exit-server.sh moved it there).
+MAINPORT=$(sed -n '/^\[Interface\]/,/^\[/ s/^[[:space:]]*Listen[[:space:]]*=.*:\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$MAIN" | head -1)
+MAINPORT=${MAINPORT:-443}
+LINK=$(mqvpn-server-info --host "$IP:$MAINPORT" </dev/null 2>/dev/null | grep -o 'mqvpn://[^[:space:]]*' | head -1)
 [ -n "$LINK" ] || { echo "Could not read the server link (mqvpn-server-info)."; exit 1; }
 
 sleep 2
@@ -495,10 +498,10 @@ for i in $(seq 1 "$COUNT"); do
   systemctl is-active --quiet bondtun-entry@"$i" || { echo "Location $i did not start:"; journalctl -u bondtun-entry@"$i" -n 15 --no-pager; }
 done
 
-python3 - "$LINK" "$IP" "$BASEPORT" "$DIR/locations.json" <<'PY'
+python3 - "$LINK" "$IP" "$MAINPORT" "$DIR/locations.json" <<'PY'
 import json, sys
 from urllib.parse import quote
-link, ip, baseport, path = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+link, ip, mainport, path = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 query = link.split("?", 1)[1] if "?" in link else ""
 locs = json.load(open(path))
 print("Locations:", ", ".join(f"{l['flag']} {l['name']}" for l in locs))
@@ -506,7 +509,7 @@ print()
 print("Copy everything between the lines, then in Bondtun: Location → Paste server link (iPhone)")
 print("or Add from links (S26):")
 print("-" * 60)
-print(f"mqvpn://{ip}:{baseport}?{query}&name={quote('Miami (direct)')}&flag={quote('🇺🇸')}")
+print(f"mqvpn://{ip}:{mainport}?{query}&name={quote('Miami (direct)')}&flag={quote('🇺🇸')}")
 for l in locs:
     print(f"mqvpn://{ip}:{l['port']}?{query}&name={quote(l['name'])}&flag={quote(l['flag'])}&relay=1")
 print("-" * 60)

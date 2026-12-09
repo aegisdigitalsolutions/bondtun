@@ -245,7 +245,7 @@ struct ExitEditor: View {
 
     private var problem: String? {
         if name.trimmingCharacters(in: .whitespaces).isEmpty { return "Give it a name." }
-        if parsed == nil { return "Address must look like 104.64.96.147:10020." }
+        if parsed == nil { return "Address must look like 104.64.96.147:443." }
         if key.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the server key." }
         return nil
     }
@@ -279,7 +279,7 @@ struct ExitEditor: View {
             } header: {
                 Text("Location")
             } footer: {
-                Text("The flag is any emoji. The address is your server's IP and the engine's UDP port (yours is 10020).")
+                Text("The flag is any emoji. The address is your server's IP and the engine's UDP port (yours is 443).")
             }
             Section {
                 HStack {

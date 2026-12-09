@@ -201,8 +201,8 @@ enum ProfileKeys {
         // MARK: General
         ProfileKey(section: "General", name: "location", kind: .text, defaultValue: nil,
                    note: "Which [Location] to use, by its name. Empty: the first one."),
-        ProfileKey(section: "General", name: "sni", kind: .host, defaultValue: "",
-                   note: "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works (www.google.com). Not used for a server link without a key. Empty: none (the server's address)."),
+        ProfileKey(section: "General", name: "sni", kind: .host, defaultValue: "www.google.com",
+                   note: "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works. Not used for a server link without a key. Empty: the server's address, which no website shows."),
         ProfileKey(section: "General", name: "dns-server", kind: .ips,
                    defaultValue: "1.1.1.1, 8.8.8.8, 1.0.0.1, 8.8.4.4",
                    note: "DNS servers while connected, fastest first; the rest are backups. They are reached through the tunnel."),

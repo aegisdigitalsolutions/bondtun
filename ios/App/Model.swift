@@ -9,7 +9,7 @@ struct Exit: Codable, Identifiable, Hashable {
     var name: String
     var flag: String = "🌐"
     var host: String
-    var port: Int = 10020
+    var port: Int = 443
     var key: String
     var pin: String = ""
     var insecure: Bool = false

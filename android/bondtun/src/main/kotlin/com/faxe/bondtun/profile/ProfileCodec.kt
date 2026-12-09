@@ -171,7 +171,7 @@ object ProfileCodec {
                     val name = if (eq > 0) ProfileDocument.trimmed(l.substring(0, eq)) else ""
                     val link = if (eq > 0) ProfileDocument.trimmed(l.substring(eq + 1)) else ""
                     if (name.isEmpty() || !link.startsWith("mqvpn://")) {
-                        fail(i, "Not a server link. It should look like  Miami = mqvpn://1.2.3.4:10020?key=…")
+                        fail(i, "Not a server link. It should look like  Miami = mqvpn://1.2.3.4:443?key=…")
                         continue
                     }
                     if (locations.any { it.first == name }) {

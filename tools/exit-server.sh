@@ -1,14 +1,39 @@
 #!/bin/sh
-# Bondtun 4 exit server: the mqvpn multipath engine on UDP 10020.
+# Bondtun exit server: the mqvpn multipath engine on UDP 443, the port every
+# HTTP/3 website uses, so to a carrier the tunnel is one more site (the phones
+# also show a real site's name in it: profile sni). Wide open: congestion
+# control none and no speed cap on the server; each phone's profile does the
+# regulating.
 # Run as root on your Linode (or on a fresh Ubuntu server in another region to
-# add a location). Safe to run again: it only fixes what is missing.
+# add a location). Safe to run again: it puts back whatever is off.
 #
 #   curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/exit-server.sh | sh
 #
 # At the end it prints the mqvpn:// link to paste in Bondtun (Location → Paste server link).
+# PORT=... picks another port (the default is 443).
 set -eu
-PORT=${PORT:-10020}
+PORT=${PORT:-443}
 CONF=/etc/mqvpn/server.conf
+
+# UDP $PORT is Bondtun's alone. Another program on it (the old sing-box, say)
+# answers the phones' hello with its own certificate, and the phones refuse it.
+# Stop it, and keep its service from starting again.
+free_port() {
+  for pid in $(ss -lunpH "sport = :$PORT" 2>/dev/null | grep -v '"mqvpn"' | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+    name=$(ps -o comm= -p "$pid" 2>/dev/null || true)
+    unit=$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+    case "$unit" in
+      *.service)
+        systemctl disable --now "$unit" </dev/null >/dev/null 2>&1 || systemctl stop "$unit" </dev/null >/dev/null 2>&1 || true
+        echo "Stopped $name ($unit): it held UDP $PORT." ;;
+      *)
+        kill "$pid" 2>/dev/null || true
+        echo "Stopped $name (pid $pid): it held UDP $PORT." ;;
+    esac
+  done
+  sleep 1
+}
+free_port
 
 if ! command -v mqvpn >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
   echo "Installing the mqvpn engine (server side)..."
@@ -17,29 +42,48 @@ if ! command -v mqvpn >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
   bash /tmp/mqvpn-install.sh --start --port "$PORT" --subnet 10.8.0.0/24 </dev/null
 fi
 
-# Settings Bondtun's modes rely on: per-client download scheduler (Calls and
-# Money pick their own), TCP streams (Hybrid) and the QUIC reorder buffer.
-python3 - "$CONF" <<'PY'
+# Settings Bondtun relies on: the port; congestion control none (wide open:
+# the phones regulate); the per-client download scheduler; TCP streams
+# (Hybrid) and the QUIC reorder buffer.
+python3 - "$CONF" "$PORT" <<'PY'
 import re, sys
-path = sys.argv[1]
+path, port = sys.argv[1], sys.argv[2]
 text = open(path).read()
-want = {"Multipath": {"AllowClientScheduler": "true"},
+want = {"Multipath": {"AllowClientScheduler": "true", "CC": "none"},
         "Hybrid": {"Enabled": "true"},
         "Reorder": {"Enabled": "true"}}
 lines = text.splitlines()
 changed = False
-for sec, kv in want.items():
+
+def section_range(sec):
     start = next((i for i, l in enumerate(lines) if l.strip().lower() == f"[{sec.lower()}]"), None)
+    if start is None:
+        return None, None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+    return start, end
+
+# The port: keep the address the server listens on, change only the port.
+start, end = section_range("Interface")
+if start is not None:
+    for i in range(start + 1, end):
+        m = re.match(r"\s*Listen\s*=\s*(\S+):(\d+)\s*$", lines[i], re.I)
+        if m and m.group(2) != port:
+            lines[i] = f"Listen = {m.group(1)}:{port}"
+            changed = True
+for sec, kv in want.items():
+    start, end = section_range(sec)
     if start is None:
         lines += ["", f"[{sec}]"] + [f"{k} = {v}" for k, v in kv.items()]
         changed = True
         continue
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
     for k, v in kv.items():
         hit = next((i for i in range(start + 1, end) if re.match(rf"\s*#?\s*{k}\s*=", lines[i], re.I)), None)
         new = f"{k} = {v}"
         if hit is None:
-            lines.insert(end, new); end += 1; changed = True
+            at = end
+            while at > start + 1 and not lines[at - 1].strip():
+                at -= 1  # before the blank lines that end the section
+            lines.insert(at, new); end += 1; changed = True
         elif lines[hit].strip() != new:
             lines[hit] = new; changed = True
 # No IPv6 inside the tunnel: the engine refuses IPv6 unless every packet has
@@ -54,15 +98,41 @@ if changed:
 print("server.conf:", "updated" if changed else "already set")
 PY
 
+# No cap on what the server sends: a speed limit or follow-% in bondtun.conf
+# (tools/server-engine.sh) goes back to off.
+if [ -f /etc/mqvpn/bondtun.conf ]; then
+  sed -i -E 's/^[[:space:]]*(limit-mbps|follow-percent|follow-window-ms|follow-start-mbps)[[:space:]]*=/# &/' /etc/mqvpn/bondtun.conf
+fi
+
+# Network buffers big enough that the server drops or holds back nothing: the
+# kernel's defaults (208 KB a socket, 1000 packets waiting) are far below what
+# several phones' lines deliver at once.
+cat >/etc/sysctl.d/99-bondtun-wide-open.conf <<'EOF'
+# Bondtun (tools/exit-server.sh): wide open
+net.core.rmem_max = 67108864
+net.core.wmem_max = 67108864
+net.core.rmem_default = 16777216
+net.core.wmem_default = 16777216
+net.core.netdev_max_backlog = 30000
+EOF
+sysctl -q -p /etc/sysctl.d/99-bondtun-wide-open.conf
+
 # Open the port (some images ship a default-drop firewall).
 nft insert rule inet filter input udp dport "$PORT" accept 2>/dev/null || true
 nft insert rule inet filter forward iifname "mqvpn0" accept 2>/dev/null || true
 nft insert rule inet filter forward oifname "mqvpn0" accept 2>/dev/null || true
 command -v ufw >/dev/null 2>&1 && ufw allow "$PORT"/udp >/dev/null 2>&1 || true
 
+free_port
+systemctl reset-failed mqvpn-server </dev/null >/dev/null 2>&1 || true
 systemctl restart mqvpn-server </dev/null
-sleep 1
+sleep 2
 systemctl is-active --quiet mqvpn-server || { journalctl -u mqvpn-server -n 30 --no-pager; exit 1; }
+if ! ss -lunpH "sport = :$PORT" | grep -q '"mqvpn"'; then
+  echo "The engine is running but not on UDP $PORT:"
+  ss -lunp "sport = :$PORT"
+  exit 1
+fi
 
 # Bondtun agent: lets the app sign in to a VPN provider for country locations
 # (Location → Sign in to a VPN provider). It answers only through the tunnel
@@ -116,6 +186,6 @@ fi
 
 IP=$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
 echo
-echo "OK  engine running on UDP $PORT. Copy this link and paste it in Bondtun → Location → Paste server link:"
+echo "OK  engine running on UDP $PORT, congestion control none. Copy this link and paste it in Bondtun → Location → Paste server link:"
 echo
 mqvpn-server-info --host "$IP:$PORT" </dev/null
