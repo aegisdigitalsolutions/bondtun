@@ -339,6 +339,7 @@ private struct KeyRow: View {
         case .ips: return "1.1.1.1, 8.8.8.8"
         case .ports: return "443"
         case .names: return "Home, Office"
+        case .host: return "www.google.com"
         case .copyPorts: return "off, all-udp or 5060, 3478"
         default: return key.defaultValue ?? ""
         }

@@ -138,6 +138,22 @@ check(!tune.ipv6 && tune.serverScheduler && tune.congestion == nil, "tuning defa
 check(HybridSettings(providerConfiguration: d)?.enabled == false, "tcp lane off")
 check(ReorderSettings(providerConfiguration: d)?.ports == [443], "reorder 443")
 check(PathPolicy(providerConfiguration: d).backup.isEmpty, "no backup lines by default")
+// The website name the tunnel shows: only for a server link with the server's
+// key, which the phone then checks the server by.
+let sniKey = ProfileKeys.all.first { $0.id == K.sni }
+check(sniKey?.problem("www.google.com") == nil && sniKey?.problem("") == nil, "a site name, or none")
+check(sniKey?.problem("203.0.113.5") != nil && sniKey?.problem("www.google") == nil, "an IP is not a site name")
+check(sniKey?.problem("-bad-.com") != nil && sniKey?.problem("a..com") != nil, "malformed names refused")
+var named = c
+named.set(K.sni, "WWW.Google.com")
+let pinned = Exit(name: "Miami", host: "203.0.113.5", key: "k", pin: "abc")
+check(ServerSettings(providerConfiguration: named.providerConfiguration(for: pinned), authKey: "k")?.serverName
+      == "www.google.com", "site name with a keyed server link")
+check(ServerSettings(providerConfiguration: named.providerConfiguration(for: c.exits[0]), authKey: "k")?.serverName
+      == "", "no site name for a server link without a key")
+check(ServerSettings(providerConfiguration: c.providerConfiguration(for: pinned), authKey: "k")?.serverName
+      == "", "no site name unless the profile sets one")
+
 var allUDP = c
 allUDP.set(K.copyToEveryLine, "all-udp")
 let s2 = SplitSettings(providerConfiguration: allUDP.providerConfiguration(for: c.exits[0]))

@@ -31,6 +31,9 @@ sealed class Kind {
     /** Any text. */
     object Text : Kind()
 
+    /** A website name (www.example.com), not an IP address. */
+    object Host : Kind()
+
     /** A number with decimals in [range]. */
     data class Dec(val range: ClosedFloatingPointRange<Double>) : Kind()
 
@@ -96,6 +99,7 @@ data class ProfileKey(
                 }
             }
             Kind.Names, Kind.Text -> null
+            Kind.Host -> if (v.isEmpty() || isHostName(v)) null else "$name takes a website name like www.google.com"
             is Kind.Dec -> {
                 val d = v.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return "$name takes a number"
                 if (d in k.range) null else "$name must be ${num(k.range.start)}-${num(k.range.endInclusive)}"
@@ -123,6 +127,19 @@ data class ProfileKey(
             if (d == Math.rint(d) && Math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
         fun isIP(s: String): Boolean = isIPv4(s) || isIPv6(s)
+
+        /**
+         * A website name like www.google.com: labels of letters, digits and hyphens separated by
+         * dots, ending in letters (so not an IP address).
+         */
+        fun isHostName(s: String): Boolean {
+            val labels = s.lowercase().split(".")
+            if (s.length > 253 || labels.size < 2 || labels.last().none { it.isLetter() }) return false
+            return labels.all { l ->
+                l.length in 1..63 && !l.startsWith("-") && !l.endsWith("-") &&
+                    l.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+            }
+        }
 
         fun isIPv4(s: String): Boolean {
             val parts = s.split(".")
@@ -166,6 +183,7 @@ object K {
     const val reconnectInterval = "general.reconnect-interval"
     const val logLevel = "general.log-level"
     const val skipApps = "general.skip-apps"
+    const val sni = "general.sni"
 
     const val mode = "engine.mode"
     const val faxeMTU = "engine.faxe-mtu"
@@ -220,6 +238,8 @@ object ProfileKeys {
         // General
         ProfileKey("General", "location", Kind.Text, null,
             "Which [Location] to use, by its name. Empty: the first one.", platform = P),
+        ProfileKey("General", "sni", Kind.Host, "",
+            "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works (www.google.com). Not used for a server link without a key. Empty: none (the server's address)."),
         ProfileKey("General", "dns-server", Kind.Ips, "1.1.1.1, 8.8.8.8, 1.0.0.1, 8.8.4.4",
             "DNS servers while connected, fastest first; the rest are backups. They are reached through the tunnel."),
         ProfileKey("General", "dns-boost", Kind.Bool, "true",

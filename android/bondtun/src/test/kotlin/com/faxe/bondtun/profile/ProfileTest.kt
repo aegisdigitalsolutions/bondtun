@@ -434,7 +434,7 @@ class ProfileTest {
     fun keysMatchTheIPhone() {
         // every key the iPhone has (ios/App/ProfileKeys.swift), so a pasted iPhone profile reads cleanly
         val iphoneKeys = listOf(
-            "general.location", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch",
+            "general.location", "general.sni", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch",
             "general.include-all-networks", "general.exclude-local-networks", "general.exclude-apns",
             "general.exclude-cellular-services", "general.exclude-device-communication", "general.enforce-routes",
             "general.disconnect-on-sleep", "general.auto-reconnect", "general.reconnect-interval", "general.on-demand",
@@ -504,5 +504,18 @@ class ProfileTest {
         val kept = ProfileCodec.parse(ProfileCodec.pasteKeepingLocal(iphone, local)).values
         assertEquals("sdk", kept["engine.tun-reader"])
         assertEquals("-8", kept["engine.thread-priority"])
+    }
+
+    @Test
+    fun theTunnelShowsASiteNameOnlyForAKeyedServerLink() {
+        val key = ProfileKeys.byId.getValue("general.sni")
+        assertNull(key.problem("www.google.com"))
+        assertNull(key.problem(""))
+        assertTrue(key.problem("203.0.113.5") != null)
+        assertTrue(key.problem("-bad-.com") != null && key.problem("a..com") != null)
+        val named = ProfileValues(ProfileCodec.parse("[General]\nsni = WWW.Google.com\n").values)
+        assertEquals("www.google.com", tunnelSiteName("pin", named))
+        assertNull(tunnelSiteName("", named)) // no key to check the server by
+        assertNull(tunnelSiteName("pin", ProfileValues(emptyMap()))) // none set
     }
 }

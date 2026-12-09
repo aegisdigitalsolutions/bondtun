@@ -20,6 +20,8 @@ struct ProfileKey: Identifiable {
         case copyPorts
         /// Any text.
         case text
+        /// A website name (www.example.com), not an IP address.
+        case host
         /// A number with decimals in the range.
         case decimal(ClosedRange<Double>)
         /// `count` comma-separated numbers with decimals, each in the range.
@@ -37,6 +39,18 @@ struct ProfileKey: Identifiable {
     var protocolValue: String? = nil
 
     var id: String { "\(section.lowercased()).\(name)" }
+
+    /// A website name like www.google.com: labels of letters, digits and
+    /// hyphens separated by dots, ending in letters (so not an IP address).
+    static func isHostName(_ s: String) -> Bool {
+        let labels = s.lowercased().split(separator: ".", omittingEmptySubsequences: false)
+        guard s.count <= 253, labels.count >= 2, let tld = labels.last,
+              tld.contains(where: { $0.isLetter }) else { return false }
+        return labels.allSatisfy { l in
+            (1...63).contains(l.count) && l.first != "-" && l.last != "-" &&
+                l.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        }
+    }
 
     /// nil when `raw` is acceptable, otherwise what is wrong.
     func problem(_ raw: String) -> String? {
@@ -74,6 +88,8 @@ struct ProfileKey: Identifiable {
             return items.count > 16 ? "\(name): at most 16 ports" : nil
         case .names, .text:
             return nil
+        case .host:
+            return v.isEmpty || ProfileKey.isHostName(v) ? nil : "\(name) takes a website name like www.google.com"
         case .decimal(let r):
             guard let d = Double(v), d.isFinite else { return "\(name) takes a number" }
             return r.contains(d) ? nil : "\(name) must be \(ProfileKey.num(r.lowerBound))-\(ProfileKey.num(r.upperBound))"
@@ -117,6 +133,7 @@ struct ProfileKey: Identifiable {
 enum K {
     static let location = "general.location"
     static let dnsServer = "general.dns-server"
+    static let sni = "general.sni"
     static let dnsBoost = "general.dns-boost"
     static let ipv6 = "general.ipv6"
     static let killSwitch = "general.kill-switch"
@@ -184,6 +201,8 @@ enum ProfileKeys {
         // MARK: General
         ProfileKey(section: "General", name: "location", kind: .text, defaultValue: nil,
                    note: "Which [Location] to use, by its name. Empty: the first one."),
+        ProfileKey(section: "General", name: "sni", kind: .host, defaultValue: "",
+                   note: "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works (www.google.com). Not used for a server link without a key. Empty: none (the server's address)."),
         ProfileKey(section: "General", name: "dns-server", kind: .ips,
                    defaultValue: "1.1.1.1, 8.8.8.8, 1.0.0.1, 8.8.4.4",
                    note: "DNS servers while connected, fastest first; the rest are backups. They are reached through the tunnel."),
