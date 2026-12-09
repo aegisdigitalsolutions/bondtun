@@ -1,9 +1,9 @@
 #!/bin/sh
 # Bondtun exit server: the mqvpn multipath engine on UDP 443, the port every
 # HTTP/3 website uses, so to a carrier the tunnel is one more site (the phones
-# also show a real site's name in it: profile sni). No speed cap on the server
-# (each phone's profile does the regulating); congestion control bbr2 so the
-# server paces itself and stays up under load, without capping throughput.
+# also show a real site's name in it: profile sni). No speed cap on the server;
+# each phone's profile does the regulating. The installer does not touch the
+# engine's congestion control — you set that yourself.
 # Run as root on your Linode (or on a fresh Ubuntu server in another region to
 # add a location). Safe to run again: it puts back whatever is off.
 #
@@ -42,15 +42,15 @@ if ! command -v mqvpn >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
   bash /tmp/mqvpn-install.sh --start --port "$PORT" --subnet 10.8.0.0/24 </dev/null
 fi
 
-# Settings Bondtun relies on: the port; congestion control bbr2 (paces the
-# server so it stays up, no throughput cap; the phones still regulate); the
-# per-client download scheduler; TCP streams (Hybrid) and the QUIC reorder
-# buffer.
+# Settings Bondtun relies on to work: the port; the per-client download
+# scheduler; TCP streams (Hybrid) and the QUIC reorder buffer. Congestion
+# control is left alone — the installer never writes a CC line, so set it
+# yourself in [Multipath] (e.g. CC = bbr).
 python3 - "$CONF" "$PORT" <<'PY'
 import re, sys
 path, port = sys.argv[1], sys.argv[2]
 text = open(path).read()
-want = {"Multipath": {"AllowClientScheduler": "true", "CC": "bbr2"},
+want = {"Multipath": {"AllowClientScheduler": "true"},
         "Hybrid": {"Enabled": "true"},
         "Reorder": {"Enabled": "true"}}
 lines = text.splitlines()
@@ -206,6 +206,6 @@ fi
 
 IP=$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
 echo
-echo "OK  engine running on UDP $PORT, congestion control bbr2. Copy this link and paste it in Bondtun → Location → Paste server link:"
+echo "OK  engine running on UDP $PORT, Copy this link and paste it in Bondtun → Location → Paste server link:"
 echo
 mqvpn-server-info --host "$IP:$PORT" </dev/null
