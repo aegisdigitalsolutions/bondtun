@@ -54,6 +54,20 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     var networkBT: BondtunTunnelConfig?
     var networkGateway: String?
 
+    // The hello loop (TunnelNetwork, another file) reaches the private engine
+    // and relays only through these — `private` keeps them to this file.
+    var networkConnected: Bool { engine != nil }
+    func networkLineNames() -> [String] {
+        var names: [String] = []
+        _ = engine?.perform { names = self.relays?.lastLineNames ?? [] }
+        return names
+    }
+    func networkApply(_ devices: [NetDevice]) {
+        _ = engine?.perform { [weak self] in
+            self?.relays?.setNetwork(devices, me: PacketTunnelProvider.networkID)
+        }
+    }
+
     override func startTunnel(options: [String: NSObject]?) async throws {
         let proto = self.protocolConfiguration as? NETunnelProviderProtocol
         let providerConfig = proto?.providerConfiguration

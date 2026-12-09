@@ -46,10 +46,8 @@ extension PacketTunnelProvider {
     }
 
     private func helloOnce() async {
-        guard let gw = networkGateway, let bt = networkBT, !networkAuthKey.isEmpty,
-              let engine, let relays else { return }
-        var lineNames: [String] = []
-        _ = engine.perform { lineNames = relays.lastLineNames }
+        guard networkConnected, let gw = networkGateway, let bt = networkBT,
+              !networkAuthKey.isEmpty else { return }
         let platform = UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"
         let name = bt.deviceName.trimmingCharacters(in: .whitespaces)
         let hello = NetHello(
@@ -57,15 +55,11 @@ extension PacketTunnelProvider {
             name: String((name.isEmpty ? "iPhone" : name).prefix(40)),
             platform: platform,
             lan: SuperNetwork.localNetworks(),
-            lines: Array(lineNames.prefix(8)),
+            lines: Array(networkLineNames().prefix(8)),
             sharing: bt.shareCellular && !bt.teamKey.isEmpty)
-        let devices: [NetDevice]
-        do {
-            devices = try await fetchNetwork(host: gw, key: networkAuthKey, hello: hello)
-        } catch {
-            return   // a miss is harmless: the list and borrowing keep their last values
-        }
-        _ = engine.perform { [weak self] in self?.relays?.setNetwork(devices, me: Self.networkID) }
+        // A miss is harmless: the list and borrowing keep their last values.
+        guard let devices = try? await fetchNetwork(host: gw, key: networkAuthKey, hello: hello) else { return }
+        networkApply(devices)
     }
 
     /// POST the hello to the agent at gateway:8765 through the tunnel and read
