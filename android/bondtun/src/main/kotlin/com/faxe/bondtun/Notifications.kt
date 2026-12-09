@@ -69,5 +69,6 @@ class BondtunApplication : Application() {
         ProfileStore.init(this)
         Notifications.ensureChannels(this)
         Tunnel.init(this)
+        SuperNetwork.init(this, Tunnel.appScope)
     }
 }

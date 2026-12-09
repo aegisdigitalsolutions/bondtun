@@ -404,5 +404,37 @@ for _ in 0..<10 { longestWait = hold.dropped(at: hold.until + 1) }
 check(longestWait == 60_000, "never more than a minute: \(longestWait)")
 check(hold.dropped(at: hold.until + 60_000) == 1000, "a minute fine after coming back: 1 s again")
 
+// The super network: the hub's list, where to ask for lines, and the app's
+// message to the tunnel (never taken for a test or a snapshot request).
+let hubJSON = """
+{"devices":[{"id":"android-1","name":"S26","platform":"android","ip":"10.8.0.3","online":true,"seen":4,
+  "lan":[{"ip":"192.168.43.1","prefix":24,"if":"swlan0"},{"ip":"192.168.1.20","prefix":24,"if":"wlan0"}],"lines":["T-Mobile"],"sharing":true},
+ {"id":"ios-me","name":"iPhone","platform":"ios","ip":"10.8.0.2","online":true,"seen":1,
+  "lan":[{"ip":"192.168.43.7","prefix":24,"if":"en0"}],"lines":["Cellular"],"sharing":true},
+ {"id":"ipad-1","name":"iPad","platform":"ipados","ip":"10.8.0.4","online":false,"seen":900,
+  "lan":[{"ip":"192.168.1.30","prefix":24}],"lines":[],"sharing":true},
+ {"id":"ios-2","name":"iPhone 2","platform":"ios","ip":"10.8.0.5","online":true,"seen":2,
+  "lan":[{"ip":"192.168.1.20","prefix":24}],"lines":[],"sharing":false}]}
+"""
+struct HubList: Decodable { let devices: [NetDevice] }
+let hub = (try? JSONDecoder().decode(HubList.self, from: Data(hubJSON.utf8)))?.devices ?? []
+check(hub.count == 4 && hub[0].lan[0].iface == "swlan0", "the hub's list reads, \"if\" included")
+check(SuperNetwork.lenderAddresses(hub, me: "ios-me") == ["192.168.43.1", "192.168.1.20"],
+      "ask the online devices that share, not this one, each address once")
+check(SuperNetwork.prefixLength(netmask: 0xFFFF_FF00) == 24 && SuperNetwork.prefixLength(netmask: 0xFFFF_FFFF) == 32
+      && SuperNetwork.prefixLength(netmask: 0) == 0 && SuperNetwork.prefixLength(netmask: 0xFF00_FF00) == nil,
+      "netmask → prefix, and a mask that isn't one refused")
+let peersMsg = NetworkPeersMessage(addresses: ["192.168.43.1"])
+check(NetworkPeersMessage.decode(peersMsg.encode()) == peersMsg, "the peers message goes to the tunnel and back")
+check(TestModeMessage.decode(peersMsg.encode()) == nil && NetworkPeersMessage.decode(tried.encode()) == nil,
+      "a peers message is not a test, nor a test a peers message")
+check(NetworkPeersMessage.decode(SnapshotRequest.encode(cursor: (sinceSeq: 1, bootId: 2))) == nil,
+      "a snapshot request is not a peers message")
+let helloJSON = (try? JSONEncoder().encode(NetHello(id: "ios-me", name: "iPhone", platform: "ios",
+                                                    lan: [NetLan(ip: "192.168.43.7", prefix: 24, iface: "en0")],
+                                                    lines: ["Cellular"], sharing: false)))
+    .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+check(helloJSON.contains("\"if\":\"en0\"") && helloJSON.contains("\"sharing\":false"), "the hello says what the hub reads")
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

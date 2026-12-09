@@ -134,9 +134,11 @@ if ! ss -lunpH "sport = :$PORT" | grep -q '"mqvpn"'; then
   exit 1
 fi
 
-# Bondtun agent: lets the app sign in to a VPN provider for country locations
-# (Location → Sign in to a VPN provider). It answers only through the tunnel
-# and only to the server key. BONDTUN_REF picks the branch to install from.
+# Bondtun agent: the super network (every device signed in with this server's
+# link says hello and gets the list of your devices) and the app's sign-in to a
+# VPN provider for country locations (Location → Sign in to a VPN provider).
+# It answers only through the tunnel and only to the server key. BONDTUN_REF
+# picks the branch to install from.
 REF=${BONDTUN_REF:-main}
 RAW="https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/$REF/tools"
 LIB=/usr/local/lib/bondtun
@@ -146,6 +148,8 @@ curl -fsSL "$RAW/exit-locations.sh" -o "$LIB/exit-locations.sh.new" && mv "$LIB/
 chmod 755 "$LIB/bondtun-agent.py" "$LIB/exit-locations.sh"
 cat >"$LIB/agent-firewall" <<'FW'
 #!/bin/sh
+# Your devices reach each other through the server (the super network).
+iptables -C FORWARD -i mqvpn0 -o mqvpn0 -j ACCEPT 2>/dev/null || iptables -I FORWARD -i mqvpn0 -o mqvpn0 -j ACCEPT
 # The agent's port (TCP 8765) only from the tunnels; everything else is dropped.
 for dev in mqvpn0 btm+; do
   iptables -C INPUT -p tcp --dport 8765 -i "$dev" -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 8765 -i "$dev" -j ACCEPT

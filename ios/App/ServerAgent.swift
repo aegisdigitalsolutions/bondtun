@@ -65,6 +65,15 @@ struct ServerAgent {
         let _: Done = try decode(try await send("DELETE", "/v1/provider", body: nil, timeout: 120))
     }
 
+    private struct NetList: Decodable { let devices: [NetDevice] }
+
+    /// The super network: says this device's hello, gets every device back.
+    func network(_ hello: NetHello) async throws -> [NetDevice] {
+        let data = try JSONEncoder().encode(hello)
+        let list: NetList = try decode(try await send("POST", "/v1/network", body: data, timeout: 10))
+        return list.devices
+    }
+
     private func decode<T: Decodable>(_ r: (code: Int, body: Data)) throws -> T {
         if r.code == 200, let v = try? JSONDecoder().decode(T.self, from: r.body) { return v }
         if let f = try? JSONDecoder().decode(Failure.self, from: r.body) { throw AgentError(message: f.error) }

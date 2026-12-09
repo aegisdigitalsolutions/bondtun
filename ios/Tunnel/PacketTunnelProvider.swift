@@ -392,6 +392,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler?(Data("ok".utf8))
             return
         }
+        // The super network: where your devices that share lines can be reached.
+        if let peers = NetworkPeersMessage.decode(messageData) {
+            guard let engine, engine.perform({ [weak self] in self?.relays?.setNetworkPeers(peers.addresses) }) else {
+                completionHandler?(nil)
+                return
+            }
+            completionHandler?(Data("ok".utf8))
+            return
+        }
         completionHandler?(snapshot?.read(request: SnapshotRequest.decode(messageData)))
     }
 

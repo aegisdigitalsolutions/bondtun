@@ -12,6 +12,17 @@
 #                            "maxActive": 1}
 #                        -> {"ok": true, "locations": [...]}  (runs exit-locations.sh)
 #   DELETE /v1/provider  -> {"ok": true}  (stops and removes every country location)
+#
+# The super network (Ponte style): every device signed in to this server with
+# its server link says hello every few seconds, and gets back the whole list:
+# each device's name, its address in the tunnel (reachable from every other
+# device, wherever each one is), its local networks and lines, and whether it
+# shares them. A device borrowing lines finds the sharing ones by those local
+# addresses, on any network the two have in common.
+#   POST   /v1/network   <- {"id", "name", "platform", "lan": [{"ip", "prefix", "if"}],
+#                            "lines": [...], "sharing": bool}
+#                        -> {"devices": [...], "you": id}
+#   GET    /v1/network   -> {"devices": [...]}
 import base64
 import hmac
 import ipaddress
@@ -22,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("BONDTUN_AGENT_PORT", "8765"))
@@ -34,6 +46,82 @@ MAX_BODY = 8 * 1024 * 1024
 FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,120}\.(ovpn|zip|conf)$", re.I)
 
 busy = threading.Lock()
+
+NETWORK = os.environ.get("BONDTUN_NETWORK_FILE", "/etc/bondtun/network.json")
+ONLINE_S = 45            # a device that said hello this recently is online
+FORGET_S = 30 * 86400    # one not heard from in a month leaves the list
+DEVICE_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+DEVICE_NAME = re.compile(r"^[^\x00-\x1f]{1,40}$")
+PLATFORMS = ("ios", "ipados", "android", "other")
+net_lock = threading.Lock()
+devices = {}             # id -> the device's last hello
+
+
+def load_network():
+    try:
+        for d in json.load(open(NETWORK)).get("devices", []):
+            if not isinstance(d, dict):
+                continue
+            dev, problem = device_hello(d, str(d.get("ip", "")), now=float(d.get("seen", 0) or 0))
+            if not problem:
+                devices[dev["id"]] = dev
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def save_network():
+    tmp = NETWORK + ".new"
+    try:
+        os.makedirs(os.path.dirname(NETWORK), mode=0o700, exist_ok=True)
+        with open(tmp, "w") as out:
+            json.dump({"devices": list(devices.values())}, out)
+        os.replace(tmp, NETWORK)
+    except OSError as e:
+        sys.stderr.write(f"bondtun-agent: couldn't save the network list: {e}\n")
+
+
+def network_view(now=None):
+    now = time.time() if now is None else now
+    with net_lock:
+        for gone in [i for i, d in devices.items() if now - d.get("seen", 0) > FORGET_S]:
+            del devices[gone]
+        out = [{"id": d["id"], "name": d["name"], "platform": d["platform"], "ip": d["ip"],
+                "online": now - d["seen"] <= ONLINE_S, "seen": max(0, int(now - d["seen"])),
+                "lan": d["lan"], "lines": d["lines"], "sharing": d["sharing"]}
+               for d in devices.values()]
+    out.sort(key=lambda d: (not d["online"], d["name"].lower(), d["id"]))
+    return out
+
+
+def device_hello(req, tunnel_ip, now=None):
+    """Checks a hello; returns (device, None) or (None, what is wrong)."""
+    if not isinstance(req, dict):
+        return None, "That request didn't make sense."
+    dev_id = str(req.get("id") or "")
+    name = str(req.get("name") or "").strip()
+    if not DEVICE_ID.match(dev_id):
+        return None, "The device has no id."
+    if not DEVICE_NAME.match(name):
+        return None, "Give the device a name (up to 40 characters)."
+    platform = str(req.get("platform") or "other").lower()
+    if platform not in PLATFORMS:
+        platform = "other"
+    raw_lan = req.get("lan") if isinstance(req.get("lan"), list) else []
+    raw_lines = req.get("lines") if isinstance(req.get("lines"), list) else []
+    lan = []
+    for entry in raw_lan[:8]:
+        try:
+            ip = ipaddress.ip_address(str(entry.get("ip")))
+            prefix = int(entry.get("prefix"))
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if ip.version != 4 or not (ip.is_private or ip.is_link_local) or not 8 <= prefix <= 32:
+            continue
+        lan.append({"ip": str(ip), "prefix": prefix, "if": str(entry.get("if") or "")[:16]})
+    lines = [l.strip()[:24] for l in raw_lines[:8] if isinstance(l, str) and l.strip()]
+    return {"id": dev_id, "name": name, "platform": platform, "ip": tunnel_ip, "lan": lan,
+            "lines": lines, "sharing": bool(req.get("sharing")),
+            "seen": time.time() if now is None else now}, None
 
 
 def server_conf():
@@ -128,8 +216,33 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.rstrip("/") == "/v1/status":
             self.reply(200, {"provider": provider(), "locations": locations()})
+        elif self.path.rstrip("/") == "/v1/network":
+            self.reply(200, {"devices": network_view()})
         else:
             self.reply(404, {"error": "Unknown request."})
+
+    def network_hello(self):
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0 or length > 16384:
+            self.reply(413, {"error": "Say hello with the device's name and networks."})
+            return
+        try:
+            req = json.loads(self.rfile.read(length))
+        except ValueError:
+            self.reply(400, {"error": "That request didn't make sense."})
+            return
+        dev, problem = device_hello(req, self.client_address[0])
+        if problem:
+            self.reply(400, {"error": problem})
+            return
+        with net_lock:
+            known = dev["id"] in devices
+            old = devices.get(dev["id"], {})
+            devices[dev["id"]] = dev
+            changed = not known or any(old.get(k) != dev[k] for k in ("name", "platform", "ip", "lan", "lines", "sharing"))
+            if changed:
+                save_network()
+        self.reply(200, {"devices": network_view(), "you": dev["id"]})
 
     def do_DELETE(self):
         if not self.authorized():
@@ -156,6 +269,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized():
+            return
+        if self.path.rstrip("/") == "/v1/network":
+            self.network_hello()
             return
         if self.path.rstrip("/") != "/v1/provider":
             self.reply(404, {"error": "Unknown request."})
@@ -220,6 +336,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    load_network()
     httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     httpd.daemon_threads = True
     sys.stderr.write(f"bondtun-agent: listening on {PORT}\n")

@@ -51,7 +51,28 @@ struct LinesView: View {
                 } header: {
                     Text("Borrow lines")
                 } footer: {
-                    Text("Bondtun looks on your Wi-Fi network for devices that share their lines (the S26 with Bondtun Share, another iPhone with sharing on) and adds each of their lines as an extra lane. Only devices with the same team key are used. If one isn't found, add its address.")
+                    Text("Bondtun looks on your Wi-Fi network for devices that share their lines (the S26 with Bondtun Share, another iPhone with sharing on) and adds each of their lines as an extra lane. Only devices with the same team key are used. Your network below tells it where they are; if one still isn't found, add its address.")
+                }
+
+                Section {
+                    if tunnel.network.isEmpty {
+                        Label(tunnel.networkNote ?? (tunnel.isConnected ? "Signing in to your server…" : "Connect to see your devices."),
+                              systemImage: tunnel.networkNote == nil ? "network" : "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundColor(tunnel.networkNote == nil ? .secondary : .btBad)
+                    }
+                    ForEach(tunnel.network) { d in
+                        NetworkDeviceRow(d: d, me: d.id == TunnelService.networkID)
+                    }
+                    if !tunnel.network.isEmpty, let note = tunnel.networkNote {
+                        Label("Last hello failed: \(note)", systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundColor(.btBad)
+                    }
+                } header: {
+                    Text("Your network")
+                } footer: {
+                    Text("Every device signed in to your server, wherever it is. Each one reaches the others at its tunnel address. A device borrowing lines finds the sharing ones on any local network the two have in common.")
                 }
 
                 Section {
@@ -145,6 +166,51 @@ private struct SharingStatus: View {
                 Text("Turned away \(s.refusedKeys) request(s) with a different team key.")
                     .font(.caption).foregroundColor(.btWarn)
             }
+        }
+    }
+}
+
+/// One device of the super network.
+private struct NetworkDeviceRow: View {
+    let d: NetDevice
+    let me: Bool
+
+    private var icon: String {
+        switch d.platform {
+        case "ios": return "iphone"
+        case "ipados": return "ipad"
+        case "android": return "smartphone"
+        default: return "desktopcomputer"
+        }
+    }
+
+    private var seenText: String {
+        if d.online { return "online" }
+        if d.seen < 3600 { return "seen \(d.seen / 60) min ago" }
+        if d.seen < 86400 { return "seen \(d.seen / 3600) h ago" }
+        return "seen \(d.seen / 86400) d ago"
+    }
+
+    private var detail: String {
+        var parts = ["tunnel \(d.ip)"]
+        if !d.lan.isEmpty { parts.append("local " + d.lan.map { "\($0.ip)/\($0.prefix)" }.joined(separator: ", ")) }
+        if !d.lines.isEmpty { parts.append("lines " + d.lines.joined(separator: ", ")) }
+        if d.sharing { parts.append("sharing its lines") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Image(systemName: icon).foregroundColor(d.online ? .btGood : .secondary)
+                Text(d.name + (me ? " · this device" : "")).font(.body.weight(.medium))
+                Spacer()
+                Text(seenText).font(.caption).foregroundColor(d.online ? .btGood : .secondary)
+            }
+            Text(detail)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .textSelection(.enabled)
         }
     }
 }

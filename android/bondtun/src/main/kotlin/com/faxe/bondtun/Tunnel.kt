@@ -61,6 +61,8 @@ object Tunnel {
     private lateinit var manager: MqvpnManager
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** For the app's other long-lived parts (SuperNetwork). */
+    val appScope: CoroutineScope get() = scope
 
     val state: StateFlow<MqvpnState> get() = manager.vpnState
 

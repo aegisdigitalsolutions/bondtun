@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.LaneLive
+import com.faxe.bondtun.NetDevice
 import com.faxe.bondtun.ShareService
+import com.faxe.bondtun.SuperNetwork
 import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.Tunnel
 import com.faxe.bondtun.TestMode
@@ -70,6 +72,7 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
     val busy by Tunnel.busy.collectAsState()
     val message by Tunnel.message.collectAsState()
     val share by ShareService.state.collectAsState()
+    val net by SuperNetwork.state.collectAsState()
     val ctx = LocalContext.current
 
     // Android's VPN prompt said no, or never opened (it refuses when another
@@ -317,7 +320,57 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                 }
             }
         }
+
+        // MARK: the super network (SuperNetwork.kt)
+        if (connected || net.devices.isNotEmpty()) {
+            Panel(
+                "Your network",
+                footer = "Every device signed in to your server, wherever it is. Each one reaches the others at " +
+                    "its tunnel address. A device borrowing lines finds the sharing ones on any local network " +
+                    "the two have in common.",
+            ) {
+                when {
+                    net.devices.isEmpty() && net.error != null ->
+                        ActionRow("Not reached yet", net.error, titleColor = Warn)
+                    net.devices.isEmpty() ->
+                        ActionRow("Signing in…", "This phone says hello to your server every 15 seconds.")
+                    else -> net.devices.forEachIndexed { i, d ->
+                        if (i > 0) RowDivider()
+                        ActionRow(
+                            d.name + if (d.id == net.me) " · this phone" else "",
+                            networkDetail(d),
+                            titleColor = if (d.online) Ink else Dim,
+                        )
+                    }
+                }
+                if (net.devices.isNotEmpty() && net.error != null) {
+                    RowDivider()
+                    ActionRow("Last hello failed", net.error, titleColor = Warn)
+                }
+            }
+        }
     }
+}
+
+/** One device of the super network, in a line or two. */
+internal fun networkDetail(d: NetDevice): String {
+    val kind = when (d.platform) {
+        "ios" -> "iPhone"
+        "ipados" -> "iPad"
+        "android" -> "Android"
+        else -> "Device"
+    }
+    val seen = when {
+        d.online -> "online"
+        d.seen < 3600 -> "seen ${d.seen / 60} min ago"
+        d.seen < 86400 -> "seen ${d.seen / 3600} h ago"
+        else -> "seen ${d.seen / 86400} d ago"
+    }
+    val parts = mutableListOf("$kind, $seen", "tunnel ${d.ip}")
+    if (d.lan.isNotEmpty()) parts += "local " + d.lan.joinToString { "${it.ip}/${it.prefix}" }
+    if (d.lines.isNotEmpty()) parts += "lines " + d.lines.joinToString()
+    if (d.sharing) parts += "sharing its lines"
+    return parts.joinToString(" · ")
 }
 
 @Composable
