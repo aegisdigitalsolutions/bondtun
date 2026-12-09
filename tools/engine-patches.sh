@@ -668,26 +668,30 @@ patch("tests/test_api.c",
 # read the TLS hello: the website name (profile sni), the app protocol (h3) and
 # the details a fingerprint is made of. Stock, the engine's hello offered P-256
 # first and nothing else Chrome sends, so it looked like no browser. Now the
-# phones offer Chrome's groups in Chrome's order (the post-quantum
-# X25519MLKEM768, then X25519, P-256, P-384) with key shares for the first two,
-# GREASE values, extensions in a new random order on every connection, and a
-# GREASE Encrypted Client Hello, as Chrome and Google's apps do.
-# tools/engine/carrier_view.c and carrier_view.py check it as a carrier sees it.
-# The server takes the phone's first choice among X25519MLKEM768, X25519 and
-# P-256, so neither these phones nor an older app is asked to say hello again
-# (a HelloRetryRequest costs a round trip). A server not yet on this engine
-# still answers these phones, one round trip later.
+# phones lead with Chrome's key exchange (the post-quantum X25519MLKEM768, then
+# X25519, with key shares for both), send GREASE values, put the extensions in
+# a new random order on every connection, and offer a GREASE Encrypted Client
+# Hello, as Chrome and Google's apps do. tools/engine/carrier_view.c and
+# carrier_view.py check it as a carrier sees it.
+# P-256 is left out of the phones' list on purpose: a server not yet on this
+# engine takes P-256 whenever a phone lists it, and without a P-256 key share
+# that takes a HelloRetryRequest, which xquic's server never sends (it holds
+# initial-level data until the client hello moves it to handshake keys, which
+# a retry never does), so the connection would hang. Without P-256 it takes
+# X25519. A server on this engine takes the phone's first choice among
+# X25519MLKEM768, X25519 and P-256, so no phone, new or old, needs a retry.
 patch("src/mqvpn_client.c",
       "    engine_ssl.ciphers = XQC_TLS_CIPHERS;\n"
       "    engine_ssl.groups = XQC_TLS_GROUPS;\n"
       "\n"
       "    xqc_engine_callback_t engine_cbs = {\n",
       "    engine_ssl.ciphers = XQC_TLS_CIPHERS;\n"
-      "    /* Bondtun (tools/engine-patches.sh 10): Chrome's groups, in its order */\n"
-      "    engine_ssl.groups = \"X25519MLKEM768:X25519:P-256:P-384\";\n"
+      "    /* Bondtun (tools/engine-patches.sh 10): Chrome's key exchange first; no\n"
+      "     * P-256, which an older server would take and then need a retry for */\n"
+      "    engine_ssl.groups = \"X25519MLKEM768:X25519:P-384\";\n"
       "\n"
       "    xqc_engine_callback_t engine_cbs = {\n",
-      "Chrome's hello: the phones offer Chrome's groups")
+      "Chrome's hello: the phones lead with Chrome's key exchange")
 TLS_CTX = "third_party/xquic/src/tls/xqc_tls_ctx.c"
 patch(TLS_CTX,
       "    if (SSL_CTX_set1_curves_list(ssl_ctx, ctx->cfg.groups) != XQC_SSL_SUCCESS) {\n"
