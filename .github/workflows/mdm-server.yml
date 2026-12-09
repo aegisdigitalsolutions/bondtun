@@ -113,8 +113,9 @@ jobs:
           openssl x509 -in dev.pem -noout -subject -enddate
           end=$(date -d "$(openssl x509 -in dev.pem -noout -enddate | cut -d= -f2)" +%Y)
           test "$end" -ge $(( $(date +%Y) + 9 ))   # lasts 10 years
-          # a wrong challenge gets nothing
-          if timeout 30 "$sc" -server-url "https://$H/scep" -challenge wrong -private-key bad.key -certificate bad.pem -cn bad 2>/dev/null; then
+          # a wrong challenge gets nothing (its own folder: scepclient keeps its request next to the key)
+          mkdir wrong
+          if timeout 30 "$sc" -server-url "https://$H/scep" -challenge wrong -private-key wrong/bad.key -certificate wrong/bad.pem -cn bad 2>/dev/null; then
             echo "SCEP gave a certificate for a wrong challenge"; exit 1
           fi
 
