@@ -79,7 +79,7 @@ jobs:
           sudo ip netns exec btc ip link set lo up
 
       # An old sing-box holds UDP 443 (as on the Linode): the installer stops
-      # it and the engine takes 443, with congestion control none and the
+      # it and the engine takes 443, with congestion control bbr2 and the
       # wide-open buffers.
       - name: A stock server, set up as tools/exit-server.sh does
         run: |
@@ -97,7 +97,7 @@ jobs:
           sudo ss -lunpH 'sport = :443' | tee "$RUNNER_TEMP/443.txt"
           grep -q '"mqvpn"' "$RUNNER_TEMP/443.txt"
           if grep -v '"mqvpn"' "$RUNNER_TEMP/443.txt" | grep -q .; then echo "something else is on 443"; exit 1; fi
-          sudo grep -qx 'CC = none' /etc/mqvpn/server.conf
+          sudo grep -qx 'CC = bbr2' /etc/mqvpn/server.conf
           sudo grep -q '^Listen = 0.0.0.0:443$' /etc/mqvpn/server.conf
           test "$(sysctl -n net.core.rmem_default)" = 16777216
           test "$(sysctl -n net.core.wmem_default)" = 16777216
