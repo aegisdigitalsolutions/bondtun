@@ -718,7 +718,10 @@ def main(argv):
                                 "ChangeManagementState": "Managed", "InstallAsManaged": True,
                                 "ManagementFlags": 0})
     elif c == "send" and n >= 2:
-        enqueue(targets(a[0]), command_from(a[1:]))
+        cmd = command_from(a[1:])
+        if a[0] == "all" and cmd["RequestType"] in ("EraseDevice", "DeviceLock"):
+            die("%s goes to one device at a time: mdm send ID %s" % (cmd["RequestType"], cmd["RequestType"]))
+        enqueue(targets(a[0]), cmd)
     elif c == "push" and n == 1:
         push(targets(a[0]))
     elif c == "csr" and n == 1:

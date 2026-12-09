@@ -271,6 +271,10 @@ API.enqueue_fail = set()
 
 code, out = mdm("lock", "all")
 check(code == 2, "lock all is refused (one device at a time)")
+n_calls = len(API.calls)
+code, out = mdm("send", "all", "EraseDevice")
+check(code == 1 and "one device at a time" in out and len(API.calls) == n_calls,
+      "erasing every device at once is refused, and nothing is sent")
 code, out = mdm("lock", "NOT-A-DEVICE")
 check(code == 1 and "No enrolled device" in out, "a device ID that isn't enrolled is refused")
 code, out = mdm("lock", "../v1/pushcert")
