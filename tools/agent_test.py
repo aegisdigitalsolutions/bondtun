@@ -99,9 +99,64 @@ check(code == 401, "the wrong server key is refused")
 # the list survives the agent restarting
 saved = json.load(open(os.environ["BONDTUN_NETWORK_FILE"]))
 check([d["id"] for d in saved["devices"]] == ["iphone-2222-3333"], "the list is saved")
+
+
+def saved_seen(dev_id):
+    for d in json.load(open(os.environ["BONDTUN_NETWORK_FILE"]))["devices"]:
+        if d["id"] == dev_id:
+            return d["seen"]
+    return None
+
+
+# a hello that changes nothing still saves its time, every few minutes
+call("POST", "/v1/network", IPHONE)
+before = saved_seen("iphone-2222-3333")
+agent.devices["iphone-2222-3333"]["seen"] -= 1
+call("POST", "/v1/network", IPHONE)
+check(saved_seen("iphone-2222-3333") == before, "an unchanged hello right after doesn't write the file")
+agent.saved_at -= agent.CHECKPOINT_S + 1
+call("POST", "/v1/network", IPHONE)
+check(saved_seen("iphone-2222-3333") == agent.devices["iphone-2222-3333"]["seen"],
+      "an unchanged hello a few minutes later saves its time")
+
+# stopping the agent saves the latest time
+agent.devices["iphone-2222-3333"]["seen"] += 7
+agent.final_save()
+check(saved_seen("iphone-2222-3333") == agent.devices["iphone-2222-3333"]["seen"],
+      "stopping the agent saves the latest check-in time")
+
 agent.devices.clear()
 agent.load_network()
 check(list(agent.devices) == ["iphone-2222-3333"], "and read back")
+check(agent.devices["iphone-2222-3333"]["seen"] == saved_seen("iphone-2222-3333"),
+      "with its last check-in time")
+
+# the real thing: the agent as systemd runs it, stopped with SIGTERM
+import signal
+import socket
+import subprocess
+import time
+
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+proc = subprocess.Popen([sys.executable, os.path.join(HERE, "bondtun-agent.py")],
+                        env=dict(os.environ, BONDTUN_AGENT_PORT=str(port)),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+BASE = f"http://127.0.0.1:{port}"
+for _ in range(50):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+        break
+    except OSError:
+        time.sleep(0.1)
+call("POST", "/v1/network", IPHONE)
+first = saved_seen("iphone-2222-3333")
+time.sleep(1.1)
+call("POST", "/v1/network", IPHONE)
+proc.send_signal(signal.SIGTERM)
+check(proc.wait(timeout=10) == 0, "the agent stops cleanly on SIGTERM")
+check(saved_seen("iphone-2222-3333") >= first + 1, "and its last check-in time is on disk")
 
 httpd.shutdown()
 print(f"{failures} failed" if failures else "all passed")
