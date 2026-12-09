@@ -75,9 +75,16 @@ class BondtunVpnService : MqvpnVpnService() {
             }
         }
 
-        // This app's own sockets (line sharing) are pinned to a line and never
-        // belong in the tunnel.
-        skip(b, packageName)
+        // On Android 13+ the tunnel excludes the private ranges below and adds
+        // its own subnet back, so this app's own sockets land where they should
+        // on their own: the engine's line sockets and the line-sharing sockets
+        // are pinned to a physical network (Network.bindSocket), sharing replies
+        // to LAN peers fall in the excluded private ranges and leave on Wi-Fi,
+        // and the super-network check-in to the tunnel gateway goes into the
+        // tunnel. So the app stays in the tunnel and this device joins the super
+        // network. On Android 12 and older we can't exclude routes, so keep the
+        // whole app out (this device then won't appear on the super network).
+        if (Build.VERSION.SDK_INT < 33) skip(b, packageName)
         profile.skipApps.forEach { skip(b, it) }
 
         if (Build.VERSION.SDK_INT >= 33) {
