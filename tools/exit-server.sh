@@ -39,6 +39,18 @@ if ! command -v mqvpn >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
   echo "Installing the mqvpn engine (server side)..."
   apt-get install -y -qq libevent-2.1-7t64 </dev/null >/dev/null 2>&1 || apt-get install -y -qq libevent-2.1-7 </dev/null >/dev/null 2>&1 || true
   curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh -o /tmp/mqvpn-install.sh
+  # The installer asks GitHub's API which version is the latest, and the API
+  # refuses an address that asked too often (cloud addresses are shared, so
+  # a fresh server can be refused too). The release page's redirect names
+  # the same version without the API: hand that to the installer.
+  VER=$(curl -fsS -o /dev/null -w '%{redirect_url}' https://github.com/mp0rta/mqvpn/releases/latest 2>/dev/null |
+    sed -n 's|.*/releases/tag/v\([0-9][0-9A-Za-z.+-]*\)$|\1|p')
+  ASK='MQVPN_VERSION=$(fetch_latest_version 3 2>/dev/null) || MQVPN_VERSION=""'
+  if [ -n "$VER" ] && grep -qxF "$ASK" /tmp/mqvpn-install.sh; then
+    awk -v ask="$ASK" -v ver="$VER" '$0 == ask { print "MQVPN_VERSION=" ver; next } { print }' \
+      /tmp/mqvpn-install.sh >/tmp/mqvpn-install.sh.new && mv /tmp/mqvpn-install.sh.new /tmp/mqvpn-install.sh
+    echo "mqvpn $VER (version from the release page)"
+  fi
   bash /tmp/mqvpn-install.sh --start --port "$PORT" --subnet 10.8.0.0/24 </dev/null
 fi
 
