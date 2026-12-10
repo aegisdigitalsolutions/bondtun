@@ -70,5 +70,6 @@ class BondtunApplication : Application() {
         Notifications.ensureChannels(this)
         Tunnel.init(this)
         SuperNetwork.init(this, Tunnel.appScope)
+        SimLines.init(this, Tunnel.appScope)
     }
 }

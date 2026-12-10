@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- [Lines] both-sims: which SIMs are active, to ask for each one's data -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <!-- The "skip the VPN" picker lists the apps on the home screen. -->
     <queries>

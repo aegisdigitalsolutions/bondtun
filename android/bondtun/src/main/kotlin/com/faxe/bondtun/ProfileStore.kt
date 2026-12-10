@@ -110,6 +110,7 @@ val ProfileValues.teamKey: String get() = string(K.teamKey)
 val ProfileValues.deviceName: String get() = string(K.deviceName).ifEmpty { "Android" }
 
 val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi)
+val ProfileValues.bothSims: Boolean get() = bool(K.bothSims)
 
 /** Sharing is on and has a team key to share with. */
 val ProfileValues.canShare: Boolean get() = bool(K.share) && teamKey.isNotBlank()

@@ -58,6 +58,7 @@ import com.faxe.bondtun.canShare
 import com.faxe.bondtun.deviceName
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.shareWifi
+import com.faxe.bondtun.bothSims
 import com.faxe.bondtun.teamKey
 import com.mqvpn.sdk.core.model.MqvpnState
 import java.util.Locale
@@ -108,9 +109,25 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
         }
     }
 
+    val askPhone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        EventLog.add("Phone permission (both-sims): ${if (ok) "allowed" else "not allowed"}")
+        askVpnThenTurnOn()
+    }
+
+    // [Lines] both-sims needs to see the SIMs: ask before connecting
+    fun askPhoneThenTurnOn() {
+        if (ProfileStore.values.bothSims &&
+            ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askPhone.launch(Manifest.permission.READ_PHONE_STATE)
+        } else {
+            askVpnThenTurnOn()
+        }
+    }
+
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         EventLog.add("Notifications: ${if (ok) "allowed" else "not allowed"}")
-        askVpnThenTurnOn()
+        askPhoneThenTurnOn()
     }
 
     fun turnOn() {
@@ -120,7 +137,7 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
         ) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            askVpnThenTurnOn()
+            askPhoneThenTurnOn()
         }
     }
 
