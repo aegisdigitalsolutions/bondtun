@@ -285,6 +285,16 @@ class ProfileTest {
     }
 
     @Test
+    fun deadAfterIsTheEnginesOwnUnlessSet() {
+        fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
+        assertNull(ProfileKeys.byId.getValue(K.deadAfter).defaultValue) // the engine's own (120 s)
+        assertEquals(0, engine("").deadAfterMs)
+        assertEquals(20_000, engine("dead-after = 20").deadAfterMs)
+        assertEquals(0, engine("dead-after = 5").deadAfterMs) // under 20 (keepalives every 15 s): the engine's own
+        assertEquals(listOf(2), ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics.filter { it.isError }.map { it.line })
+    }
+
+    @Test
     fun memoryGuardIsTheIPhonesOnly() {
         assertFalse(ProfileKeys.byId.getValue(K.memoryGuard).onThisPhone)
     }
