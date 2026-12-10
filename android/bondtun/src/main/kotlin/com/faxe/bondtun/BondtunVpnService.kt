@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.IpPrefix
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.util.Log
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.ui.MainActivity
@@ -19,9 +20,29 @@ import com.mqvpn.sdk.core.model.TunnelInfo
 
 class BondtunVpnService : MqvpnVpnService() {
 
+    // The CPU stays awake while the tunnel runs. With the screen off Android
+    // lets it doze between alarms, and the engine's timers (pacing, loss
+    // detection, keepalives, reconnects) slip with it: lines look dead that
+    // aren't, and calls stutter. ShareService holds one for lending; this
+    // one is for the tunnel itself. Released when the service ends.
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onCreate() {
         super.onCreate()
         Notifications.ensureChannels(this)
+        wakeLock = getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bondtun:tunnel")
+            ?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        EventLog.add("Tunnel service: keeping the CPU awake while it runs" + if (wakeLock == null) " (refused)" else "")
+    }
+
+    override fun onDestroy() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
