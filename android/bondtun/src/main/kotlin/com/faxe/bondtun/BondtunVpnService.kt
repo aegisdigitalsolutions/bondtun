@@ -214,6 +214,9 @@ class BondtunVpnService : MqvpnVpnService() {
                 "DNS ${config.dnsServers.joinToString()}, ${profile.skipApps.size} apps skip" +
                 (if (inside.isNotEmpty()) ", kept inside: ${inside.joinToString()}" else ""),
         )
+        // for More → Staying connected
+        VpnFlags.alwaysOn = isAlwaysOn
+        VpnFlags.lockdown = isLockdownEnabled
         return tun
     }
 

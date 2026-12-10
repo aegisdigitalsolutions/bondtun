@@ -3,10 +3,12 @@
 package com.faxe.bondtun.ui
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
@@ -31,6 +33,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.faxe.bondtun.EventLog
+import com.faxe.bondtun.Fix
+import com.faxe.bondtun.ProfileStore
+import com.faxe.bondtun.Reliability
+import com.faxe.bondtun.VpnFlags
+import com.faxe.bondtun.goDirectAfterSec
 import com.mqvpn.sdk.core.MqvpnSdk
 
 private fun startScreen(ctx: Context, intent: Intent) {
@@ -40,6 +47,15 @@ private fun startScreen(ctx: Context, intent: Intent) {
 @SuppressLint("BatteryLife")
 private fun askUnrestricted(ctx: Context) {
     startScreen(ctx, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+}
+
+/** What tapping a check opens. */
+private fun fixFor(ctx: Context, fix: Fix): (() -> Unit)? = when (fix) {
+    Fix.NONE -> null
+    Fix.BATTERY -> { { askUnrestricted(ctx) } }
+    Fix.APP_SETTINGS -> { { startScreen(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) } }
+    Fix.DATA_SAVER -> { { startScreen(ctx, Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) } }
+    Fix.VPN_SETTINGS -> { { startScreen(ctx, Intent(Settings.ACTION_VPN_SETTINGS)) } }
 }
 
 private fun appVersion(ctx: Context): String =
@@ -55,16 +71,24 @@ fun MoreScreen() {
         ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
     Screen("More", "Battery, Android's VPN settings, the log and versions. Every Bondtun setting is in Profile.") {
+        val checks = Reliability.checks(
+            unrestricted = unrestricted,
+            backgroundRestricted = ctx.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true,
+            dataSaver = ctx.getSystemService(ConnectivityManager::class.java)?.restrictBackgroundStatus
+                ?: Reliability.DATA_SAVER_OFF,
+            alwaysOn = VpnFlags.alwaysOn,
+            lockdown = VpnFlags.lockdown,
+            goDirectAfterSec = ProfileStore.values.goDirectAfterSec,
+        )
         Panel(
-            "Battery",
-            footer = "Samsung puts apps to sleep. Unrestricted keeps bonding and sharing running with the screen off.",
+            "Staying connected",
+            footer = "Samsung also keeps its own sleep list, which Bondtun can't read: Settings → Battery → " +
+                "Background usage limits → Never sleeping apps → add Bondtun.",
         ) {
-            ActionRow(
-                if (unrestricted) "Unrestricted" else "Restricted by battery saving",
-                if (unrestricted) "Bondtun can run in the background." else "Tap to let Bondtun run in the background.",
-                titleColor = if (unrestricted) Accent else Warn,
-                onClick = if (unrestricted) null else ({ askUnrestricted(ctx) }),
-            )
+            checks.forEachIndexed { i, c ->
+                if (i > 0) RowDivider()
+                ActionRow(c.title, c.detail, titleColor = if (c.ok) Accent else Warn, onClick = fixFor(ctx, c.fix))
+            }
         }
 
         Panel(
