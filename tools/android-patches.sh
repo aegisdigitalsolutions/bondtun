@@ -561,4 +561,28 @@ patch(SESSION,
       "        /** Bondtun: the engine thread's priority before thread-priority changed it (thread id, nice). */\n"
       "        private var startPriority: Pair<Int, Int>? = null\n",
       "Session: the engine thread's own priority")
+
+# 6. A line that comes back while the engine waits out its reconnect backoff
+# (5 s, doubling up to 60 s) retries now, as on the iPhone (PathBinder ->
+# retryNowIfWaiting): out of a dead zone the phone reconnects with the signal
+# instead of up to a minute later. The engine's manual connect from
+# RECONNECTING (state 5) disarms the pending retry and re-arms it if this
+# attempt can't start.
+PATHS = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/internal/PathManager.kt"
+patch(PATHS,
+      "            if (!connected) {\n"
+      "                tunnel.setServerAddr(serverHost, serverPort)\n"
+      "                tunnel.connect()\n"
+      "                connected = true\n"
+      "            }\n",
+      "            if (!connected) {\n"
+      "                tunnel.setServerAddr(serverHost, serverPort)\n"
+      "                tunnel.connect()\n"
+      "                connected = true\n"
+      "            } else if (tunnel.getState() == 5) { // MQVPN_STATE_RECONNECTING\n"
+      "                // Bondtun: a line came back while the engine waits to reconnect: now\n"
+      "                Log.i(TAG, \"Path $name came back while waiting to reconnect: retrying now\")\n"
+      "                tunnel.connect()\n"
+      "            }\n",
+      "PathManager: a line that comes back retries the connection now")
 PY

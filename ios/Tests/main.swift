@@ -404,6 +404,17 @@ for _ in 0..<10 { longestWait = hold.dropped(at: hold.until + 1) }
 check(longestWait == 60_000, "never more than a minute: \(longestWait)")
 check(hold.dropped(at: hold.until + 60_000) == 1000, "a minute fine after coming back: 1 s again")
 
+// A line follows its interface (PathBinder): with two eSIMs, iOS moves data
+// from one SIM's interface to the other's (pdp_ip0 → pdp_ip1). The line must
+// move with it at once, not stay tied to the old SIM until its sends fail.
+check(LineBinding.step(bound: nil, available: []) == .keep, "nothing bound, nothing up: nothing to do")
+check(LineBinding.step(bound: nil, available: ["pdp_ip0"]) == .add, "a line comes up: add it")
+check(LineBinding.step(bound: "pdp_ip0", available: []) == .remove, "the line went away: remove it")
+check(LineBinding.step(bound: "pdp_ip0", available: ["pdp_ip0"]) == .keep, "same interface: keep it")
+check(LineBinding.step(bound: "pdp_ip0", available: ["pdp_ip1"]) == .move, "data moved to the other eSIM: move")
+check(LineBinding.step(bound: "pdp_ip0", available: ["pdp_ip1", "pdp_ip0"]) == .keep,
+      "still listed (another listed first): keep it, no flapping between the two")
+
 // The super network: the hub's list, where to ask for lines, and the app's
 // message to the tunnel (never taken for a test or a snapshot request).
 let hubJSON = """
