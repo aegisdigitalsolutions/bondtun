@@ -223,6 +223,7 @@ object K {
     const val cellular = "lines.cellular"
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
+    const val bothSims = "lines.both-sims"
     const val teamKey = "lines.team-key"
     const val deviceName = "lines.device-name"
 }
@@ -381,6 +382,9 @@ object ProfileKeys {
             androidNote = "Lend this phone's lines to your other devices (same team key, on this phone's hotspot or Wi-Fi). Cellular is always lent; share-wifi lends Wi-Fi too."),
         ProfileKey("Lines", "share-wifi", Kind.Bool, "false",
             "Lend this phone's Wi-Fi as well as its cellular. Only helps devices that aren't on the same Wi-Fi.",
+            platform = A),
+        ProfileKey("Lines", "both-sims", Kind.Bool, "false",
+            "Ask Android for a data line on each SIM, not only the data SIM. If this phone's modem keeps both SIMs' data up at once, both are bonded; if not, nothing changes (and if Android moves data to the other SIM instead, Bondtun stops asking for that connection). Needs the Phone permission, asked when you connect.",
             platform = A),
         ProfileKey("Lines", "team-key", Kind.Text, "",
             "The same key on every device and in Bondtun on the S26; it keeps strangers off your lines.",
