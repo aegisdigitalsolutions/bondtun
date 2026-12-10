@@ -412,6 +412,49 @@ for _ in 0..<10 { longestWait = hold.dropped(at: hold.until + 1) }
 check(longestWait == 60_000, "never more than a minute: \(longestWait)")
 check(hold.dropped(at: hold.until + 60_000) == 1000, "a minute fine after coming back: 1 s again")
 
+// Server down (profile go-direct-after): after that long reasserting, the
+// tunnel's settings give up the routes so traffic goes direct; when the
+// server is back the tunnel's settings come back. Never with the kill switch.
+typealias Co = TunnelSessionCoordinator<Int>
+var co = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = co.handle(.configReady(1)); _ = co.handle(.settingsApplied(nil))
+check(co.handle(.fallbackDue) == [], "connected: nothing to fall back from")
+check(co.handle(.closed(reason: -10)) == [.enterReasserting], "server lost: reasserting")
+check(co.handle(.fallbackDue) == [.applyDirect] && co.direct, "still lost at go-direct-after: traffic goes direct")
+check(co.handle(.fallbackDue) == [], "once")
+check(co.handle(.directApplied(nil)) == [] && co.direct, "direct in place")
+check(co.handle(.configReady(2)) == [.applySettings(2)], "server back: the tunnel's settings again")
+check(co.handle(.settingsApplied(nil)) == [.tunActive, .exitReasserting] && !co.direct, "back in the tunnel")
+// the server comes back while the direct settings are being applied: the tunnel's go on right after
+_ = co.handle(.closed(reason: -10))
+_ = co.handle(.fallbackDue)
+check(co.handle(.configReady(3)) == [], "config waits for the direct apply")
+check(co.handle(.directApplied(nil)) == [.applySettings(3)], "then the tunnel's settings")
+check(co.handle(.settingsApplied(nil)) == [.tunActive, .exitReasserting] && !co.direct, "back in the tunnel")
+// a direct apply iOS refused: still waiting for the tunnel, not direct, not ended
+_ = co.handle(.closed(reason: -10))
+_ = co.handle(.fallbackDue)
+check(co.handle(.directApplied(NSError(domain: "t", code: 1))) == [] && !co.direct && co.phase == .reasserting,
+      "a refused direct apply leaves the session waiting")
+// a reconnect's settings still being applied when the fallback is due: not now
+var busy = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = busy.handle(.configReady(1)); _ = busy.handle(.settingsApplied(nil))
+_ = busy.handle(.closed(reason: -10))
+_ = busy.handle(.configReady(2))
+check(busy.handle(.fallbackDue) == [], "an apply in flight: no direct now")
+var held = Co(reconnectEnabled: true, holdOnFailure: true, goDirect: false)
+_ = held.handle(.configReady(1)); _ = held.handle(.settingsApplied(nil))
+_ = held.handle(.closed(reason: -10))
+check(held.handle(.fallbackDue) == [] && !held.direct, "kill switch or no go-direct-after: never direct")
+func protection(_ general: String) -> ProtectionSettings {
+    ProtectionSettings(providerConfiguration: ProfileCodec.parse("[General]\n\(general)\n").config
+        .providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k")))
+}
+check(protection("").goDirectAfterSec == 0, "go-direct-after left out: off")
+check(protection("go-direct-after = 30").goDirectAfterSec == 30, "go-direct-after = 30")
+check(protection("go-direct-after = 30\nkill-switch = true").goDirectAfterSec == 0,
+      "the kill switch wins: never direct")
+
 // A line follows its interface (PathBinder): with two eSIMs, iOS moves data
 // from one SIM's interface to the other's (pdp_ip0 → pdp_ip1). The line must
 // move with it at once, not stay tied to the old SIM until its sends fail.

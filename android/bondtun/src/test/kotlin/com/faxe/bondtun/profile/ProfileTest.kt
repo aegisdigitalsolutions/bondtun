@@ -1,6 +1,7 @@
 // Profile tests for the S26 (plain JVM: ./gradlew :bondtun:testReleaseUnitTest).
 package com.faxe.bondtun.profile
 
+import com.faxe.bondtun.goDirectAfterSec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -295,6 +296,15 @@ class ProfileTest {
     }
 
     @Test
+    fun goDirectAfterIsOffUnlessSet() {
+        assertEquals("0", ProfileKeys.byId.getValue(K.goDirectAfter).defaultValue)
+        assertEquals(0, ProfileValues.of("").goDirectAfterSec)
+        assertEquals(30, ProfileValues.of("[General]\ngo-direct-after = 30\n").goDirectAfterSec)
+        assertEquals(0, ProfileValues.of("[General]\ngo-direct-after = 2\n").goDirectAfterSec) // under 5: off
+        assertEquals(listOf(2), ProfileCodec.parse("[General]\ngo-direct-after = 2\n").diagnostics.filter { it.isError }.map { it.line })
+    }
+
+    @Test
     fun memoryGuardIsTheIPhonesOnly() {
         assertFalse(ProfileKeys.byId.getValue(K.memoryGuard).onThisPhone)
     }
@@ -444,7 +454,7 @@ class ProfileTest {
     fun keysMatchTheIPhone() {
         // every key the iPhone has (ios/App/ProfileKeys.swift), so a pasted iPhone profile reads cleanly
         val iphoneKeys = listOf(
-            "general.location", "general.sni", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch",
+            "general.location", "general.sni", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch", "general.go-direct-after",
             "general.include-all-networks", "general.exclude-local-networks", "general.exclude-apns",
             "general.exclude-cellular-services", "general.exclude-device-communication", "general.enforce-routes",
             "general.disconnect-on-sleep", "general.auto-reconnect", "general.reconnect-interval", "general.on-demand",
