@@ -92,6 +92,9 @@ jobs:
           REF="$GITHUB_SHA"
           sudo BONDTUN_REF="$REF" sh tools/exit-server.sh >"$RUNNER_TEMP/exit-server.log" 2>&1 || { grep -v "mqvpn://" "$RUNNER_TEMP/exit-server.log"; exit 1; }
           grep -v "mqvpn://" "$RUNNER_TEMP/exit-server.log" | grep -i "stopped\|congestion" || true
+          # the engine's version came from the release page, not GitHub's API
+          # (which refuses shared cloud addresses that asked too often)
+          grep "version from the release page" "$RUNNER_TEMP/exit-server.log"
           systemctl is-active mqvpn-server
           if systemctl is-active --quiet sing-box; then echo "sing-box still runs"; exit 1; fi
           sudo ss -lunpH 'sport = :443' | tee "$RUNNER_TEMP/443.txt"
