@@ -87,6 +87,7 @@ class BondtunVpnService : MqvpnVpnService() {
         if (Build.VERSION.SDK_INT < 33) skip(b, packageName)
         profile.skipApps.forEach { skip(b, it) }
 
+        val inside = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) {
             // printers, casting and this phone's hotspot stay outside the tunnel
             for (c in LOCAL_RANGES) {
@@ -97,14 +98,17 @@ class BondtunVpnService : MqvpnVpnService() {
                     Log.w(TAG, "could not keep $c outside: ${e.message}")
                 }
             }
-            // the tunnel's own subnet stays inside even when private ranges skip it
-            if (info.prefix in 8..30) {
-                Cidr.parse("${info.assignedIp}/${info.prefix}")?.let { (addr, len) ->
-                    try {
-                        b.addRoute(IpPrefix(addr, len))
-                    } catch (e: Exception) {
-                        Log.w(TAG, "tunnel subnet route: ${e.message}")
-                    }
+            // The tunnel's own addresses stay inside even though 10/8 skips it:
+            // the server's agent (the super network) and your other devices.
+            // The server assigns a /32, so these come from Bondtun's subnets
+            // (TunnelRanges.kt), not from info.prefix.
+            for (c in tunnelRanges(info.assignedIp)) {
+                val (addr, len) = Cidr.parse(c) ?: continue
+                try {
+                    b.addRoute(IpPrefix(addr, len))
+                    inside += c
+                } catch (e: Exception) {
+                    Log.w(TAG, "tunnel route $c: ${e.message}")
                 }
             }
         }
@@ -122,7 +126,8 @@ class BondtunVpnService : MqvpnVpnService() {
         EventLog.add(
             "Tunnel: interface up, ${info.assignedIp}/${info.prefix}, MTU ${info.mtu}, " +
                 "IPv6 ${if (useV6) "yes" else if (info.hasV6) "blocked (profile ipv6 = false)" else "no"}, " +
-                "DNS ${config.dnsServers.joinToString()}, ${profile.skipApps.size} apps skip",
+                "DNS ${config.dnsServers.joinToString()}, ${profile.skipApps.size} apps skip" +
+                (if (inside.isNotEmpty()) ", kept inside: ${inside.joinToString()}" else ""),
         )
         return tun
     }
