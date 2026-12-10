@@ -215,6 +215,7 @@ object K {
     const val uploadQueue = "engine.upload-queue"
     const val fairQueueKB = "engine.upload-fair-queue-kb"
     const val holdLimit = "engine.hold-limit"
+    const val deadAfter = "engine.dead-after"
     const val memoryGuard = "engine.memory-guard"
     const val tunReader = "engine.tun-reader"
     const val threadPriority = "engine.thread-priority"
@@ -355,6 +356,8 @@ object ProfileKeys {
             "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. The iPhone's tunnel has 50 MB in all, so keep this well under it; the engine's own limit is about 35.",
             androidDefault = "35",
             androidNote = "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. 35 is about the engine's own limit; lower it to keep less waiting."),
+        ProfileKey("Engine", "dead-after", Kind.Num(20..120, zero = false), null,
+            "Seconds without hearing from your server before the connection counts as dead and reconnects. Left out: the engine's own 120. Lower finds a dead server or dead lines sooner; the phone then sends a tiny keepalive every 15 s so a quiet connection isn't taken for dead. 20 to 120."),
         ProfileKey("Engine", "memory-guard", Kind.Num(16..48, zero = true), "44",
             "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off.",
             platform = P),

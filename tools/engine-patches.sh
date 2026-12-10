@@ -756,4 +756,32 @@ patch("third_party/xquic/src/tls/xqc_tls.c",
       "    SSL_set_enable_ech_grease(ssl, 1);\n"
       "#endif\n",
       "Chrome's hello: Encrypted Client Hello GREASE")
+
+# 11. Dead connection (profile: dead-after). Stock, a connection whose server
+# or every line went silent is given up only after xquic's 120 s idle
+# timeout; until then the phone looks connected and nothing moves. The app
+# sets the seconds of silence before connecting: the connection then
+# advertises that idle timeout (QUIC takes the smaller of both sides', so the
+# server uses it too) and sends a keepalive PING every 15 s (xquic's
+# ping_on), so a quiet but live connection is never taken for dead. The
+# apps allow 20 to 120 s. 0 keeps stock (the server never sets it).
+patch("src/mqvpn_conn_settings.c",
+      "uint32_t mqvpn_bondtun_hold_packets = 0;\n",
+      "uint32_t mqvpn_bondtun_hold_packets = 0;\n"
+      "uint32_t mqvpn_bondtun_dead_after_ms = 0;\n"
+      "void mqvpn_bondtun_set_dead_after(uint32_t ms);\n"
+      "\n"
+      "void\n"
+      "mqvpn_bondtun_set_dead_after(uint32_t ms)\n"
+      "{\n"
+      "    mqvpn_bondtun_dead_after_ms = ms;\n"
+      "}\n",
+      "dead-after: setting")
+patch("src/mqvpn_conn_settings.c",
+      "    out->idle_time_out = 120000;\n",
+      "    out->idle_time_out = mqvpn_bondtun_dead_after_ms ? mqvpn_bondtun_dead_after_ms : 120000;\n"
+      "    /* Bondtun (engine-patches.sh 11): keepalives every 15 s, under the\n"
+      "     * shortest dead-after (20 s), so a quiet connection stays alive */\n"
+      "    if (mqvpn_bondtun_dead_after_ms) out->ping_on = 1;\n",
+      "dead-after: the idle timeout and keepalives")
 PY

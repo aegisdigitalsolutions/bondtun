@@ -313,6 +313,10 @@ final class MqvpnEngine: NSObject {
         let held = EngineTuning.heldPackets(megabytes: holdMB)
         mqvpn_bondtun_set_hold_limit(UInt32(held))
         log.notice("[bondtun] hold limit \(holdMB, privacy: .public) MB (\(held, privacy: .public) packets)")
+        // dead-after (engine-patches.sh 11): nil keeps the engine's 120 s.
+        mqvpn_bondtun_set_dead_after(UInt32((tuning.deadAfterSec ?? 0) * 1000))
+        let deadAfter = tuning.deadAfterSec.map { String($0) + " s" } ?? "120 s (the engine's own)"
+        log.notice("[bondtun] dead after \(deadAfter, privacy: .public)")
         // [BBR2] / [BBR] numbers and the upload limit and follow-% (engine-patches.sh).
         applyLive(TestModeMessage(tuning))
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is

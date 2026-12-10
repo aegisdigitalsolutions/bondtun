@@ -414,6 +414,8 @@ data class EngineSettings(
     val faxeMtu: Int,
     /** Upload packets the engine may hold, waiting or sent and not yet confirmed (engine-patches.sh). */
     val holdPackets: Int,
+    /** Silence before the connection counts as dead (engine-patches.sh 11), ms; 0: the engine's own 120 s. */
+    val deadAfterMs: Int,
     /** [BBR2] / [BBR] numbers set in the profile ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double>,
     /** Upload cap, bits a second, every line together (engine-patches.sh section 6); 0 = none. */
@@ -527,6 +529,7 @@ data class EngineSettings(
                     p.int(K.holdLimit)?.takeIf { it in 2..64 }
                         ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
                 ),
+                deadAfterMs = (p.int(K.deadAfter)?.takeIf { it in 20..120 } ?: 0) * 1000,
                 ccValues = ccValues(p),
                 uploadLimitBps = (p.int(K.uploadLimit)?.takeIf { it in 1..80000 } ?: 0).toLong() * 1_000_000,
                 followPercent = p.int(K.followPercent)?.takeIf { it in 1..1000 } ?: 0,

@@ -181,6 +181,7 @@ enum K {
     static let uploadQueue = "engine.upload-queue"
     static let fairQueueKB = "engine.upload-fair-queue-kb"
     static let holdLimit = "engine.hold-limit"
+    static let deadAfter = "engine.dead-after"
     static let memoryGuard = "engine.memory-guard"
 
     static let wifi = "lines.wifi"
@@ -309,6 +310,8 @@ enum ProfileKeys {
         ProfileKey(section: "Engine", name: "hold-limit", kind: .int(2...64, zero: false),
                    defaultValue: String(EngineTuning.iPhoneHoldLimitMB),
                    note: "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. The iPhone's tunnel has 50 MB in all, so keep this well under it; the engine's own limit is about 35."),
+        ProfileKey(section: "Engine", name: "dead-after", kind: .int(20...120, zero: false), defaultValue: nil,
+                   note: "Seconds without hearing from your server before the connection counts as dead and reconnects. Left out: the engine's own 120. Lower finds a dead server or dead lines sooner; the phone then sends a tiny keepalive every 15 s so a quiet connection isn't taken for dead. 20 to 120."),
         ProfileKey(section: "Engine", name: "memory-guard", kind: .int(16...48, zero: true),
                    defaultValue: String(EngineTuning.iPhoneMemoryGuardMB),
                    note: "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off."),

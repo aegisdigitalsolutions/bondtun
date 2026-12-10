@@ -40,6 +40,9 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// The tunnel's memory (MB) at which reading waits while memory climbs
     /// (MemoryGuard); 0 = off; nil = iPhoneMemoryGuardMB.
     var memoryGuardMB: Int?
+    /// Seconds of silence before the connection counts as dead (engine-patches.sh 11),
+    /// 20 to 120; nil = the engine's own 120.
+    var deadAfterSec: Int?
     /// iOS ends a packet tunnel past 50 MB; the engine's own hold is about 35.
     static let iPhoneHoldLimitMB = 16
     static let iPhoneMemoryGuardMB = 44
@@ -69,6 +72,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         static let uploadQueue = "tune.uploadQueue", fairQueue = "tune.fairQueueBytes"
         static let faxeMTU = "tune.faxeMTU"
         static let holdLimit = "tune.holdLimitMB", memoryGuard = "tune.memoryGuardMB"
+        static let deadAfter = "tune.deadAfterSec"
         static let uploadLimit = "tune.uploadLimitBps", followPercent = "tune.followPercent"
         static let followWindow = "tune.followWindowMs", followStart = "tune.followStartBps"
         static let uploadBurst = "tune.uploadBurstBytes"
@@ -106,6 +110,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         fairQueueBytes = int(Key.fairQueue, 16 * 1024...4 * 1024 * 1024)
         faxeMTU = int(Key.faxeMTU, 1280...9000)
         holdLimitMB = int(Key.holdLimit, 2...64)
+        deadAfterSec = int(Key.deadAfter, 20...120)
         memoryGuardMB = int(Key.memoryGuard, 0...48).flatMap { $0 == 0 || $0 >= 16 ? $0 : nil }
         if let n = d?[Key.uploadLimit] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value > 0 {
             uploadLimitBps = min(n.uint64Value, 80_000_000_000)
@@ -143,6 +148,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         if let fairQueueBytes { d[Key.fairQueue] = NSNumber(value: fairQueueBytes) }
         if let faxeMTU { d[Key.faxeMTU] = NSNumber(value: faxeMTU) }
         if let holdLimitMB { d[Key.holdLimit] = NSNumber(value: holdLimitMB) }
+        if let deadAfterSec { d[Key.deadAfter] = NSNumber(value: deadAfterSec) }
         if let memoryGuardMB { d[Key.memoryGuard] = NSNumber(value: memoryGuardMB) }
         if let uploadLimitBps { d[Key.uploadLimit] = NSNumber(value: uploadLimitBps) }
         if let followPercent { d[Key.followPercent] = NSNumber(value: followPercent) }
