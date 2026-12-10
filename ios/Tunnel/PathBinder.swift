@@ -149,12 +149,24 @@ final class PathBinder {
             // not release the stored Swift closure that keeps `p` alive.
             p.pathUpdateHandler = nil
             guard let self else { return }
-            let iface = path.availableInterfaces.first { $0.type == type }
+            let up = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
             self.engine.perform {   // hop to tick thread
-                if path.status == .satisfied, let iface {
-                    self.addPath(type: type, iface: iface)
-                } else {
+                switch LineBinding.step(bound: self.slots[type]?.ifname, available: up.map(\.name)) {
+                case .keep:
+                    break
+                case .add:
+                    self.addPath(type: type, iface: up[0])
+                case .remove:
                     self.removePath(type: type)
+                case .move:
+                    // Data moved to the other eSIM: follow it now. A hold from
+                    // refused sends was about the old interface, not this one.
+                    let from = self.slots[type]?.ifname ?? "-"
+                    let to = up[0].name
+                    log.notice("path moved type=\(String(describing: type), privacy: .public): \(from, privacy: .public) -> \(to, privacy: .public)")
+                    self.removePath(type: type)
+                    self.refusedHold[type] = nil
+                    self.addPath(type: type, iface: up[0])
                 }
                 then?()
             }
@@ -242,6 +254,8 @@ final class PathBinder {
         log.notice("add_path outcome=\(outcome.rawValue) iface=\(iface.name, privacy: .public)")
         // First successful path unlocks the connection (server addr + connect).
         engine.connectIfNeeded()
+        // A line that came back while the engine waits to reconnect: now.
+        engine.retryNowIfWaiting()
         // 7. Read source AFTER successful registration; it captures fd/handle
         //    (immutable). Readable → one hop → the engine drains the socket on
         //    the tick thread; cancel → the cancel handler hops close(fd) and

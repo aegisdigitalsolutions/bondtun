@@ -426,6 +426,18 @@ final class MqvpnEngine: NSObject {
         scheduleTick(afterMs: 0)
     }
 
+    /// A line was just added while the core waits out its reconnect backoff
+    /// (5 s, doubling up to 60 s): try now instead of sitting out the wait
+    /// with signal back. The core's own manual re-establishment from
+    /// RECONNECTING disarms the pending retry, and re-arms it if this
+    /// attempt can't start. Tick thread.
+    func retryNowIfWaiting() {
+        guard connected, let c = client, mqvpn_client_get_state(c) == MQVPN_STATE_RECONNECTING else { return }
+        log.notice("a line came back while waiting to reconnect: retrying now")
+        if mqvpn_client_connect(c) != 0 { log.warning("retry now: the engine refused, it keeps its own retry") }
+        scheduleTick(afterMs: 0)
+    }
+
     /// Called by the provider after NE tunnel settings are applied (hop to
     /// tick thread first). The core gates TUN delivery on tun_active and
     /// this call also drives TUNNEL_READY -> ESTABLISHED; the fd argument
