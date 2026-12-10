@@ -38,6 +38,8 @@ struct TunnelSessionCoordinator<Info> {
         case closed(reason: Int32)    // tunnel_closed
         case startFailed(code: Int32) // engine-local failure channel
         case stopRequested            // stopTunnel
+        case fallbackDue              // reasserting for go-direct-after: go direct
+        case directApplied(Error?)    // the direct settings' completion
     }
 
     enum Action {
@@ -48,6 +50,9 @@ struct TunnelSessionCoordinator<Info> {
         case enterReasserting
         case exitReasserting
         case cancelTunnel(StartFailure)
+        /// Settings without the tunnel's routes: traffic goes direct while
+        /// the server can't be reached (profile go-direct-after).
+        case applyDirect
     }
 
     /// tunnel_closed reasons the session survives (the core reconnects):
@@ -68,9 +73,17 @@ struct TunnelSessionCoordinator<Info> {
     /// the start (nothing was protected yet).
     private let holdOnFailure: Bool
 
-    init(reconnectEnabled: Bool = true, holdOnFailure: Bool = false) {
+    /// Server down (profile go-direct-after, never with the kill switch):
+    /// once reasserting has lasted that long, traffic goes direct until the
+    /// next connection's settings put the tunnel's routes back.
+    private let goDirect: Bool
+    /// The direct settings are in place (or being applied).
+    private(set) var direct = false
+
+    init(reconnectEnabled: Bool = true, holdOnFailure: Bool = false, goDirect: Bool = false) {
         self.reconnectEnabled = reconnectEnabled
         self.holdOnFailure = holdOnFailure
+        self.goDirect = goDirect && !holdOnFailure
     }
 
     private func transient(reason: Int32) -> Bool {
@@ -121,6 +134,7 @@ struct TunnelSessionCoordinator<Info> {
                 apply = .idle
                 return []
             case .applying(let pending, false):
+                direct = false   // the tunnel's routes are back
                 var actions: [Action] = [.tunActive]
                 if phase == .starting {
                     phase = .established
@@ -182,6 +196,27 @@ struct TunnelSessionCoordinator<Info> {
             let wasStarting = phase == .starting
             phase = .terminal
             return wasStarting ? [.failStart(.cancelled)] : []
+
+        case .fallbackDue:
+            // Only while reasserting with nothing being applied: an apply in
+            // flight is a connection coming back (or settling), and the
+            // provider asks again.
+            guard goDirect, phase == .reasserting, !direct, case .idle = apply else { return [] }
+            direct = true
+            // stale: its completion never counts as a connection's settings
+            apply = .applying(pending: nil, stale: true)
+            return [.applyDirect]
+
+        case .directApplied(let err):
+            if err != nil { direct = false }   // iOS refused: still waiting for the tunnel
+            guard case .applying(let pending, _) = apply else { return [] }
+            if let pending {
+                // the server came back during the direct apply
+                apply = .applying(pending: nil, stale: false)
+                return [.applySettings(pending)]
+            }
+            apply = .idle
+            return []
         }
     }
 }

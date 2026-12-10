@@ -124,6 +124,9 @@ struct SplitSettings: Equatable, ProviderConfigSection {
 struct ProtectionSettings: Equatable, ProviderConfigSection {
     var killSwitch: Bool = false
     var autoReconnect: Bool = true
+    /// Seconds reconnecting before traffic goes direct (profile
+    /// go-direct-after); 0 = never. Always 0 with the kill switch.
+    var goDirectAfterSec: Int = 0
 
     /// Whether the session reconnects after a transient close. The kill
     /// switch implies it: a protected session never ends itself, so it keeps
@@ -134,21 +137,25 @@ struct ProtectionSettings: Equatable, ProviderConfigSection {
     private enum Key {
         static let killSwitch = "killSwitch"
         static let autoReconnect = "autoReconnect"
+        static let goDirectAfter = "goDirectAfterSec"
     }
 
-    init(killSwitch: Bool = false, autoReconnect: Bool = true) {
+    init(killSwitch: Bool = false, autoReconnect: Bool = true, goDirectAfterSec: Int = 0) {
         self.killSwitch = killSwitch
         self.autoReconnect = autoReconnect
+        self.goDirectAfterSec = killSwitch || !(5...600).contains(goDirectAfterSec) ? 0 : goDirectAfterSec
     }
 
     init(providerConfiguration dict: [String: Any]?) {
         self.init(killSwitch: readBool(dict, Key.killSwitch, false),
-                  autoReconnect: readBool(dict, Key.autoReconnect, true))
+                  autoReconnect: readBool(dict, Key.autoReconnect, true),
+                  goDirectAfterSec: (dict?[Key.goDirectAfter] as? NSNumber)?.intValue ?? 0)
     }
 
     func merged(into dict: inout [String: Any]) {
         dict[Key.killSwitch] = NSNumber(value: killSwitch)
         dict[Key.autoReconnect] = NSNumber(value: autoReconnect)
+        dict[Key.goDirectAfter] = NSNumber(value: goDirectAfterSec)
     }
 }
 

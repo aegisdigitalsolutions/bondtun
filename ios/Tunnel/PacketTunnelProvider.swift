@@ -47,6 +47,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     // applySettings (reconnects included). Independent of the publish gate.
     private var resolvedIP = ""
 
+    // Server down (profile go-direct-after; 0: off, always 0 with the kill
+    // switch): seconds reasserting before traffic goes direct. lastInfo is
+    // the last connection's settings, which the direct settings keep the
+    // address of. fallbackTask waits out the outage.
+    private var goDirectAfterSec = 0
+    private var lastInfo: mqvpn_tunnel_info_t?
+    private var fallbackTask: Task<Void, Never>?
+
     // Super network: the hello loop runs here (not in the app) so it keeps
     // going while the app is backgrounded. Set at publish / first settings.
     var networkTask: Task<Void, Never>?
@@ -137,7 +145,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             coordinator = Coordinator(reconnectEnabled: protection.reconnects,
-                                      holdOnFailure: protection.killSwitch)
+                                      holdOnFailure: protection.killSwitch,
+                                      goDirect: protection.goDirectAfterSec > 0)
+            goDirectAfterSec = protection.goDirectAfterSec
             startContinuation = cont
             lock.unlock()
 
@@ -254,6 +264,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                      metrics: GateMetrics?, snapshot: SnapshotCache?) {
         switch action {
         case .applySettings(let info):
+            lastInfo = info
             // Super network: the gateway is the first host of our tunnel /24;
             // start the hello loop (idempotent) now that we have an address.
             networkGateway = Self.gateway(fromAssignedIP: MqvpnEngine.ip4String(info.assigned_ip))
@@ -300,8 +311,26 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             takeContinuation()?.resume(throwing: Self.error(from: failure))
         case .enterReasserting:
             reasserting = true
+            armFallback(engine: engine, metrics: metrics, snapshot: snapshot)
         case .exitReasserting:
             reasserting = false
+            fallbackTask?.cancel()
+            fallbackTask = nil
+        case .applyDirect:
+            guard let info = lastInfo else {
+                engine?.perform { [weak self] in
+                    self?.feed(.directApplied(NSError(domain: "Bondtun", code: 1)), engine: engine,
+                               metrics: metrics, snapshot: snapshot)
+                }
+                return
+            }
+            log.notice("[fallback] server unreachable for \(self.goDirectAfterSec, privacy: .public) s: traffic goes direct until it's back")
+            setTunnelNetworkSettings(Self.makeDirectSettings(from: info, server: resolvedIP)) { [weak self] err in
+                if let err { log.error("[fallback] iOS refused the direct settings: \(err.localizedDescription, privacy: .public)") }
+                engine?.perform {
+                    self?.feed(.directApplied(err), engine: engine, metrics: metrics, snapshot: snapshot)
+                }
+            }
         case .cancelTunnel(let failure):
             cancelTunnelWithError(Self.error(from: failure))
         }
@@ -397,6 +426,41 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         return s
     }
 
+    /// While the server can't be reached (go-direct-after): the tunnel keeps
+    /// its address but no routes and no DNS, so traffic goes direct. The
+    /// next connection's settings put the routes back.
+    static func makeDirectSettings(from info: mqvpn_tunnel_info_t, server: String) -> NEPacketTunnelNetworkSettings {
+        let s = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: server)
+        let v4 = NEIPv4Settings(addresses: [MqvpnEngine.ip4String(info.assigned_ip)],
+                                subnetMasks: [Self.prefixToMask(info.assigned_prefix)])
+        v4.includedRoutes = []
+        s.ipv4Settings = v4
+        s.mtu = NSNumber(value: info.mtu)
+        return s
+    }
+
+    /// Reasserting began: once it has lasted go-direct-after, ask the
+    /// coordinator to go direct, and again every 5 s while it can't yet (a
+    /// reconnect's settings were being applied) until the tunnel is back.
+    private func armFallback(engine: MqvpnEngine?, metrics: GateMetrics?, snapshot: SnapshotCache?) {
+        guard goDirectAfterSec > 0, fallbackTask == nil else { return }
+        let first = UInt64(goDirectAfterSec) * 1_000_000_000
+        fallbackTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: first)
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.lock.lock()
+                let waiting = self.coordinator.phase == .reasserting && !self.coordinator.direct
+                self.lock.unlock()
+                if !waiting { break }
+                engine?.perform { [weak self] in
+                    self?.feed(.fallbackDue, engine: engine, metrics: metrics, snapshot: snapshot)
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+
     static func prefixToMask(_ prefix: UInt8) -> String {
         let m: UInt32 = prefix == 0 ? 0 : ~UInt32(0) << (32 - UInt32(prefix))
         return "\((m >> 24) & 255).\((m >> 16) & 255).\((m >> 8) & 255).\(m & 255)"
@@ -427,6 +491,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason) async {
         log.notice("GATE| STOP_BEGIN")
         stopNetworkLoop()
+        fallbackTask?.cancel()
+        fallbackTask = nil
         lock.lock()
         guard published else {
             // Pre-publish stop: there is nothing to tear down here —

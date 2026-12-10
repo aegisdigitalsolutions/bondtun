@@ -462,7 +462,8 @@ struct AppConfig: Codable, Equatable {
         if faxe && laneMode == HybridSettings.modeRaw { laneMode = HybridSettings.modeAuto }
         HybridSettings(enabled: (bool(K.tcpLane) || faxe) && exit.relayed != true, tcpMode: laneMode).merged(into: &d)
         let kill = bool(K.killSwitch)
-        ProtectionSettings(killSwitch: kill, autoReconnect: bool(K.autoReconnect)).merged(into: &d)
+        ProtectionSettings(killSwitch: kill, autoReconnect: bool(K.autoReconnect),
+                           goDirectAfterSec: int(K.goDirectAfter) ?? 0).merged(into: &d)
         PacketSizeSettings(pmtud: bool(K.pmtud)).merged(into: &d)
         var backup: Set<TransportKind> = []
         if string(K.wifi) == "backup" { backup.insert(.wifi) }

@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.IpPrefix
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.util.Log
@@ -27,6 +29,16 @@ class BondtunVpnService : MqvpnVpnService() {
     // one is for the tunnel itself. Released when the service ends.
     private var wakeLock: PowerManager.WakeLock? = null
 
+    // Server down (profile go-direct-after): once reconnecting has lasted
+    // that long, the tunnel interface is replaced by one with no routes, so
+    // traffic goes direct; the next connection's interface (onCreateTun)
+    // puts the routes back and this one is closed.
+    private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var lastInfo: TunnelInfo? = null
+    private var directTun: ParcelFileDescriptor? = null   // guarded by this
+    private var fallbackArmed = false                      // main thread
+    private val goDirect = Runnable { goDirectNow() }
+
     override fun onCreate() {
         super.onCreate()
         Notifications.ensureChannels(this)
@@ -40,9 +52,58 @@ class BondtunVpnService : MqvpnVpnService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(goDirect)
+        closeDirect(null)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         super.onDestroy()
+    }
+
+    private fun armFallback() {
+        val sec = ProfileStore.values.goDirectAfterSec
+        if (sec <= 0 || fallbackArmed) return
+        fallbackArmed = true
+        handler.postDelayed(goDirect, sec * 1000L)
+    }
+
+    private fun disarmFallback() {
+        handler.removeCallbacks(goDirect)
+        fallbackArmed = false
+    }
+
+    private fun goDirectNow() {
+        fallbackArmed = false
+        if (Tunnel.state.value is MqvpnState.Connected) return
+        if (isLockdownEnabled) {
+            EventLog.add("Fallback: Block connections without VPN is on, so traffic can't go direct; waiting for the server")
+            return
+        }
+        val info = lastInfo ?: return
+        val made = synchronized(this) {
+            if (directTun != null) return
+            directTun = try {
+                Builder()
+                    .setSession("Bondtun (direct)")
+                    .addAddress(info.assignedIp, info.prefix)
+                    .setMtu(info.mtu)
+                    .setBlocking(true)
+                    .establish()
+            } catch (e: Exception) {
+                EventLog.add("Fallback: Android refused the direct interface: ${e.message}")
+                null
+            }
+            directTun != null
+        }
+        if (!made) return
+        EventLog.add("Fallback: server unreachable for ${ProfileStore.values.goDirectAfterSec} s, traffic goes direct (outside the tunnel) until it's back")
+        Notifications.post(this, Notifications.TUNNEL_ID, notification("Server unreachable · going direct for now"))
+    }
+
+    /** The direct interface's job is over: [why] goes in the log (null: say nothing). */
+    private fun closeDirect(why: String?) {
+        val old = synchronized(this) { directTun.also { directTun = null } } ?: return
+        runCatching { old.close() }
+        if (why != null) EventLog.add(why)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -67,6 +128,7 @@ class BondtunVpnService : MqvpnVpnService() {
     }
 
     override fun onCreateTun(info: TunnelInfo, config: MqvpnConfig): ParcelFileDescriptor {
+        lastInfo = info
         val profile = ProfileStore.values
         val b = Builder()
             .setSession("Bondtun")
@@ -144,6 +206,8 @@ class BondtunVpnService : MqvpnVpnService() {
             EventLog.add("Tunnel: Android refused to create the VPN interface (VPN permission was taken away)")
             throw IllegalStateException("VPN permission denied")
         }
+        // the routes are back: the direct interface (go-direct-after) is done
+        closeDirect("Fallback: the server is back, traffic goes through the tunnel again")
         EventLog.add(
             "Tunnel: interface up, ${info.assignedIp}/${info.prefix}, MTU ${info.mtu}, " +
                 "IPv6 ${if (useV6) "yes" else if (info.hasV6) "blocked (profile ipv6 = false)" else "no"}, " +
@@ -173,6 +237,14 @@ class BondtunVpnService : MqvpnVpnService() {
             },
         )
         if (newState !is MqvpnState.Disconnected) Tunnel.note(null)
+        handler.post {
+            when (newState) {
+                is MqvpnState.Reconnecting -> armFallback()
+                is MqvpnState.Connected -> disarmFallback()
+                is MqvpnState.Disconnected, is MqvpnState.Error -> { disarmFallback(); closeDirect(null) }
+                else -> {}
+            }
+        }
         when (newState) {
             is MqvpnState.Connected -> {
                 val app = ConfigStore.config.value
