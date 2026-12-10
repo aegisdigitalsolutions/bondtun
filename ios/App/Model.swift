@@ -511,6 +511,7 @@ struct AppConfig: Codable, Equatable {
         t.uploadQueuePackets = int(K.uploadQueue)
         t.fairQueueBytes = int(K.fairQueueKB).map { $0 * 1024 }
         t.holdLimitMB = int(K.holdLimit)
+        t.deadAfterSec = int(K.deadAfter)
         t.memoryGuardMB = int(K.memoryGuard)
         t.uploadLimitBps = int(K.uploadLimit).flatMap { $0 > 0 ? UInt64($0) * 1_000_000 : nil }
         t.followPercent = int(K.followPercent).flatMap { $0 > 0 ? $0 : nil }

@@ -250,6 +250,14 @@ func tunnelConfig(_ engine: String, relayed: Bool = false) -> [String: Any] {
 let bondTun = tunnelConfig("")
 check(EngineTuning(providerConfiguration: bondTun).faxeMTU == nil, "Bond Tun by default")
 check(HybridSettings(providerConfiguration: bondTun)?.enabled == false, "TCP lane off by default")
+// dead-after: seconds of silence before the connection counts as dead. Left
+// out, the engine's own (120 s); 20 to 120 (keepalives go every 15 s).
+check(EngineTuning(providerConfiguration: bondTun).deadAfterSec == nil, "dead-after left out: the engine's own")
+check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 20")).deadAfterSec == 20, "dead-after = 20")
+check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 5")).deadAfterSec == nil,
+      "dead-after under 20 (keepalives every 15 s): the engine's own")
+check(ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics.contains { $0.isError },
+      "dead-after = 5 is flagged in the profile")
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")
