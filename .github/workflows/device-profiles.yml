@@ -1,0 +1,20 @@
+name: Device profiles
+
+# tools/device-profiles.sh: the CA (limited to your domain and the tunnel),
+# the iPhone/iPad profiles and the S26 certificate it writes, checked with
+# openssl and Python's plist reader (tools/device_profiles_test.sh).
+on:
+  push:
+    paths: ['tools/device-profiles.sh', 'tools/device_profiles_test.sh', '.github/workflows/device-profiles.yml']
+  workflow_dispatch:
+
+jobs:
+  profiles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        run: shellcheck -S warning tools/device-profiles.sh tools/device_profiles_test.sh
+      - name: Tests
+        run: bash tools/device_profiles_test.sh

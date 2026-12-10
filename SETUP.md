@@ -60,6 +60,60 @@ name, so a shared profile never holds server keys. The recommended one:
 
 Profile → Add from a link.
 
+## Device profiles (certificates, DNS, Wi-Fi) and S26 settings
+On the server, as root (it asks for your home Wi-Fi; Enter skips it):
+
+    curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/device-profiles.sh | DOMAIN=faxespeed.com bash
+
+Termius → SFTP → `/root/bondtun-profiles` → download the files to the device.
+Your CA's key stays on the server, and the CA can only vouch for your domain
+and the tunnel's addresses (never someone else's site), so trusting it can't
+be used against you. On its own it changes nothing until something on your
+server uses a certificate from it (your MDM, a DNS server of your own).
+
+iPhone / iPad: open each `.mobileconfig` in Files, then Settings → General →
+VPN & Device Management → install it.
+- `Bondtun-CA`: then Settings → General → About → Certificate Trust Settings
+  → turn on Bondtun Root CA.
+- `Encrypted-DNS`: then Settings → General → VPN & Device Management → DNS →
+  pick it. Lookups go over HTTPS whenever the tunnel isn't carrying them.
+- `Home-WiFi`: joins your home Wi-Fi on its own with one fixed address, so the
+  S26 ↔ iPhone line sharing doesn't get reshuffled.
+- With the MDM running: `mdm install all /root/bondtun-profiles/FILE` instead.
+
+Two eSIMs on one iPhone: data runs on one at a time. Settings → Cellular →
+Cellular Data → turn off Allow Cellular Data Switching (each switch is a
+drop); keep data on the stronger eSIM; on it, Voice & Data → LTE or 5G On
+rather than 5G Auto if 5G is patchy where you are.
+
+S26 (Samsung settings):
+- Settings → Connections → More connection settings → VPN → Bondtun ⚙ →
+  Always-on VPN: Android restarts Bondtun after a crash, update or reboot.
+  ("Block connections without VPN" is your call: with it, no internet while
+  the server is down.)
+- Settings → Battery → Background usage limits → Never sleeping apps → add
+  Bondtun (Samsung's own sleep list, separate from Android's battery setting).
+- Settings → Connections → Wi-Fi → ⋮ → Intelligent Wi-Fi → Switch to mobile
+  data: off, so the S26 doesn't drop your Wi-Fi (and the lines it lends on it)
+  when the Wi-Fi looks weak.
+- Your home Wi-Fi → ⚙ → MAC address type → Phone MAC (one fixed address).
+- Data saver off (or Bondtun allowed with it on).
+- The CA: Settings → Security and privacy → More security settings → Install
+  from device storage → CA certificate → `bondtun-ca.crt`.
+- Two SIMs: profile `[Lines] both-sims = true` asks for a data line on each.
+
+S26 one-time shell (Developer options → Wireless debugging, then an on-phone
+shell such as aShell with Shizuku, or `adb shell` in front of each line from
+a computer):
+
+    dumpsys deviceidle whitelist +com.faxe.bondrelay
+    cmd appops set com.faxe.bondrelay RUN_ANY_IN_BACKGROUND allow
+    cmd appops set com.faxe.bondrelay RUN_IN_BACKGROUND allow
+    settings put global mobile_data_always_on 1
+
+(battery whitelist for good, allowed to run in the background, cellular data
+kept up while on Wi-Fi.)
+
 ## Countries (VPN provider)
 Location → Countries → Sign in to a VPN provider (connected, on your direct
 location): the provider's OpenVPN login and its `.ovpn` files (or the
