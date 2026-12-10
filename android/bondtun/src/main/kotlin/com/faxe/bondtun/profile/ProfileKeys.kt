@@ -179,6 +179,7 @@ object K {
     const val dnsBoost = "general.dns-boost"
     const val ipv6 = "general.ipv6"
     const val killSwitch = "general.kill-switch"
+    const val goDirectAfter = "general.go-direct-after"
     const val autoReconnect = "general.auto-reconnect"
     const val reconnectInterval = "general.reconnect-interval"
     const val logLevel = "general.log-level"
@@ -251,6 +252,9 @@ object ProfileKeys {
         ProfileKey("General", "kill-switch", Kind.Bool, "false",
             "Block all internet while the tunnel is down or reconnecting (turns on include-all-networks).",
             platform = P),
+        ProfileKey("General", "go-direct-after", Kind.Num(5..600, zero = true), "0",
+            "When your server can't be reached for this many seconds, traffic goes direct (outside the tunnel, so your carrier sees it) until the server is back, then goes back in by itself. 0: off, traffic waits for the tunnel. Never with kill-switch, nor with include-all-networks (iOS sends everything into the tunnel then).",
+            androidNote = "When your server can't be reached for this many seconds, traffic goes direct (outside the tunnel, so your carrier sees it) until the server is back, then goes back in by itself. 0: off, traffic waits for the tunnel. Not with Android's Block connections without VPN, which blocks everything outside the tunnel."),
         ProfileKey("General", "include-all-networks", Kind.Bool, "false",
             "Send every app through the tunnel, even apps that try to skip VPNs. Can break AirDrop and some Apple features.",
             platform = P),

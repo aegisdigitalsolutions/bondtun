@@ -137,6 +137,7 @@ enum K {
     static let dnsBoost = "general.dns-boost"
     static let ipv6 = "general.ipv6"
     static let killSwitch = "general.kill-switch"
+    static let goDirectAfter = "general.go-direct-after"
     static let includeAllNetworks = "general.include-all-networks"
     static let excludeLocalNetworks = "general.exclude-local-networks"
     static let excludeAPNs = "general.exclude-apns"
@@ -213,6 +214,8 @@ enum ProfileKeys {
                    note: "Use IPv6 inside the tunnel when your server hands it out. Off: IPv4 only; IPv6 is blocked inside the tunnel so nothing goes around it."),
         ProfileKey(section: "General", name: "kill-switch", kind: .bool, defaultValue: "false",
                    note: "Block all internet while the tunnel is down or reconnecting (turns on include-all-networks)."),
+        ProfileKey(section: "General", name: "go-direct-after", kind: .int(5...600, zero: true), defaultValue: "0",
+                   note: "When your server can't be reached for this many seconds, traffic goes direct (outside the tunnel, so your carrier sees it) until the server is back, then goes back in by itself. 0: off, traffic waits for the tunnel. Never with kill-switch, nor with include-all-networks (iOS sends everything into the tunnel then)."),
         ProfileKey(section: "General", name: "include-all-networks", kind: .bool, defaultValue: "false",
                    note: "Send every app through the tunnel, even apps that try to skip VPNs. Can break AirDrop and some Apple features."),
         ProfileKey(section: "General", name: "exclude-local-networks", kind: .bool, defaultValue: "true",
