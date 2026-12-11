@@ -66,7 +66,6 @@ data class NetworkStatus(
 )
 
 object SuperNetwork {
-    private const val EVERY_MS = 15_000L
     private const val AGENT_PORT = 8765
 
     private val status = MutableStateFlow(NetworkStatus())
@@ -92,8 +91,9 @@ object SuperNetwork {
         gateway = serverIp
         job = scope.launch {
             while (true) {
+                val began = System.nanoTime()
                 hello(serverIp)
-                delay(EVERY_MS)
+                delay(helloWait((System.nanoTime() - began) / 1_000_000))
             }
         }
     }
@@ -118,7 +118,10 @@ object SuperNetwork {
         if (key.isEmpty() || serverIp.isEmpty()) return
         val profile = ProfileStore.profile.value.values
         val body = ConfigStore.json.encodeToString(NetHello.serializer(), helloFor(profile))
-        val result = withContext(Dispatchers.IO) { runCatching { post(serverIp, key, body) } }
+        // a try that doesn't reach the agent is tried again (HelloRound.kt)
+        val result = helloRound(pause = { delay(it) }) {
+            withContext(Dispatchers.IO) { runCatching { post(serverIp, key, body) } }
+        }
         result.fold(
             onSuccess = { (code, text) ->
                 if (code == 200) {
@@ -138,7 +141,7 @@ object SuperNetwork {
             },
             onFailure = {
                 status.value = status.value.copy(
-                    error = "Couldn't reach your server's agent (run tools/exit-server.sh on it): ${it.message}",
+                    error = "Couldn't reach your server's agent in $HELLO_TRIES tries (run tools/exit-server.sh on it): ${it.message}",
                 )
             },
         )
@@ -152,8 +155,8 @@ object SuperNetwork {
     private fun post(host: String, key: String, json: String): Pair<Int, String> {
         val payload = json.toByteArray()
         Socket().use { s ->
-            s.connect(InetSocketAddress(host, AGENT_PORT), 5000)
-            s.soTimeout = 5000
+            s.connect(InetSocketAddress(host, AGENT_PORT), HELLO_CONNECT_MS.toInt())
+            s.soTimeout = HELLO_CONNECT_MS.toInt()
             val head = "POST /v1/network HTTP/1.1\r\n" +
                 "Host: $host:$AGENT_PORT\r\n" +
                 "Authorization: Bearer $key\r\n" +
