@@ -20,8 +20,10 @@ TMP = tempfile.mkdtemp()
 CONF = os.path.join(TMP, "server.conf")
 with open(CONF, "w") as f:
     f.write("[Interface]\nListen = 0.0.0.0:443\nSubnet = 10.8.0.0/24\n\n[Auth]\nKey = right-key\n")
+PROFILE_FILE = os.path.join(TMP, "bondtun", "profile.conf")
 os.environ.update(BONDTUN_SERVER_CONF=CONF, BONDTUN_AGENT_ALLOW_LOCAL="1",
                   BONDTUN_NETWORK_FILE=os.path.join(TMP, "network.json"),
+                  BONDTUN_PROFILE_FILE=PROFILE_FILE,
                   BONDTUN_EXITS_DIR=os.path.join(TMP, "exits"))
 
 spec = importlib.util.spec_from_file_location("agent", os.path.join(HERE, "bondtun-agent.py"))
@@ -130,6 +132,33 @@ agent.load_network()
 check(list(agent.devices) == ["iphone-2222-3333"], "and read back")
 check(agent.devices["iphone-2222-3333"]["seen"] == saved_seen("iphone-2222-3333"),
       "with its last check-in time")
+
+# one profile for everybody: any phone saves it, every phone follows it
+code, body = call("GET", "/v1/profile")
+check(code == 200 and body == {"profile": None, "version": ""}, "no shared profile to start")
+code, body = call("POST", "/v1/network", IPHONE)
+check(body.get("profile") == "", "the hello says there's no shared profile yet")
+PROFILE = "[Engine]\nscheduler = wlb-udp-pin\ncongestion = bbr\n"
+code, body = call("PUT", "/v1/profile", {"profile": PROFILE})
+version = body.get("version", "")
+check(code == 200 and body.get("ok") is True and len(version) == 16, "a phone saves the shared profile")
+code, body = call("GET", "/v1/profile")
+check(code == 200 and body == {"profile": PROFILE, "version": version}, "every phone reads it back")
+code, body = call("POST", "/v1/network", S26)
+check(body.get("profile") == version, "the hello tells each phone which profile is current")
+code, body = call("PUT", "/v1/profile", {"profile": PROFILE})
+check(body.get("version") == version, "the same text keeps its version")
+check(os.stat(PROFILE_FILE).st_mode & 0o777 == 0o600, "the file is for root only")
+code, body = call("PUT", "/v1/profile", {"profile": PROFILE.replace("bbr", "bbr2")})
+check(code == 200 and body.get("version") not in ("", version), "a change gets a new version")
+code, body = call("PUT", "/v1/profile", {"profile": 5})
+check(code == 400, "a profile that isn't text is refused")
+code, body = call("PUT", "/v1/profile", {"profile": "x" * (64 * 1024 + 1)})
+check(code == 413, "a profile over 64 KB is refused")
+code, body = call("PUT", "/v1/profile", {"profile": PROFILE}, key="wrong-key")
+check(code == 401, "the wrong server key can't change it")
+code, body = call("GET", "/v1/profile")
+check("bbr2" in (body.get("profile") or ""), "refused changes leave it as it was")
 
 # the real thing: the agent as systemd runs it, stopped with SIGTERM
 import signal
