@@ -488,8 +488,8 @@ class ProfileTest {
             "bbr.rtt-comp-startup", "bbr.rtt-comp", "bbr.rtt-comp-cwnd",
         )
         for (id in iphoneKeys) assertTrue(id, ProfileKeys.byId.containsKey(id))
-        // + skip-apps, share-wifi, both-sims, tun-reader and thread-priority
-        assertEquals(iphoneKeys.size + 5, ProfileKeys.all.size)
+        // + skip-apps, share-wifi, both-sims, keep-screen-on, tun-reader and thread-priority
+        assertEquals(iphoneKeys.size + 6, ProfileKeys.all.size)
     }
 
     private fun engine(text: String) = EngineSettings.from(ProfileValues.of(text), relayed = false)

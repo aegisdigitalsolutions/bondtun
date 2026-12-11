@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
@@ -60,6 +61,9 @@ class ShareService : Service() {
     @Volatile private var cell: Network? = null
     @Volatile private var wifi: Network? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    // Wi-Fi without naps while lending: Android honours it only while Bondtun
+    // is open on screen ([Lines] keep-screen-on keeps it there, HubScreen.kt)
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -70,6 +74,12 @@ class ShareService : Service() {
         watchNetworks()
         wakeLock = getSystemService(PowerManager::class.java)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bondtun:share")
+            ?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        wifiLock = getSystemService(WifiManager::class.java)
+            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "bondtun:share")
             ?.apply {
                 setReferenceCounted(false)
                 acquire()
@@ -130,6 +140,8 @@ class ShareService : Service() {
         cell = null
         wifi = null
         wakeLock?.let { if (it.isHeld) it.release() }
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
         status.value = ShareStatus()
         super.onDestroy()
     }
