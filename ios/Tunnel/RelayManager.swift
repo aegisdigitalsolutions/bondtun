@@ -365,7 +365,8 @@ final class RelayManager {
                 kind = raw.hasPrefix("pdp") ? "cellular" : "wifi"; shown = raw
             }
             x.lines.append(LineSnapshot(name: shown, kind: kind, status: Int32(p.status.rawValue),
-                                        srttMs: Int32(p.srtt_ms), txBytes: p.bytes_tx, rxBytes: p.bytes_rx))
+                                        srttMs: Int32(p.srtt_ms), txBytes: p.bytes_tx, rxBytes: p.bytes_rx,
+                                        handle: Int64(p.handle)))
         }
         for (addr, l) in lenders.sorted(by: { $0.key < $1.key }) {
             var names: [String] = []
