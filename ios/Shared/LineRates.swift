@@ -9,9 +9,12 @@ struct LineCount: Equatable {
 }
 
 enum LineRates {
-    /// What tells this line apart from the others in the readings.
+    /// What tells this line apart from the others in the readings: the
+    /// engine's handle for it, never the name (two devices both named S26
+    /// each lend a "S26 cell"). A tunnel that sends no handles: the name.
     static func key(_ l: LineSnapshot) -> String {
-        l.name
+        if let h = l.handle { return "h\(h)" }
+        return "n" + l.name
     }
 
     /// Each line's byte counts, by key.
