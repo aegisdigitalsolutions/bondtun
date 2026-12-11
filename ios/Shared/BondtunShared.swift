@@ -30,8 +30,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var borrowedAsBackup: Bool = false
     /// Kill switch hint passed to the engine.
     var killSwitch: Bool = false
-    /// Stop lending this device's cellular while it rings or is on a call.
-    var pauseOnCalls: Bool = true
 
     private enum Key {
         static let directCIDRs = "bt.directCIDRs", directDomains = "bt.directDomains"
@@ -39,7 +37,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         static let dns = "bt.dns", teamKey = "bt.teamKey", borrow = "bt.borrowLines"
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
-        static let killSwitch = "bt.killSwitch", pauseOnCalls = "bt.pauseOnCalls"
+        static let killSwitch = "bt.killSwitch"
     }
 
     init() {}
@@ -61,7 +59,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         pathMTU = (d?[Key.mtu] as? NSNumber)?.intValue ?? 0
         borrowedAsBackup = bool(Key.borrowedBackup, false)
         killSwitch = bool(Key.killSwitch, false)
-        pauseOnCalls = bool(Key.pauseOnCalls, true)
     }
 
     func merged(into d: inout [String: Any]) {
@@ -78,7 +75,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.mtu] = NSNumber(value: pathMTU)
         d[Key.borrowedBackup] = NSNumber(value: borrowedAsBackup)
         d[Key.killSwitch] = NSNumber(value: killSwitch)
-        d[Key.pauseOnCalls] = NSNumber(value: pauseOnCalls)
     }
 
     /// First 8 bytes of SHA-256("bondtun-relay|" + team key): the lender's
@@ -117,8 +113,6 @@ struct SharingSnapshot: Codable, Equatable {
     let upBytes: UInt64
     let downBytes: UInt64
     let refusedKeys: UInt64
-    /// [Lines] pause-on-calls: this phone is on a call, so nothing is lent.
-    var pausedForCall: Bool? = nil
 }
 
 /// Extra data riding along with the engine's TunnelSnapshot.
