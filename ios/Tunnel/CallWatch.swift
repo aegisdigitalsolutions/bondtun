@@ -8,10 +8,15 @@ import Foundation
 final class CallWatch: NSObject, CXCallObserverDelegate {
     private let observer = CXCallObserver()
     private let queue = DispatchQueue(label: "bondtun.calls")
-    private let state = LockedValue(false)
+    private let lock = NSLock()
+    private var calling = false
 
     /// Any thread.
-    var inCall: Bool { state.value }
+    var inCall: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return calling
+    }
 
     override init() {
         super.init()
@@ -24,6 +29,9 @@ final class CallWatch: NSObject, CXCallObserverDelegate {
     }
 
     private func refresh() {
-        state.value = observer.calls.contains { !$0.hasEnded }
+        let now = observer.calls.contains { !$0.hasEnded }
+        lock.lock()
+        calling = now
+        lock.unlock()
     }
 }
