@@ -34,8 +34,10 @@ extension PacketTunnelProvider {
         guard networkTask == nil else { return }
         networkTask = Task { [weak self] in
             while !Task.isCancelled {
+                let began = Date()
                 await self?.helloOnce()
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                let wait = HelloRound.wait(elapsed: Date().timeIntervalSince(began))
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             }
         }
     }
@@ -57,8 +59,14 @@ extension PacketTunnelProvider {
             lan: SuperNetwork.localNetworks(),
             lines: Array(networkLineNames().prefix(8)),
             sharing: bt.shareCellular && !bt.teamKey.isEmpty)
-        // A miss is harmless: the list and borrowing keep their last values.
-        guard let devices = try? await fetchNetwork(host: gw, key: networkAuthKey, hello: hello) else { return }
+        // A try that doesn't reach the agent is tried again (HelloRound). A
+        // whole missed round is harmless here: the list and borrowing keep
+        // their last values.
+        let key = networkAuthKey
+        let devices = await HelloRound.run(
+            pause: { _ = try? await Task.sleep(nanoseconds: UInt64(HelloRound.gap * 1_000_000_000)) },
+            attempt: { try? await self.fetchNetwork(host: gw, key: key, hello: hello) })
+        guard let devices else { return }
         networkApply(devices)
     }
 
@@ -116,7 +124,7 @@ extension PacketTunnelProvider {
                     break
                 }
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + HelloRound.tryTimeout) {
                 finish(.failure(NetAgentError(message: "timed out")))
             }
         }

@@ -46,8 +46,11 @@ final class RelayManager {
     /// The whole device list and our own id, for the snapshot the app shows.
     private(set) var networkDevices: [NetDevice] = []
     private var networkSelfID: String?
-    /// Line display names from the last snapshot, for the hello.
-    private(set) var lastLineNames: [String] = []
+    /// Line display names from the last snapshot, for the hello. Written on
+    /// the tick thread (extras, every second), read by the hello loop on
+    /// its own thread.
+    private let lineNames = LockedValue<[String]>([])
+    var lastLineNames: [String] { lineNames.value }
     private var slots: [Key: Slot] = [:]
     private var cooldown: [Key: UInt64] = [:]
     private var probeFD: Int32 = -1
@@ -381,7 +384,7 @@ final class RelayManager {
                                         downBytes: st.down_bytes.0 &+ st.down_bytes.1,
                                         refusedKeys: st.bad_token)
         }
-        lastLineNames = x.lines.map(\.name)
+        lineNames.value = x.lines.map(\.name)
         x.network = networkDevices
         x.networkSelfID = networkSelfID
         return x
