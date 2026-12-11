@@ -314,6 +314,11 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                     if (on) "Starting…" else "Off",
                     "Turns on with the switch.",
                 )
+                share.pausedForCall -> ActionRow(
+                    "Paused for a call",
+                    "Your devices use their own lines until 5 seconds after the call ends.",
+                    titleColor = Warn,
+                )
                 else -> {
                     ActionRow(
                         "On as “${profile.deviceName}”",
