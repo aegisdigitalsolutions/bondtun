@@ -66,11 +66,6 @@ final class RelayManager {
     private var lender: OpaquePointer?
     private var lenderFD: Int32 = -1
     private var lenderCellIndex: Int32 = 0
-    // [Lines] pause-on-calls (CallPause.swift): no lending while on a call
-    private var calls: CallWatch?
-    private var callPaused = false
-    private var wasInCall = false
-    private var callEndedAt: UInt64?
 
     init(engine: MqvpnEngine, config: BondtunTunnelConfig, borrowedAsBackup: Bool) {
         self.engine = engine
@@ -112,7 +107,6 @@ final class RelayManager {
     private func tick() {
         guard !stopped, let token else { return }
         let now = Self.nowMs()
-        if config.shareCellular { checkCall(now) }
         if now - lastLanCheck >= 3000 || lan == nil {
             lastLanCheck = now
             refreshLan()
@@ -294,9 +288,7 @@ final class RelayManager {
             _ = getsockname(fd, la.baseAddress!.assumingMemoryBound(to: sockaddr.self), &lalen)
         }
         desc.local_addr_len = UInt32(lalen)
-        // MQVPN_PATH_FLAG_BACKUP: a backup under failover, the overflow under
-        // WLB (borrowed lines only add, tools/engine-patches.sh 12)
-        if backup || !config.borrowedEqual { desc.flags |= 1 }
+        if backup { desc.flags |= 1 }   // MQVPN_PATH_FLAG_BACKUP
         var relay = sockaddr_storage()
         var sin = Self.sockaddrIn(addr, UInt16(BT_RELAY_PORT))
         withUnsafeMutableBytes(of: &relay) { dst in
@@ -324,30 +316,9 @@ final class RelayManager {
 
     // MARK: sharing this device's cellular
 
-    /// Once a second while sharing: on a call (and for a moment after), the
-    /// cellular is not offered, so each borrowing device is told the line is
-    /// down at its next hello and moves off; it borrows again after the call.
-    private func checkCall(_ now: UInt64) {
-        if calls == nil { calls = CallWatch() }
-        let inCall = calls?.inCall ?? false
-        if inCall { callEndedAt = nil } else if wasInCall { callEndedAt = now }
-        wasInCall = inCall
-        let endedAgo = callEndedAt.map { TimeInterval(now - $0) / 1000 }
-        let pause = CallPause.paused(setting: config.pauseOnCalls, inCall: inCall, endedAgo: endedAgo)
-        guard pause != callPaused else { return }
-        callPaused = pause
-        if pause {
-            log.notice("[share] paused for a call: borrowed lines are down until it ends")
-        } else {
-            log.notice("[share] the call ended: lending again")
-        }
-        refreshLending()
-    }
-
     private func refreshLending() {
         guard config.shareCellular, let token, let lan else { stopLending(); return }
-        // on a call the cellular isn't offered (0 = not offered, bt_relay.h)
-        let cell = callPaused ? 0 : Self.cellularIndex()
+        let cell = Self.cellularIndex()
         if lender == nil {
             guard let fd = Self.lanSocket(index: lan.index, port: UInt16(BT_RELAY_PORT)) else { return }
             var o = bt_lender_opts_t()
@@ -411,8 +382,7 @@ final class RelayManager {
                                         devices: st.clients,
                                         upBytes: st.up_bytes.0 &+ st.up_bytes.1,
                                         downBytes: st.down_bytes.0 &+ st.down_bytes.1,
-                                        refusedKeys: st.bad_token,
-                                        pausedForCall: callPaused)
+                                        refusedKeys: st.bad_token)
         }
         lineNames.value = x.lines.map(\.name)
         x.network = networkDevices
