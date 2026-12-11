@@ -20,6 +20,10 @@ object ProfileStore {
     }
 
     private lateinit var file: File
+    private var prefs: android.content.SharedPreferences? = null
+    // One profile for everybody (SharedProfile.kt): the version this phone last
+    // took from your server or sent it, and how many saves since the last send.
+    @Volatile private var changes = 0
     private val state = MutableStateFlow(make(ProfileCodec.template()))
     val profile: StateFlow<State> = state.asStateFlow()
 
@@ -30,6 +34,8 @@ object ProfileStore {
     fun init(context: Context) {
         val dir = File(context.filesDir, "profiles").apply { mkdirs() }
         file = File(dir, "Bondtun.conf")
+        prefs = context.getSharedPreferences("bondtun", Context.MODE_PRIVATE)
+        changes = prefs?.getInt(CHANGES, 0) ?: 0
         val text = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull() ?: firstProfile()
         state.value = make(text)
     }
@@ -49,10 +55,32 @@ object ProfileStore {
         return text
     }
 
-    /** Saves the whole profile text (Edit as text). */
-    fun save(text: String) {
+    /** Saves the whole profile text (Edit as text). The change goes to your server for every device. */
+    @Synchronized fun save(text: String) {
         writeFile(text)
         state.value = make(text)
+        changes++
+        prefs?.edit()?.putInt(CHANGES, changes)?.apply()
+    }
+
+    /** The shared profile's version this phone last took or sent ("" before any). */
+    val sharedApplied: String get() = prefs?.getString(APPLIED, "") ?: ""
+
+    /** Saves made here since the last one sent to the server; pass it back to [sharedSent]. */
+    val unsentChanges: Int get() = changes
+
+    /** The server took this phone's profile as [version]: saves since [sentAt] still go next time. */
+    @Synchronized fun sharedSent(version: String, sentAt: Int) {
+        changes = (changes - sentAt).coerceAtLeast(0)
+        prefs?.edit()?.putString(APPLIED, version)?.putInt(CHANGES, changes)?.apply()
+    }
+
+    /** The server's shared profile, taken with this phone's own parts kept. */
+    @Synchronized fun takeShared(shared: String, version: String) {
+        val text = SharedProfile.onThisPhone(shared, state.value.text)
+        writeFile(text)
+        state.value = make(text)
+        prefs?.edit()?.putString(APPLIED, version)?.apply()
     }
 
     /** One setting; null goes back to its default. */
@@ -85,6 +113,9 @@ object ProfileStore {
             ),
         )
     }
+
+    private const val APPLIED = "profile.shared.version"
+    private const val CHANGES = "profile.shared.changes"
 
     private fun make(text: String): State {
         val p = ProfileCodec.parse(text)
