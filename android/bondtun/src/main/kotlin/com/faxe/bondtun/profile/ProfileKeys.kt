@@ -227,6 +227,7 @@ object K {
     const val shareWifi = "lines.share-wifi"
     const val bothSims = "lines.both-sims"
     const val keepScreenOn = "lines.keep-screen-on"
+    const val pauseOnCalls = "lines.pause-on-calls"
     const val teamKey = "lines.team-key"
     const val deviceName = "lines.device-name"
 }
@@ -390,6 +391,9 @@ object ProfileKeys {
             androidNote = "Lend this phone's lines to your other devices (same team key, on this phone's hotspot or Wi-Fi). Cellular is always lent; share-wifi lends Wi-Fi too."),
         ProfileKey("Lines", "share-wifi", Kind.Bool, "false",
             "Lend this phone's Wi-Fi as well as its cellular. Only helps devices that aren't on the same Wi-Fi.",
+            platform = A),
+        ProfileKey("Lines", "pause-on-calls", Kind.Bool, "true",
+            "While this phone rings or is on a call (a regular call or an app call), it stops lending its lines, and starts again 5 seconds after the call ends: the call gets the radio to itself.",
             platform = A),
         ProfileKey("Lines", "keep-screen-on", Kind.Bool, "true",
             "While Bondtun is on and open, the screen stays on (no timeout) and dims after a minute untouched; a touch brings it back. Android only keeps Wi-Fi fully awake for an app open on screen, and the lines this phone lends stall when its Wi-Fi naps.",
