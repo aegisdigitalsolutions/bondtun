@@ -498,6 +498,33 @@ let helloJSON = (try? JSONEncoder().encode(NetHello(id: "ios-me", name: "iPhone"
     .flatMap { String(data: $0, encoding: .utf8) } ?? ""
 check(helloJSON.contains("\"if\":\"en0\"") && helloJSON.contains("\"sharing\":false"), "the hello says what the hub reads")
 
+// No lending during a call ([Lines] pause-on-calls).
+check(CallPause.paused(setting: true, inCall: true, endedAgo: nil), "lending pauses during a call")
+check(CallPause.paused(setting: true, inCall: false, endedAgo: 2)
+      && !CallPause.paused(setting: true, inCall: false, endedAgo: CallPause.resumeAfter)
+      && !CallPause.paused(setting: true, inCall: false, endedAgo: nil),
+      "lending comes back 5 s after the call ends")
+check(!CallPause.paused(setting: false, inCall: true, endedAgo: nil), "with the setting off lending never pauses")
+check(BondtunTunnelConfig(providerConfiguration: d).pauseOnCalls, "calls pause lending by default")
+var noPauseDoc = ProfileDocument(template)
+noPauseDoc.set(section: "Lines", key: "pause-on-calls", value: "false")
+var noPause = ProfileCodec.parse(noPauseDoc.text).config
+noPause.exits = c.exits
+check(!BondtunTunnelConfig(providerConfiguration: noPause.providerConfiguration(for: noPause.exits[0])).pauseOnCalls,
+      "pause-on-calls = false reaches the tunnel")
+
+// Borrowed lines only add ([Lines] borrowed-lines; tools/engine-patches.sh 12).
+check(!BondtunTunnelConfig(providerConfiguration: d).borrowedEqual, "borrowed lines are the overflow by default")
+var equalDoc = ProfileDocument(template)
+equalDoc.set(section: "Lines", key: "borrowed-lines", value: "equal")
+var equalCfg = ProfileCodec.parse(equalDoc.text).config
+equalCfg.exits = c.exits
+check(BondtunTunnelConfig(providerConfiguration: equalCfg.providerConfiguration(for: equalCfg.exits[0])).borrowedEqual,
+      "borrowed-lines = equal reaches the tunnel")
+check(LineStatusName.of(3, shared: true) == "Overflow" && LineStatusName.of(3, shared: false) == "Standby"
+      && LineStatusName.of(1, shared: true) == "Active",
+      "a borrowed line on standby shows as the overflow")
+
 // The hello's line list: the tick thread writes it, the hello loop reads it
 // from another thread, right away (it used to read before the write ran,
 // so every hello said 0 lines).

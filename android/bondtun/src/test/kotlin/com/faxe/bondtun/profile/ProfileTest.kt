@@ -467,7 +467,7 @@ class ProfileTest {
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.share", "lines.pause-on-calls", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",
@@ -488,8 +488,8 @@ class ProfileTest {
             "bbr.rtt-comp-startup", "bbr.rtt-comp", "bbr.rtt-comp-cwnd",
         )
         for (id in iphoneKeys) assertTrue(id, ProfileKeys.byId.containsKey(id))
-        // + skip-apps, share-wifi, both-sims, pause-on-calls, keep-screen-on, tun-reader and thread-priority
-        assertEquals(iphoneKeys.size + 7, ProfileKeys.all.size)
+        // + skip-apps, share-wifi, both-sims, keep-screen-on, tun-reader and thread-priority
+        assertEquals(iphoneKeys.size + 6, ProfileKeys.all.size)
     }
 
     private fun engine(text: String) = EngineSettings.from(ProfileValues.of(text), relayed = false)

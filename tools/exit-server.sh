@@ -41,15 +41,17 @@ if ! command -v mqvpn >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
   curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/install.sh -o /tmp/mqvpn-install.sh
   # The installer asks GitHub's API which version is the latest, and the API
   # refuses an address that asked too often (cloud addresses are shared, so
-  # a fresh server can be refused too). The release page's redirect names
-  # the same version without the API: hand that to the installer.
-  VER=$(curl -fsS -o /dev/null -w '%{redirect_url}' https://github.com/mp0rta/mqvpn/releases/latest 2>/dev/null |
-    sed -n 's|.*/releases/tag/v\([0-9][0-9A-Za-z.+-]*\)$|\1|p')
+  # a fresh server can be refused too); the release page can refuse them as
+  # well. The latest release's checksum list names its files, version
+  # included, and comes the way the installer itself just did: hand that
+  # version to the installer.
+  VER=$(curl -fsSL https://github.com/mp0rta/mqvpn/releases/latest/download/SHA256SUMS 2>/dev/null |
+    sed -n 's|.*  mqvpn_\([0-9][0-9A-Za-z.+-]*\)_amd64\.tar\.gz$|\1|p' | head -1)
   ASK='MQVPN_VERSION=$(fetch_latest_version 3 2>/dev/null) || MQVPN_VERSION=""'
   if [ -n "$VER" ] && grep -qxF "$ASK" /tmp/mqvpn-install.sh; then
     awk -v ask="$ASK" -v ver="$VER" '$0 == ask { print "MQVPN_VERSION=" ver; next } { print }' \
       /tmp/mqvpn-install.sh >/tmp/mqvpn-install.sh.new && mv /tmp/mqvpn-install.sh.new /tmp/mqvpn-install.sh
-    echo "mqvpn $VER (version from the release page)"
+    echo "mqvpn $VER (version from the release's file list)"
   fi
   bash /tmp/mqvpn-install.sh --start --port "$PORT" --subnet 10.8.0.0/24 </dev/null
 fi
