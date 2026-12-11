@@ -513,5 +513,17 @@ noPause.exits = c.exits
 check(!BondtunTunnelConfig(providerConfiguration: noPause.providerConfiguration(for: noPause.exits[0])).pauseOnCalls,
       "pause-on-calls = false reaches the tunnel")
 
+// Borrowed lines only add ([Lines] borrowed-lines; tools/engine-patches.sh 12).
+check(!BondtunTunnelConfig(providerConfiguration: d).borrowedEqual, "borrowed lines are the overflow by default")
+var equalDoc = ProfileDocument(template)
+equalDoc.set(section: "Lines", key: "borrowed-lines", value: "equal")
+var equalCfg = ProfileCodec.parse(equalDoc.text).config
+equalCfg.exits = c.exits
+check(BondtunTunnelConfig(providerConfiguration: equalCfg.providerConfiguration(for: equalCfg.exits[0])).borrowedEqual,
+      "borrowed-lines = equal reaches the tunnel")
+check(LineStatusName.of(3, shared: true) == "Overflow" && LineStatusName.of(3, shared: false) == "Standby"
+      && LineStatusName.of(1, shared: true) == "Active",
+      "a borrowed line on standby shows as the overflow")
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

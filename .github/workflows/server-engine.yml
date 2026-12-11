@@ -61,6 +61,20 @@ jobs:
       - name: The engine's API tests, on this build
         run: sudo "$ENG/build/tests/test_api"
 
+      # The scheduler's own tests (xquic's WLB suite, with the borrowed-lines
+      # tests tools/engine-patches.sh 12 adds), against the xquic this build made.
+      - name: The engine's scheduler tests, on this build
+        run: |
+          sudo apt-get install -y -qq libcunit1-dev >/dev/null
+          X=$ENG/third_party/xquic
+          BS=$(sudo find "$X/third_party/boringssl" -name libssl.a | head -1)
+          BC=$(sudo find "$X/third_party/boringssl" -name libcrypto.a | head -1)
+          sudo cc -O1 -w -I "$X" -I "$X/include" -I "$X/third_party/boringssl/include" \
+            -o "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test.c" "$X/tests/unittest/xqc_wlb_test_main.c" \
+            "$X/build/libxquic-static.a" "$BS" "$BC" -lcunit -lm -lpthread -ldl -lstdc++
+          "$RUNNER_TEMP/wlb_test" | tee "$RUNNER_TEMP/wlb.txt"
+          grep -q "bt_borrowed_takes_the_overflow ...passed" "$RUNNER_TEMP/wlb.txt"
+
       - name: The engine's own network tests, on this build
         run: |
           sudo apt-get install -y -qq iperf3 netcat-openbsd iptables jq >/dev/null
