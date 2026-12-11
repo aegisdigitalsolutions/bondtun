@@ -294,9 +294,7 @@ final class RelayManager {
             _ = getsockname(fd, la.baseAddress!.assumingMemoryBound(to: sockaddr.self), &lalen)
         }
         desc.local_addr_len = UInt32(lalen)
-        // MQVPN_PATH_FLAG_BACKUP: a backup under failover, the overflow under
-        // WLB (borrowed lines only add, tools/engine-patches.sh 12)
-        if backup || !config.borrowedEqual { desc.flags |= 1 }
+        if backup { desc.flags |= 1 }   // MQVPN_PATH_FLAG_BACKUP
         var relay = sockaddr_storage()
         var sin = Self.sockaddrIn(addr, UInt16(BT_RELAY_PORT))
         withUnsafeMutableBytes(of: &relay) { dst in

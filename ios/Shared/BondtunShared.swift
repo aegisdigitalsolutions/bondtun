@@ -28,11 +28,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var pathMTU: Int = 0
     /// Borrowed lines only carry traffic when this device's own lines fail.
     var borrowedAsBackup: Bool = false
-    /// Borrowed lines carry a share like this device's own ([Lines]
-    /// borrowed-lines = equal). Otherwise they are the overflow: the engine
-    /// uses them only for what the own lines can't take, or when those are
-    /// down (tools/engine-patches.sh 12).
-    var borrowedEqual: Bool = false
     /// Kill switch hint passed to the engine.
     var killSwitch: Bool = false
     /// Stop lending this device's cellular while it rings or is on a call.
@@ -45,7 +40,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
         static let killSwitch = "bt.killSwitch", pauseOnCalls = "bt.pauseOnCalls"
-        static let borrowedEqual = "bt.borrowedEqual"
     }
 
     init() {}
@@ -68,7 +62,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         borrowedAsBackup = bool(Key.borrowedBackup, false)
         killSwitch = bool(Key.killSwitch, false)
         pauseOnCalls = bool(Key.pauseOnCalls, true)
-        borrowedEqual = bool(Key.borrowedEqual, false)
     }
 
     func merged(into d: inout [String: Any]) {
@@ -86,7 +79,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.borrowedBackup] = NSNumber(value: borrowedAsBackup)
         d[Key.killSwitch] = NSNumber(value: killSwitch)
         d[Key.pauseOnCalls] = NSNumber(value: pauseOnCalls)
-        d[Key.borrowedEqual] = NSNumber(value: borrowedEqual)
     }
 
     /// First 8 bytes of SHA-256("bondtun-relay|" + team key): the lender's
@@ -95,20 +87,6 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         let k = teamKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !k.isEmpty else { return nil }
         return Array(SHA256Small.hash(Array("bondtun-relay|\(k)".utf8)).prefix(8))
-    }
-}
-
-/// The word a line's status shows as (the app adds the color). A borrowed
-/// line on standby is the overflow (tools/engine-patches.sh 12).
-enum LineStatusName {
-    static func of(_ raw: Int32, shared: Bool) -> String {
-        switch raw {
-        case 1: return "Active"
-        case 3: return shared ? "Overflow" : "Standby"
-        case 2: return "Recovering"
-        case 0: return "Starting"
-        default: return "Closed"
-        }
     }
 }
 
