@@ -56,7 +56,15 @@ data class NetHello(
 )
 
 @Serializable
-data class NetList(val devices: List<NetDevice> = emptyList(), val you: String? = null)
+data class NetList(
+    val devices: List<NetDevice> = emptyList(),
+    val you: String? = null,
+    /** The shared profile's version (SharedProfile.kt); "" when the server has none, null from an older agent. */
+    val profile: String? = null,
+)
+
+@Serializable
+data class NetProfile(val profile: String? = null, val version: String = "", val ok: Boolean = false)
 
 data class NetworkStatus(
     val devices: List<NetDevice> = emptyList(),
@@ -131,6 +139,7 @@ object SuperNetwork {
                     } else {
                         status.value.copy(error = "The server's answer didn't make sense.")
                     }
+                    if (list != null) syncProfile(serverIp, key, list.profile)
                 } else if (code == 404) {
                     status.value = status.value.copy(
                         error = "Your server doesn't have the super network yet: run tools/exit-server.sh on it.",
@@ -147,17 +156,64 @@ object SuperNetwork {
         )
     }
 
+    private var lastProfileNote: String? = null
+
+    private fun profileNote(note: String) {
+        if (note != lastProfileNote) EventLog.add(note)
+        lastProfileNote = note
+    }
+
+    /**
+     * One profile for everybody (SharedProfile.kt), after a hello: a change
+     * made here goes to the server; a version this phone hasn't taken is
+     * fetched and taken. A miss is tried again at the next hello.
+     */
+    private suspend fun syncProfile(serverIp: String, key: String, serverVersion: String?) {
+        val step = SharedProfile.step(serverVersion, ProfileStore.sharedApplied, ProfileStore.unsentChanges > 0)
+        if (step == SharedProfile.Step.NONE) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (step == SharedProfile.Step.PUSH) {
+                    val sentAt = ProfileStore.unsentChanges
+                    val body = ConfigStore.json.encodeToString(
+                        NetProfile.serializer(),
+                        NetProfile(profile = SharedProfile.forServer(ProfileStore.profile.value.text)),
+                    )
+                    val (code, text) = request(serverIp, key, "PUT", "/v1/profile", body)
+                    val answer = runCatching { ConfigStore.json.decodeFromString(NetProfile.serializer(), text) }.getOrNull()
+                    if (code == 200 && answer != null && answer.version.isNotEmpty()) {
+                        ProfileStore.sharedSent(answer.version, sentAt)
+                        profileNote("Profile: sent to your server; your other devices take it within 15 s")
+                    } else {
+                        profileNote("Profile: your server doesn't share profiles yet (run tools/exit-server.sh on it)")
+                    }
+                } else {
+                    val (code, text) = request(serverIp, key, "GET", "/v1/profile", null)
+                    val shared = runCatching { ConfigStore.json.decodeFromString(NetProfile.serializer(), text) }.getOrNull()
+                    val sharedText = shared?.profile
+                    if (code == 200 && sharedText != null && shared.version.isNotEmpty()) {
+                        ProfileStore.takeShared(sharedText, shared.version)
+                        profileNote("Profile: took the one your server shares (this phone's Lines and skip list kept)")
+                    }
+                }
+            }.onFailure { profileNote("Profile: couldn't reach your server's agent: ${it.message}") }
+        }
+    }
+
+    private fun post(host: String, key: String, json: String): Pair<Int, String> =
+        request(host, key, "POST", "/v1/network", json)
+
     /**
      * Plain HTTP on a raw socket, inside the encrypted tunnel: Android's
      * cleartext rules are for its HTTP stack, and the agent only answers
      * through the tunnel anyway. Returns (status, body).
      */
-    private fun post(host: String, key: String, json: String): Pair<Int, String> {
-        val payload = json.toByteArray()
+    private fun request(host: String, key: String, method: String, path: String, json: String?): Pair<Int, String> {
+        val payload = json?.toByteArray() ?: ByteArray(0)
         Socket().use { s ->
             s.connect(InetSocketAddress(host, AGENT_PORT), HELLO_CONNECT_MS.toInt())
             s.soTimeout = HELLO_CONNECT_MS.toInt()
-            val head = "POST /v1/network HTTP/1.1\r\n" +
+            val head = "$method $path HTTP/1.1\r\n" +
                 "Host: $host:$AGENT_PORT\r\n" +
                 "Authorization: Bearer $key\r\n" +
                 "Content-Type: application/json\r\n" +
