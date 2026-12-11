@@ -65,10 +65,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     // The hello loop (TunnelNetwork, another file) reaches the private engine
     // and relays only through these — `private` keeps them to this file.
     var networkConnected: Bool { engine != nil }
+    /// Any thread: the list is kept behind its own lock (RelayManager), so
+    /// it's read here directly, not through a hop to the tick thread that
+    /// would run after this returned.
     func networkLineNames() -> [String] {
-        var names: [String] = []
-        _ = engine?.perform { names = self.relays?.lastLineNames ?? [] }
-        return names
+        lock.lock()
+        let relays = self.relays
+        lock.unlock()
+        return relays?.lastLineNames ?? []
     }
     func networkApply(_ devices: [NetDevice]) {
         _ = engine?.perform { [weak self] in
