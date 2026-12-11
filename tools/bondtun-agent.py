@@ -23,7 +23,15 @@
 #                            "lines": [...], "sharing": bool}
 #                        -> {"devices": [...], "you": id}
 #   GET    /v1/network   -> {"devices": [...]}
+# The hello's answer also carries "profile": the shared profile's version.
+#
+# One profile for everybody: a phone saves its profile here, and every phone
+# takes it (keeping its own name, lines, sharing and team key) when the hello
+# says the version changed.
+#   GET    /v1/profile   -> {"profile": text | null, "version": "" | 16 hex}
+#   PUT    /v1/profile   <- {"profile": text}  -> {"ok": true, "version": ...}
 import base64
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -49,6 +57,9 @@ FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,120}\.(ovpn|zip|conf)$
 busy = threading.Lock()
 
 NETWORK = os.environ.get("BONDTUN_NETWORK_FILE", "/etc/bondtun/network.json")
+PROFILE = os.environ.get("BONDTUN_PROFILE_FILE", "/etc/bondtun/profile.conf")
+PROFILE_MAX = 64 * 1024
+profile_lock = threading.Lock()
 ONLINE_S = 45            # a device that said hello this recently is online
 FORGET_S = 30 * 86400    # one not heard from in a month leaves the list
 CHECKPOINT_S = 300       # a hello that changes nothing still saves its time this often
@@ -134,6 +145,31 @@ def device_hello(req, tunnel_ip, now=None):
     return {"id": dev_id, "name": name, "platform": platform, "ip": tunnel_ip, "lan": lan,
             "lines": lines, "sharing": bool(req.get("sharing")),
             "seen": time.time() if now is None else now}, None
+
+
+def profile_version(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16] if text is not None else ""
+
+
+def read_profile():
+    """The shared profile and its version; (None, "") when there is none."""
+    try:
+        with open(PROFILE, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, ValueError):
+        return None, ""
+    return text, profile_version(text)
+
+
+def save_profile(text):
+    tmp = PROFILE + ".new"
+    os.makedirs(os.path.dirname(PROFILE), mode=0o700, exist_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, PROFILE)
+    return profile_version(text)
 
 
 def server_conf():
@@ -230,8 +266,41 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {"provider": provider(), "locations": locations()})
         elif self.path.rstrip("/") == "/v1/network":
             self.reply(200, {"devices": network_view()})
+        elif self.path.rstrip("/") == "/v1/profile":
+            text, version = read_profile()
+            self.reply(200, {"profile": text, "version": version})
         else:
             self.reply(404, {"error": "Unknown request."})
+
+    def do_PUT(self):
+        if not self.authorized():
+            return
+        if self.path.rstrip("/") != "/v1/profile":
+            self.reply(404, {"error": "Unknown request."})
+            return
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0 or length > 2 * PROFILE_MAX + 1024:
+            self.reply(413, {"error": "Send the profile (up to 64 KB)."})
+            return
+        try:
+            req = json.loads(self.rfile.read(length))
+        except ValueError:
+            self.reply(400, {"error": "That request didn't make sense."})
+            return
+        text = req.get("profile") if isinstance(req, dict) else None
+        if not isinstance(text, str):
+            self.reply(400, {"error": "Send the profile as text."})
+            return
+        if len(text.encode()) > PROFILE_MAX:
+            self.reply(413, {"error": "The profile is over 64 KB."})
+            return
+        try:
+            with profile_lock:
+                version = save_profile(text)
+        except OSError as e:
+            self.reply(500, {"error": f"Couldn't save the profile: {e}"})
+            return
+        self.reply(200, {"ok": True, "version": version})
 
     def network_hello(self):
         length = int(self.headers.get("Content-Length", "0") or 0)
@@ -255,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
             # a changed device is saved now; the check-in time alone every few minutes
             if changed or dev["seen"] - saved_at >= CHECKPOINT_S:
                 save_network()
-        self.reply(200, {"devices": network_view(), "you": dev["id"]})
+        self.reply(200, {"devices": network_view(), "you": dev["id"], "profile": read_profile()[1]})
 
     def do_DELETE(self):
         if not self.authorized():
