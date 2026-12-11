@@ -190,6 +190,7 @@ enum K {
     static let borrow = "lines.borrow"
     static let borrowedLines = "lines.borrowed-lines"
     static let share = "lines.share"
+    static let pauseOnCalls = "lines.pause-on-calls"
     static let teamKey = "lines.team-key"
     static let deviceName = "lines.device-name"
     static let peers = "lines.peers"
@@ -473,6 +474,8 @@ enum ProfileKeys {
                    note: "backup: borrowed lines only carry traffic when this phone's own lines fail."),
         ProfileKey(section: "Lines", name: "share", kind: .bool, defaultValue: "false",
                    note: "Lend this phone's cellular to your other devices on the same Wi-Fi."),
+        ProfileKey(section: "Lines", name: "pause-on-calls", kind: .bool, defaultValue: "true",
+                   note: "While this phone rings or is on a call (a regular call or an app call), it stops lending its cellular, and starts again 5 seconds after the call ends: the call gets the radio to itself."),
         ProfileKey(section: "Lines", name: "team-key", kind: .text, defaultValue: "",
                    note: "The same key on every device and in Bondtun on the S26; it keeps strangers off your lines."),
         ProfileKey(section: "Lines", name: "device-name", kind: .text, defaultValue: "iPhone",

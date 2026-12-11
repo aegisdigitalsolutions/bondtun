@@ -492,6 +492,7 @@ struct AppConfig: Codable, Equatable {
         bt.pathMTU = int(K.pathMTU) ?? 0
         bt.borrowedAsBackup = string(K.borrowedLines) == "backup"
         bt.killSwitch = kill
+        bt.pauseOnCalls = bool(K.pauseOnCalls)
         bt.merged(into: &d)
 
         var t = EngineTuning()
