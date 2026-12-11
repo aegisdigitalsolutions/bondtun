@@ -23,13 +23,14 @@ struct Pill: View {
 }
 
 enum PathStatus {
-    static func label(_ raw: Int32) -> (String, Color) {
+    static func label(_ raw: Int32, shared: Bool = false) -> (String, Color) {
+        let name = LineStatusName.of(raw, shared: shared)
         switch raw {
-        case 1: return ("Active", .btGood)
-        case 3: return ("Standby", .btAccent)
-        case 2: return ("Recovering", .btWarn)
-        case 0: return ("Starting", .secondary)
-        default: return ("Closed", .btBad)
+        case 1: return (name, .btGood)
+        case 3: return (name, .btAccent)
+        case 2: return (name, .btWarn)
+        case 0: return (name, .secondary)
+        default: return (name, .btBad)
         }
     }
 }
@@ -48,7 +49,7 @@ struct LineRow: View {
     }
 
     var body: some View {
-        let st = PathStatus.label(line.status)
+        let st = PathStatus.label(line.status, shared: line.kind == "shared")
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: icon).foregroundColor(.btAccent).frame(width: 22)

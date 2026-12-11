@@ -6,13 +6,16 @@ package com.faxe.bondtun
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +52,8 @@ data class ShareStatus(
     val haveCell: Boolean = false,
     val haveWifi: Boolean = false,
     val stats: LenderStats = LenderStats(),
+    /** [Lines] pause-on-calls: this phone is on a call, so nothing is lent (CallPause.kt). */
+    val pausedForCall: Boolean = false,
 )
 
 class ShareService : Service() {
@@ -60,6 +65,14 @@ class ShareService : Service() {
     @Volatile private var cell: Network? = null
     @Volatile private var wifi: Network? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    // Wi-Fi without naps while lending: Android honours it only while Bondtun
+    // is open on screen ([Lines] keep-screen-on keeps it there, HubScreen.kt)
+    private var wifiLock: WifiManager.WifiLock? = null
+    // [Lines] pause-on-calls (CallPause.kt)
+    private var audio: AudioManager? = null
+    @Volatile private var callPaused = false
+    private var wasInCall = false
+    private var callEndedAt: Long? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -74,10 +87,23 @@ class ShareService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
+        wifiLock = getSystemService(WifiManager::class.java)
+            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "bondtun:share")
+            ?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        audio = getSystemService(AudioManager::class.java)
         scope.launch {
             while (isActive) {
                 publish()
                 delay(2000)
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                checkCall()
+                delay(1000)
             }
         }
     }
@@ -130,6 +156,8 @@ class ShareService : Service() {
         cell = null
         wifi = null
         wakeLock?.let { if (it.isHeld) it.release() }
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
         status.value = ShareStatus()
         super.onDestroy()
     }
@@ -137,6 +165,7 @@ class ShareService : Service() {
     /** Called by the lender (Go) for every forwarded flow. */
     private val host = object : LenderHost {
         override fun bind(fd: Long, uplink: Long): Boolean {
+            if (callPaused) return false
             val n = (if (uplink == UPLINK_CELL) cell else wifi) ?: return false
             return try {
                 // fromFd duplicates the descriptor; binding the duplicate binds the socket
@@ -148,6 +177,7 @@ class ShareService : Service() {
         }
 
         override fun uplinks(): Long {
+            if (callPaused) return 0L
             var mask = 0L
             if (cell != null) mask = mask or 1L
             if (ProfileStore.values.shareWifi && wifi != null) mask = mask or 2L
@@ -221,6 +251,33 @@ class ShareService : Service() {
             EventLog.add("Sharing: $what lost; lines borrowed on it are down")
         } else if (moved > 0) {
             EventLog.add("Sharing: new $what connection; moved $moved borrowed line(s) to it")
+        }
+    }
+
+    /**
+     * Once a second: is this phone ringing or on a call? While it is (and for
+     * a moment after), nothing is lent: every borrowed line is reported down,
+     * so the devices using it move off, and they borrow it again once the
+     * phone offers its lines after the call.
+     */
+    private fun checkCall() {
+        val mode = audio?.mode ?: return
+        val now = SystemClock.elapsedRealtime()
+        val inCall = CallPause.inCall(mode)
+        if (inCall) callEndedAt = null else if (wasInCall) callEndedAt = now
+        wasInCall = inCall
+        val pause = CallPause.paused(ProfileStore.values.pauseOnCalls, inCall, callEndedAt?.let { now - it })
+        if (pause == callPaused) return
+        callPaused = pause
+        status.value = status.value.copy(pausedForCall = pause)
+        if (pause) {
+            EventLog.add("Sharing: paused for a call; borrowed lines are down until it ends")
+            lender?.let {
+                it.uplinkChanged(UPLINK_CELL)
+                it.uplinkChanged(UPLINK_WIFI)
+            }
+        } else {
+            EventLog.add("Sharing: the call ended; lending again")
         }
     }
 

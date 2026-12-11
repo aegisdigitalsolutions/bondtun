@@ -784,4 +784,300 @@ patch("src/mqvpn_conn_settings.c",
       "     * shortest dead-after (20 s), so a quiet connection stays alive */\n"
       "    if (mqvpn_bondtun_dead_after_ms) out->ping_on = 1;\n",
       "dead-after: the idle timeout and keepalives")
+
+# 12. Borrowed lines only add. A line borrowed from another device (the
+# iPhones add it with MQVPN_PATH_FLAG_BACKUP) runs STANDBY under WLB too, not
+# only under failover; PATH_STANDBY tells the server. WLB, on the phone for
+# uploads and on the server for downloads, treats a STANDBY line as the
+# overflow tier: while any of the device's own lines can carry payload, a
+# borrowed line takes only what the own lines can't send right now (every own
+# line cwnd-blocked), and no flow pins to it; a flow that pinned to one while
+# the own lines were down moves back when one returns. With the own lines
+# down, the borrowed lines carry everything, shared as usual. Tests: the
+# scheduler's own (tools/engine/wlb_overflow_test.c, built in CI from
+# server-engine.yml) and the engine's API test of the flag.
+patch("src/mqvpn_client.c",
+      "static int\n"
+      "client_path_is_backup(const mqvpn_client_t *c, const path_entry_t *p, int bootstrap)\n"
+      "{\n"
+      "    if (!mqvpn_sched_secondary_standby(c->config.scheduler)) return 0;\n",
+      "static int\n"
+      "client_path_is_backup(const mqvpn_client_t *c, const path_entry_t *p, int bootstrap)\n"
+      "{\n"
+      "    /* Bondtun (tools/engine-patches.sh 12): under WLB a flagged path (a line\n"
+      "     * borrowed from another device) runs STANDBY, which xqc_scheduler_wlb.c\n"
+      "     * treats as the overflow tier; PATH_STANDBY tells the server, whose WLB\n"
+      "     * does the same for downloads. */\n"
+      "    if (c->config.scheduler == MQVPN_SCHED_WLB || c->config.scheduler == MQVPN_SCHED_WLB_UDP_PIN)\n"
+      "        return (p->flags & MQVPN_PATH_FLAG_BACKUP) != 0;\n"
+      "    if (!mqvpn_sched_secondary_standby(c->config.scheduler)) return 0;\n",
+      "borrowed lines only add: a flagged line runs standby under WLB")
+patch("tests/test_api.c",
+      "TEST(backup_flag_has_no_effect_with_wlb)\n"
+      "{\n"
+      "    mqvpn_client_t *c = make_sched_test_client(MQVPN_SCHED_WLB);\n"
+      "    mqvpn_path_handle_t h0 = add_flagged_path(c, \"eth0\", 0);\n"
+      "    mqvpn_path_handle_t h1 = add_flagged_path(c, \"wwan0\", MQVPN_PATH_FLAG_BACKUP);\n"
+      "    ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h0, 1), 0);\n"
+      "    ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h1, 0), 0);\n"
+      "    mqvpn_client_destroy(c);\n"
+      "}\n",
+      "/* Bondtun (tools/engine-patches.sh 12): under WLB the flag makes a line\n"
+      " * the overflow tier (STANDBY), whichever order it was added in; an\n"
+      " * unflagged line never is, not even the bootstrap one. */\n"
+      "TEST(backup_flag_makes_overflow_with_wlb)\n"
+      "{\n"
+      "    mqvpn_scheduler_t scheds[] = {MQVPN_SCHED_WLB, MQVPN_SCHED_WLB_UDP_PIN};\n"
+      "    for (int i = 0; i < 2; i++) {\n"
+      "        mqvpn_client_t *c = make_sched_test_client(scheds[i]);\n"
+      "        mqvpn_path_handle_t h0 = add_flagged_path(c, \"eth0\", 0);\n"
+      "        mqvpn_path_handle_t h1 = add_flagged_path(c, \"wwan0\", MQVPN_PATH_FLAG_BACKUP);\n"
+      "        mqvpn_path_handle_t h2 = add_flagged_path(c, \"eth1\", 0);\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h0, 1), 0);\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h1, 0), 1);\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h1, 1), 1);\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h2, 0), 0);\n"
+      "        mqvpn_client_destroy(c);\n"
+      "    }\n"
+      "}\n",
+      "borrowed lines only add: the engine's test of the flag under WLB")
+patch("tests/test_api.c",
+      "    run_backup_flag_has_no_effect_with_wlb();\n",
+      "    run_backup_flag_makes_overflow_with_wlb();\n",
+      "borrowed lines only add: the flag test runs")
+F = "third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c"
+patch(F,
+      "static xqc_bool_t\n"
+      "wlb_path_schedulable(xqc_path_ctx_t *path)\n"
+      "{\n"
+      "    return wlb_path_transport_ok(path) && !wlb_path_blackholed(path);\n"
+      "}\n",
+      "static xqc_bool_t\n"
+      "wlb_path_schedulable(xqc_path_ctx_t *path)\n"
+      "{\n"
+      "    return wlb_path_transport_ok(path) && !wlb_path_blackholed(path);\n"
+      "}\n"
+      "\n"
+      "/* Bondtun (tools/engine-patches.sh 12): borrowed lines only add. A STANDBY\n"
+      " * line is one borrowed from another device (the phone adds it with\n"
+      " * MQVPN_PATH_FLAG_BACKUP; the other end learns it from PATH_STANDBY), and\n"
+      " * it is the overflow tier: while any of this device's own lines can carry\n"
+      " * payload, a borrowed line only takes what the own lines can't send right\n"
+      " * now (all of them cwnd-blocked), and no flow pins to it. With the own\n"
+      " * lines down, borrowed lines carry everything as usual. */\n"
+      "static xqc_bool_t\n"
+      "wlb_path_overflow(xqc_path_ctx_t *path)\n"
+      "{\n"
+      "    return path->app_path_status == XQC_APP_PATH_STATUS_STANDBY;\n"
+      "}\n"
+      "\n"
+      "static xqc_bool_t\n"
+      "wlb_own_line_up(xqc_connection_t *conn)\n"
+      "{\n"
+      "    xqc_list_head_t *pos, *next;\n"
+      "    xqc_list_for_each_safe(pos, next, &conn->conn_paths_list) {\n"
+      "        xqc_path_ctx_t *path = xqc_list_entry(pos, xqc_path_ctx_t, path_list);\n"
+      "        if (wlb_path_schedulable(path) && !wlb_path_overflow(path)) {\n"
+      "            return XQC_TRUE;\n"
+      "        }\n"
+      "    }\n"
+      "    return XQC_FALSE;\n"
+      "}\n",
+      "borrowed lines only add: which lines are borrowed, and whether an own line is up")
+
+patch(F,
+      "    int best = -1;\n"
+      "    int64_t best_deficit = INT64_MIN;\n"
+      "    int64_t total_weight = 0;\n"
+      "    for (int i = 0; i < s->n_paths; i++) {\n"
+      "        xqc_path_ctx_t *path = wlb_find_path_ctx(conn, s->paths[i].path_id);\n"
+      "        if (path == NULL) {\n"
+      "            continue;\n"
+      "        }\n"
+      "        s->paths[i].pin_deficit += (int64_t)s->paths[i].weight;\n",
+      "    int best = -1;\n"
+      "    int64_t best_deficit = INT64_MIN;\n"
+      "    int64_t total_weight = 0;\n"
+      "    /* Bondtun 12: new pins go to own lines while one is up */\n"
+      "    xqc_bool_t own = wlb_own_line_up(conn);\n"
+      "    for (int i = 0; i < s->n_paths; i++) {\n"
+      "        xqc_path_ctx_t *path = wlb_find_path_ctx(conn, s->paths[i].path_id);\n"
+      "        if (path == NULL || (own && wlb_path_overflow(path))) {\n"
+      "            continue;\n"
+      "        }\n"
+      "        s->paths[i].pin_deficit += (int64_t)s->paths[i].weight;\n",
+      "borrowed lines only add: flows pin to own lines")
+
+patch(F,
+      "    int best = -1;\n"
+      "    int64_t best_deficit = INT64_MIN;\n"
+      "    int64_t total_weight = 0;\n"
+      "\n"
+      "    for (int i = 0; i < s->n_paths; i++) {\n"
+      "        xqc_path_ctx_t *path = wlb_find_path_ctx(conn, s->paths[i].path_id);\n"
+      "        if (path == NULL) {\n"
+      "            continue;\n"
+      "        }\n"
+      "        if (check_cwnd && !xqc_scheduler_check_path_can_send(path, packet_out, check_cwnd)) {\n"
+      "            continue;\n"
+      "        }\n"
+      "        s->paths[i].deficit += (int64_t)s->paths[i].weight;\n"
+      "        total_weight += (int64_t)s->paths[i].weight;\n"
+      "        if (s->paths[i].deficit > best_deficit) {\n"
+      "            best_deficit = s->paths[i].deficit;\n"
+      "            best = i;\n"
+      "        }\n"
+      "    }\n",
+      "    int best = -1;\n"
+      "    int64_t best_deficit = INT64_MIN;\n"
+      "    int64_t total_weight = 0;\n"
+      "\n"
+      "    /* Bondtun 12: own lines first; borrowed lines only once every own line\n"
+      "     * is cwnd-blocked (one pass over all lines while no own line is up). */\n"
+      "    xqc_bool_t own = wlb_own_line_up(conn);\n"
+      "    int tiers = own ? 2 : 1;\n"
+      "    for (int tier = 0; tier < tiers && best < 0; tier++) {\n"
+      "        best_deficit = INT64_MIN;\n"
+      "        total_weight = 0;\n"
+      "        for (int i = 0; i < s->n_paths; i++) {\n"
+      "            xqc_path_ctx_t *path = wlb_find_path_ctx(conn, s->paths[i].path_id);\n"
+      "            if (path == NULL) {\n"
+      "                continue;\n"
+      "            }\n"
+      "            if (own && wlb_path_overflow(path) != (tier == 1)) {\n"
+      "                continue;\n"
+      "            }\n"
+      "            if (check_cwnd && !xqc_scheduler_check_path_can_send(path, packet_out, check_cwnd)) {\n"
+      "                continue;\n"
+      "            }\n"
+      "            s->paths[i].deficit += (int64_t)s->paths[i].weight;\n"
+      "            total_weight += (int64_t)s->paths[i].weight;\n"
+      "            if (s->paths[i].deficit > best_deficit) {\n"
+      "                best_deficit = s->paths[i].deficit;\n"
+      "                best = i;\n"
+      "            }\n"
+      "        }\n"
+      "    }\n",
+      "borrowed lines only add: packets fill own lines first")
+
+patch(F,
+      "static xqc_path_ctx_t *\n"
+      "wlb_minrtt_fallback(xqc_connection_t *conn, xqc_packet_out_t *packet_out,\n"
+      "                     int check_cwnd, int reinject, xqc_bool_t *cc_blocked)\n"
+      "{\n",
+      "/* Bondtun 12: which lines a MinRTT pick may use. */\n"
+      "typedef enum {\n"
+      "    WLB_BT_ANY_LINE = 0,\n"
+      "    WLB_BT_OWN_LINES,\n"
+      "    WLB_BT_BORROWED_LINES,\n"
+      "} wlb_bt_lines_t;\n"
+      "\n"
+      "static xqc_path_ctx_t *\n"
+      "wlb_minrtt_pick(xqc_connection_t *conn, xqc_packet_out_t *packet_out,\n"
+      "                int check_cwnd, int reinject, xqc_bool_t *cc_blocked,\n"
+      "                wlb_bt_lines_t lines);\n"
+      "\n"
+      "/* Bondtun 12: own lines first, borrowed lines once every own line is\n"
+      " * full, every line while no own line is up. */\n"
+      "static xqc_path_ctx_t *\n"
+      "wlb_minrtt_fallback(xqc_connection_t *conn, xqc_packet_out_t *packet_out,\n"
+      "                     int check_cwnd, int reinject, xqc_bool_t *cc_blocked)\n"
+      "{\n"
+      "    if (!wlb_own_line_up(conn)) {\n"
+      "        return wlb_minrtt_pick(conn, packet_out, check_cwnd, reinject, cc_blocked,\n"
+      "                               WLB_BT_ANY_LINE);\n"
+      "    }\n"
+      "    xqc_path_ctx_t *path = wlb_minrtt_pick(conn, packet_out, check_cwnd, reinject,\n"
+      "                                           cc_blocked, WLB_BT_OWN_LINES);\n"
+      "    if (path != NULL) {\n"
+      "        return path;\n"
+      "    }\n"
+      "    xqc_bool_t own_full = cc_blocked ? *cc_blocked : XQC_FALSE;\n"
+      "    path = wlb_minrtt_pick(conn, packet_out, check_cwnd, reinject, cc_blocked,\n"
+      "                           WLB_BT_BORROWED_LINES);\n"
+      "    if (path == NULL && cc_blocked && own_full) {\n"
+      "        *cc_blocked = XQC_TRUE;\n"
+      "    }\n"
+      "    return path;\n"
+      "}\n"
+      "\n"
+      "static xqc_path_ctx_t *\n"
+      "wlb_minrtt_pick(xqc_connection_t *conn, xqc_packet_out_t *packet_out,\n"
+      "                int check_cwnd, int reinject, xqc_bool_t *cc_blocked,\n"
+      "                wlb_bt_lines_t lines)\n"
+      "{\n",
+      "borrowed lines only add: MinRTT picks own lines first")
+
+patch(F,
+      "        if (path->path_state != XQC_PATH_STATE_ACTIVE\n"
+      "            || path->app_path_status == XQC_APP_PATH_STATUS_FROZEN\n"
+      "            || (path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR)\n"
+      "            || (reinject && (packet_out->po_path_id == path->path_id)))\n"
+      "        {\n"
+      "            continue;\n"
+      "        }\n",
+      "        if (path->path_state != XQC_PATH_STATE_ACTIVE\n"
+      "            || path->app_path_status == XQC_APP_PATH_STATUS_FROZEN\n"
+      "            || (path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR)\n"
+      "            || (reinject && (packet_out->po_path_id == path->path_id)))\n"
+      "        {\n"
+      "            continue;\n"
+      "        }\n"
+      "        if ((lines == WLB_BT_OWN_LINES && wlb_path_overflow(path))\n"
+      "            || (lines == WLB_BT_BORROWED_LINES && !wlb_path_overflow(path)))\n"
+      "        {\n"
+      "            continue;\n"
+      "        }\n",
+      "borrowed lines only add: MinRTT keeps to the lines asked for")
+
+patch(F,
+      "        if (entry) {\n"
+      "            xqc_path_ctx_t *path = wlb_find_path_ctx(conn, entry->path_id);\n",
+      "        if (entry) {\n"
+      "            xqc_path_ctx_t *path = wlb_find_path_ctx(conn, entry->path_id);\n"
+      "\n"
+      "            /* Bondtun 12: a flow that pinned to a borrowed line while this\n"
+      "             * device's own lines were down moves back once one is up. */\n"
+      "            if (path != NULL && wlb_path_overflow(path) && wlb_own_line_up(conn)) {\n"
+      "                xqc_log(conn->log, XQC_LOG_INFO,\n"
+      "                        \"|wlb|flow_evict|reason:own_line_back|flow:%ui|path:%ui|\",\n"
+      "                        packet_out->po_flow_hash, entry->path_id);\n"
+      "                path = NULL;\n"
+      "            }\n",
+      "borrowed lines only add: flows on borrowed lines go back to own ones")
+
+patch(F,
+      "        xqc_path_ctx_t *rpath = wlb_find_path_ctx(conn, s->recovery_prefer_path_id);\n"
+      "        if (rpath && xqc_scheduler_check_path_can_send(rpath, packet_out, check_cwnd)) {\n",
+      "        xqc_path_ctx_t *rpath = wlb_find_path_ctx(conn, s->recovery_prefer_path_id);\n"
+      "        /* Bondtun 12: a returning borrowed line gets no pins while an own line is up */\n"
+      "        if (rpath && wlb_path_overflow(rpath) && wlb_own_line_up(conn)) {\n"
+      "            rpath = NULL;\n"
+      "        }\n"
+      "        if (rpath && xqc_scheduler_check_path_can_send(rpath, packet_out, check_cwnd)) {\n",
+      "borrowed lines only add: a returning borrowed line isn't preferred")
+BT_WLB_TESTS = [
+    ("bt_borrowed_waits_while_own_has_room", "xqc_test_wlb_bt_borrowed_waits_while_own_has_room"),
+    ("bt_borrowed_takes_the_overflow", "xqc_test_wlb_bt_borrowed_takes_the_overflow"),
+    ("bt_own_lines_fill_before_borrowed", "xqc_test_wlb_bt_own_lines_fill_before_borrowed"),
+    ("bt_borrowed_carry_all_until_own_returns", "xqc_test_wlb_bt_borrowed_carry_all_until_own_returns"),
+    ("bt_only_borrowed_lines_share", "xqc_test_wlb_bt_only_borrowed_lines_share"),
+]
+patch("third_party/xquic/tests/unittest/xqc_wlb_test.c",
+      "/* ───────────────────────── tests ───────────────────────── */\n",
+      open(f"{TOOLS}/engine/wlb_overflow_test.c").read() +
+      "\n/* ───────────────────────── tests ───────────────────────── */\n",
+      "borrowed lines only add: the scheduler's tests")
+patch("third_party/xquic/tests/unittest/xqc_wlb_test.h",
+      "void xqc_test_wlb_duplicate_ack_counts_application_once(void);\n",
+      "void xqc_test_wlb_duplicate_ack_counts_application_once(void);\n" +
+      "".join(f"void {fn}(void);\n" for _, fn in BT_WLB_TESTS),
+      "borrowed lines only add: the tests are declared")
+patch("third_party/xquic/tests/unittest/xqc_wlb_test_main.c",
+      "                               xqc_test_wlb_duplicate_ack_counts_application_once))\n",
+      "                               xqc_test_wlb_duplicate_ack_counts_application_once)\n" +
+      "".join(f"        || NULL == CU_add_test(s, \"{name}\",\n                               {fn})\n"
+              for name, fn in BT_WLB_TESTS[:-1]) +
+      f"        || NULL == CU_add_test(s, \"{BT_WLB_TESTS[-1][0]}\",\n                               {BT_WLB_TESTS[-1][1]}))\n",
+      "borrowed lines only add: the tests run with the others")
 PY

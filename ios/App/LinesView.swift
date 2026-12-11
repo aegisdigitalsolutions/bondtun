@@ -158,7 +158,11 @@ private struct SharingStatus: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Pill(text: s.on ? "On" : "Starting", color: s.on ? .btGood : .secondary)
-                Pill(text: s.cellularReady ? "Cellular ready" : "No cellular", color: s.cellularReady ? .btGood : .btWarn)
+                if s.pausedForCall == true {
+                    Pill(text: "Paused for a call", color: .btWarn)
+                } else {
+                    Pill(text: s.cellularReady ? "Cellular ready" : "No cellular", color: s.cellularReady ? .btGood : .btWarn)
+                }
             }
             Text("\(s.devices) device(s) connected · \(s.upBytes / 1_000_000) MB sent · \(s.downBytes / 1_000_000) MB received")
                 .font(.caption).foregroundColor(.secondary)

@@ -498,5 +498,71 @@ let helloJSON = (try? JSONEncoder().encode(NetHello(id: "ios-me", name: "iPhone"
     .flatMap { String(data: $0, encoding: .utf8) } ?? ""
 check(helloJSON.contains("\"if\":\"en0\"") && helloJSON.contains("\"sharing\":false"), "the hello says what the hub reads")
 
+// No lending during a call ([Lines] pause-on-calls).
+check(CallPause.paused(setting: true, inCall: true, endedAgo: nil), "lending pauses during a call")
+check(CallPause.paused(setting: true, inCall: false, endedAgo: 2)
+      && !CallPause.paused(setting: true, inCall: false, endedAgo: CallPause.resumeAfter)
+      && !CallPause.paused(setting: true, inCall: false, endedAgo: nil),
+      "lending comes back 5 s after the call ends")
+check(!CallPause.paused(setting: false, inCall: true, endedAgo: nil), "with the setting off lending never pauses")
+check(BondtunTunnelConfig(providerConfiguration: d).pauseOnCalls, "calls pause lending by default")
+var noPauseDoc = ProfileDocument(template)
+noPauseDoc.set(section: "Lines", key: "pause-on-calls", value: "false")
+var noPause = ProfileCodec.parse(noPauseDoc.text).config
+noPause.exits = c.exits
+check(!BondtunTunnelConfig(providerConfiguration: noPause.providerConfiguration(for: noPause.exits[0])).pauseOnCalls,
+      "pause-on-calls = false reaches the tunnel")
+
+// Borrowed lines only add ([Lines] borrowed-lines; tools/engine-patches.sh 12).
+check(!BondtunTunnelConfig(providerConfiguration: d).borrowedEqual, "borrowed lines are the overflow by default")
+var equalDoc = ProfileDocument(template)
+equalDoc.set(section: "Lines", key: "borrowed-lines", value: "equal")
+var equalCfg = ProfileCodec.parse(equalDoc.text).config
+equalCfg.exits = c.exits
+check(BondtunTunnelConfig(providerConfiguration: equalCfg.providerConfiguration(for: equalCfg.exits[0])).borrowedEqual,
+      "borrowed-lines = equal reaches the tunnel")
+check(LineStatusName.of(3, shared: true) == "Overflow" && LineStatusName.of(3, shared: false) == "Standby"
+      && LineStatusName.of(1, shared: true) == "Active",
+      "a borrowed line on standby shows as the overflow")
+
+// The hello's line list: the tick thread writes it, the hello loop reads it
+// from another thread, right away (it used to read before the write ran,
+// so every hello said 0 lines).
+let names = LockedValue<[String]>([])
+DispatchQueue.global().sync { names.value = ["Cellular", "S26 cell"] }
+check(names.value == ["Cellular", "S26 cell"], "a line list written on one thread is read on another at once")
+
+// A hello round: a try that doesn't reach the agent is tried again.
+final class HelloScript: @unchecked Sendable {
+    var answers: [String?]
+    var calls = 0
+    var pauses = 0
+    init(_ a: [String?]) { answers = a }
+    func attempt() async -> String? { defer { calls += 1 }; return answers[calls] }
+    func pause() async { pauses += 1 }
+}
+final class HelloOut: @unchecked Sendable { var value: String?? }
+func runHello(_ s: HelloScript) -> String? {
+    let out = HelloOut()
+    let done = DispatchSemaphore(value: 0)
+    Task {
+        out.value = await HelloRound.run(pause: { await s.pause() }, attempt: { await s.attempt() })
+        done.signal()
+    }
+    done.wait()
+    return out.value ?? nil
+}
+let firstTime = HelloScript(["ok"])
+check(runHello(firstTime) == "ok" && firstTime.calls == 1 && firstTime.pauses == 0, "an answer the first time is the round")
+let third = HelloScript([nil, nil, "ok"])
+check(runHello(third) == "ok" && third.calls == 3 && third.pauses == 2, "lost tries are tried again, with a gap before each")
+let lostRound = HelloScript([nil, nil, nil, "never asked"])
+check(runHello(lostRound) == nil && lostRound.calls == HelloRound.tries, "three lost tries are a miss")
+// the agent's ONLINE_S = 45: the last try of the next round still lands inside it
+check(Double(HelloRound.tries) * HelloRound.tryTimeout + Double(HelloRound.tries - 1) * HelloRound.gap
+      + HelloRound.every < 45, "a whole lost round plus the next one fits the server's 45 s")
+check(HelloRound.wait(elapsed: 4) == HelloRound.every - 4 && HelloRound.wait(elapsed: HelloRound.every + 3) == 0,
+      "rounds keep a 15 s rhythm from the start of the last one")
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

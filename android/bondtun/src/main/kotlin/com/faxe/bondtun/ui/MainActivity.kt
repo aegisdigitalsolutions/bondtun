@@ -4,6 +4,10 @@ package com.faxe.bondtun.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,7 +34,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.faxe.bondtun.ConfigStore
+import com.faxe.bondtun.HubScreen
+import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.ShareService
+import com.faxe.bondtun.keepScreenOn
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Things that arrive from outside the screens (an mqvpn:// link opened from another app). */
@@ -39,6 +47,18 @@ object UiEvents {
 }
 
 class MainActivity : ComponentActivity() {
+    // [Lines] keep-screen-on (HubScreen.kt): no screen timeout while Bondtun
+    // is on and open, dimmed after a minute untouched
+    private val handler = Handler(Looper.getMainLooper())
+    private var keepOn = false
+    private var lastTouch = SystemClock.elapsedRealtime()
+    private val dimCheck = object : Runnable {
+        override fun run() {
+            applyBrightness()
+            if (keepOn) handler.postDelayed(this, 5_000)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -46,12 +66,46 @@ class MainActivity : ComponentActivity() {
         ShareService.sync(this)
         setContent {
             BondtunTheme { Root() }
+            val config by ConfigStore.config.collectAsState()
+            val profile by ProfileStore.profile.collectAsState()
+            val stay = HubScreen.staysOn(profile.values.keepScreenOn, config.on)
+            LaunchedEffect(stay) { holdScreen(stay) }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeLink(intent)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastTouch = SystemClock.elapsedRealtime()
+        applyBrightness()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(dimCheck)
+        super.onDestroy()
+    }
+
+    private fun holdScreen(on: Boolean) {
+        keepOn = on
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        lastTouch = SystemClock.elapsedRealtime()
+        applyBrightness()
+        handler.removeCallbacks(dimCheck)
+        if (on) handler.postDelayed(dimCheck, 5_000)
+    }
+
+    private fun applyBrightness() {
+        val b = HubScreen.brightness(keepOn, SystemClock.elapsedRealtime() - lastTouch)
+        val attrs = window.attributes
+        if (attrs.screenBrightness != b) {
+            attrs.screenBrightness = b
+            window.attributes = attrs
+        }
     }
 
     private fun takeLink(intent: Intent?) {

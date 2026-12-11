@@ -491,7 +491,9 @@ struct AppConfig: Codable, Equatable {
         bt.deviceName = name.isEmpty ? "iPhone" : name
         bt.pathMTU = int(K.pathMTU) ?? 0
         bt.borrowedAsBackup = string(K.borrowedLines) == "backup"
+        bt.borrowedEqual = string(K.borrowedLines) == "equal"
         bt.killSwitch = kill
+        bt.pauseOnCalls = bool(K.pauseOnCalls)
         bt.merged(into: &d)
 
         var t = EngineTuning()
