@@ -53,6 +53,9 @@ final class RelayManager {
     var lastLineNames: [String] { lineNames.value }
     private var slots: [Key: Slot] = [:]
     private var cooldown: [Key: UInt64] = [:]
+    /// Borrowed lines benched for lag (LagBench), kept across drops so a line
+    /// that keeps going bad stays out longer each time.
+    private var lagBench: [Key: LagBench] = [:]
     private var probeFD: Int32 = -1
     private var probeSource: DispatchSourceRead?
     private var lan: (ip: UInt32, mask: UInt32, index: UInt32)?
@@ -120,6 +123,7 @@ final class RelayManager {
             probe(token: token)
         }
         // keep lines alive, drop dead ones
+        let infos = config.borrowedLagLimitMs > 0 ? engine.pathInfos() : []
         for (key, slot) in slots {
             if now - slot.lastHello >= 2000 {
                 engine.helloRelay(slot.handle)
@@ -138,6 +142,18 @@ final class RelayManager {
                 // The phone refuses every send to the sharing device: the
                 // engine keeps this line's waiting data on it until it's gone.
                 dropSlot(key, why: "sends refused")
+            } else if let d = Self.delays(of: slot.handle, in: infos) {
+                let (srtt, best) = d
+                var bench = lagBench[key] ?? LagBench(limitMs: config.borrowedLagLimitMs)
+                if bench.check(now: now, age: age, srttMs: srtt, bestOtherMs: best) {
+                    let wait = bench.benched(at: now)
+                    lagBench[key] = bench
+                    log.notice("[relay] removing \(slot.label, privacy: .public): laggy, \(srtt) ms against \(best ?? 0) ms on the best other line; back in \(wait / 1000) s")
+                    removeSlot(key)
+                    cooldown[key] = now + wait
+                } else {
+                    lagBench[key] = bench
+                }
             }
         }
         // forget devices that stopped answering probes
@@ -145,6 +161,17 @@ final class RelayManager {
             for key in slots.keys where key.address == addr { dropSlot(key, why: "device gone") }
             lenders.removeValue(forKey: addr)
         }
+    }
+
+    /// A borrowed line's delay, and the smallest delay among the other lines
+    /// carrying traffic (nil: none), from the engine's path list.
+    static func delays(of handle: mqvpn_path_handle_t, in infos: [mqvpn_path_info_t]) -> (Int, Int?)? {
+        guard let mine = infos.first(where: { $0.handle == handle }), mine.srtt_ms > 0 else { return nil }
+        let others = infos.filter {
+            $0.handle != handle && $0.srtt_ms > 0 &&
+            ($0.status == MQVPN_PATH_ACTIVE || $0.status == MQVPN_PATH_DEGRADED)
+        }
+        return (Int(mine.srtt_ms), others.map { Int($0.srtt_ms) }.min())
     }
 
     private func dropSlot(_ key: Key, why: String) {

@@ -138,6 +138,11 @@ check(!tune.ipv6 && tune.serverScheduler && tune.congestion == nil, "tuning defa
 check(HybridSettings(providerConfiguration: d)?.enabled == false, "tcp lane off")
 check(ReorderSettings(providerConfiguration: d)?.ports == [443], "reorder 443")
 check(PathPolicy(providerConfiguration: d).backup.isEmpty, "no backup lines by default")
+check(BondtunTunnelConfig(providerConfiguration: d).borrowedLagLimitMs == 1000, "lag limit 1000 ms reaches the tunnel")
+var lagOff = c
+lagOff.set(K.borrowedLagLimit, "0")
+check(BondtunTunnelConfig(providerConfiguration: lagOff.providerConfiguration(for: c.exits[0])).borrowedLagLimitMs == 0,
+      "lag limit 0 (never) reaches the tunnel")
 // The website name the tunnel shows: only for a server link with the server's
 // key, which the phone then checks the server by.
 let sniKey = ProfileKeys.all.first { $0.id == K.sni }
@@ -415,6 +420,30 @@ var longestWait: UInt64 = 0
 for _ in 0..<10 { longestWait = hold.dropped(at: hold.until + 1) }
 check(longestWait == 60_000, "never more than a minute: \(longestWait)")
 check(hold.dropped(at: hold.until + 60_000) == 1000, "a minute fine after coming back: 1 s again")
+
+// A borrowed line that goes laggy (LagBench) is benched after 5 s at least the
+// limit and 3x the best other line, never while no other line is good, never
+// in its first 5 s; 30 s out, doubling up to 5 min while it keeps going bad.
+var lag = LagBench(limitMs: 1000)
+check(!lag.isLaggy(srttMs: 900, bestOtherMs: 60), "under the limit: fine")
+check(lag.isLaggy(srttMs: 1500, bestOtherMs: 60), "over the limit and 3x the best: laggy")
+check(!lag.isLaggy(srttMs: 1500, bestOtherMs: 600), "the best other line is slow too (under 3x): fine")
+check(!lag.isLaggy(srttMs: 3000, bestOtherMs: 1200), "every line over the limit: nothing benched")
+check(!lag.isLaggy(srttMs: 3000, bestOtherMs: nil), "the only line: never benched")
+check(!LagBench(limitMs: 0).isLaggy(srttMs: 9000, bestOtherMs: 40), "limit 0: never")
+check(!lag.check(now: 1000, age: 1000, srttMs: 2000, bestOtherMs: 50), "first 5 s after adding don't count")
+check(!lag.check(now: 10_000, age: 10_000, srttMs: 2000, bestOtherMs: 50), "laggy: not benched at once")
+check(!lag.check(now: 14_000, age: 14_000, srttMs: 2000, bestOtherMs: 50), "4 s laggy: not yet")
+check(!lag.check(now: 15_000, age: 15_000, srttMs: 80, bestOtherMs: 50), "recovered: the clock restarts")
+check(!lag.check(now: 16_000, age: 16_000, srttMs: 2000, bestOtherMs: 50), "laggy again")
+check(lag.check(now: 21_000, age: 21_000, srttMs: 2000, bestOtherMs: 50), "5 s laggy: benched")
+check(lag.benched(at: 21_000) == 30_000, "first bench: 30 s")
+check(!lag.allows(50_999) && lag.allows(51_000), "back after 30 s")
+check(lag.benched(at: 60_000) == 60_000, "benched again soon after: 60 s")
+var longestBench: UInt64 = 0
+for _ in 0..<10 { longestBench = lag.benched(at: lag.until + 1) }
+check(longestBench == 300_000, "never more than 5 min: \(longestBench)")
+check(lag.benched(at: lag.until + 300_000) == 30_000, "5 min fine after coming back: 30 s again")
 
 // Server down (profile go-direct-after): after that long reasserting, the
 // tunnel's settings give up the routes so traffic goes direct; when the

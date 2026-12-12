@@ -467,7 +467,7 @@ class ProfileTest {
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",

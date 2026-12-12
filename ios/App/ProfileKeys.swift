@@ -189,6 +189,7 @@ enum K {
     static let cellular = "lines.cellular"
     static let borrow = "lines.borrow"
     static let borrowedLines = "lines.borrowed-lines"
+    static let borrowedLagLimit = "lines.borrowed-lag-limit-ms"
     static let share = "lines.share"
     static let teamKey = "lines.team-key"
     static let deviceName = "lines.device-name"
@@ -471,6 +472,8 @@ enum ProfileKeys {
                    note: "Use lines your other devices share (same team key, same Wi-Fi)."),
         ProfileKey(section: "Lines", name: "borrowed-lines", kind: .choice(["on", "backup"]), defaultValue: "on",
                    note: "backup: borrowed lines only carry traffic when this phone's own lines fail."),
+        ProfileKey(section: "Lines", name: "borrowed-lag-limit-ms", kind: .int(200...10000, zero: true), defaultValue: "1000",
+                   note: "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench."),
         ProfileKey(section: "Lines", name: "share", kind: .bool, defaultValue: "false",
                    note: "Lend this phone's cellular to your other devices on the same Wi-Fi."),
         ProfileKey(section: "Lines", name: "team-key", kind: .text, defaultValue: "",
