@@ -39,7 +39,8 @@ took (`journalctl -u mqvpn-server --no-pager | grep bondtun.conf`).
 ## Devices
 - iPhone / iPad: install from TestFlight, paste the link, Lines → Make a new team key.
 - S26: open https://github.com/aegisdigitalsolutions/bondtun/releases/download/android-latest/Bondtun.apk
-  in Chrome and install (it replaces Bondtun Share). Test builds from branches:
+  in Chrome and install (it replaces Bondtun Share; a Bondtun installed before
+  the Dec 2026 key change must be uninstalled first). Test builds from branches:
   `.../download/android-test/Bondtun.apk`. (Or on the server:
   `sh ~/bondtun/tools/apk-share.sh [BRANCH]`, which needs `gh` logged in.)
   Then Location → paste the server link, Lines → paste the team key → Share on.
@@ -160,9 +161,17 @@ CI (`.github/workflows/android-apk.yml`) builds the pinned engine for arm64
 (cached), the lender with gomobile, copies `android/bondtun` into the engine's
 `android/` Gradle project as `:bondtun`, and builds the signed APK (artifact
 `bondtun-android-apk`) and runs `go test ./core/`. It runs on changes to
-`android/`, `core/`, `mobile/`, `engine.lock` and the engine patches. The iOS
-workflow (`ios-ipa.yml`) runs on changes to `ios/`, the C relay
-(`relay/bt_relay.*`, compiled into the tunnel), `engine.lock` and the engine
-patches; the Go lender is Android only. Every push builds, only `main` goes to
-TestFlight. Nothing in CI runs `relay/test/harness.c` yet: run it by hand after
-a relay or engine change.
+`android/`, `core/`, `mobile/`, `engine.lock`, the engine and Android patches,
+and the workflow itself. The iOS workflow (`ios-ipa.yml`) runs on changes to
+`ios/`, the C relay (`relay/bt_relay.*`, compiled into the tunnel),
+`engine.lock`, the engine patches, and the workflow itself; the Go lender is
+Android only. Every push builds, only `main` goes to TestFlight. Nothing in CI
+runs `relay/test/harness.c` yet: run it by hand after a relay or engine change.
+
+The signing key is not in the repo. It lives in the GitHub secrets
+`ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD`, plus a copy in
+`~/signing/` on the server; make it once with
+`sh ~/bondtun/tools/android-signing.sh` (needs `gh` logged in). Keep a copy of
+`~/signing/bondtun-android.*` off the server: an APK signed with another key
+can't update the installed app. Builds fail at the first step until the
+secrets are set.

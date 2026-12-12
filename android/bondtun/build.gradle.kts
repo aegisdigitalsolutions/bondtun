@@ -19,7 +19,8 @@ android {
     }
 
     defaultConfig {
-        // Same id and key as Bondtun Share, so this installs over it.
+        // Same id as Bondtun Share. Since the signing key was replaced
+        // (Dec 2026), an install signed with the old key must be uninstalled once.
         applicationId = "com.faxe.bondrelay"
         minSdk = 29
         // Stay below 37: from 37 on, line sharing over the hotspot/Wi-Fi needs
@@ -34,19 +35,29 @@ android {
         }
     }
 
-    signingConfigs {
-        create("bondtun") {
-            storeFile = file("relay.jks")
-            storePassword = "bondtun"
-            keyAlias = "relay"
-            keyPassword = "bondtun"
+    // The signing key is never in the repo. CI writes it from the
+    // ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD secrets (set them with
+    // tools/android-signing.sh) and passes it in here. Without it the release
+    // APK comes out unsigned and Android won't install it.
+    val keystore = System.getenv("BONDTUN_KEYSTORE")
+    if (!keystore.isNullOrBlank()) {
+        signingConfigs {
+            create("bondtun") {
+                storeFile = file(keystore)
+                storeType = "pkcs12"
+                storePassword = System.getenv("BONDTUN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("BONDTUN_KEY_ALIAS") ?: "bondtun"
+                keyPassword = System.getenv("BONDTUN_KEYSTORE_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("bondtun")
+            if (!keystore.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("bondtun")
+            }
         }
     }
     // AGP 9 makes unit tests only for the tested build type (debug unless
