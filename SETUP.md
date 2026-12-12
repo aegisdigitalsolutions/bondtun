@@ -104,7 +104,10 @@ S26 (Samsung settings):
 
 S26 one-time shell (Developer options → Wireless debugging, then an on-phone
 shell such as aShell with Shizuku, or `adb shell` in front of each line from
-a computer):
+a computer). The app is called Bondtun but its Android package is
+`com.faxe.bondrelay`, kept from Bondtun Share so it installs over it. It is one
+app in one process (the VPN service and the lender included), so these
+commands and the Samsung "Never sleeping apps" entry cover all of it:
 
     dumpsys deviceidle whitelist +com.faxe.bondrelay
     cmd appops set com.faxe.bondrelay RUN_ANY_IN_BACKGROUND allow
@@ -124,6 +127,29 @@ terminal instead: put the files in `/root/exits` and run `exit-locations.sh`.
 
 The S26 stays one fixed setup: one switch, lends its lines.
 
+## Getting back in when the tunnel breaks
+Keep the server's plain SSH (port 22 on its public address) open and never
+limit it to the tunnel: none of the Bondtun scripts touch it, and it is the way
+back when an engine or location change breaks the tunnel. Save your hosting
+provider's web console login too, for when SSH itself is cut off.
+
+- Engine change broke it: `... server-engine.sh | bash -s -- --rollback`, then
+  `systemctl reset-failed mqvpn-server; systemctl restart mqvpn-server` and
+  check `journalctl -u mqvpn-server -n 30 --no-pager`. If `bondtun.conf` was
+  the change, put the `#` back on the line you set and restart.
+- A country location misbehaves: pick the direct location in the app. Each
+  country runs as its own `bondtun-entry@N` / `bondtun-exit@N` pair on its own
+  port, so the main server (`mqvpn-server`) keeps working without them. To see
+  why: `journalctl -u 'bondtun-exit@*' -n 30 --no-pager`.
+- Remove one bad country: delete its `.ovpn` from `/root/exits` and run
+  `exit-locations.sh` again. It rebuilds the list and drops the leftovers, and
+  the numbers can shift, so paste the new links in the apps.
+- Turn all countries off:
+
+      systemctl disable --now bondtun-exits 'bondtun-exit@*' 'bondtun-entry@*'
+
+  Run `exit-locations.sh` again to bring them back.
+
 ## Tests (Linux)
 `relay/test/harness.c` runs the real engine (server + client) with one direct
 line and borrowed lines through the C or Go lender; `relay/test/linkemu` shapes
@@ -133,4 +159,10 @@ the lines. `go test ./core` covers the Go lender.
 CI (`.github/workflows/android-apk.yml`) builds the pinned engine for arm64
 (cached), the lender with gomobile, copies `android/bondtun` into the engine's
 `android/` Gradle project as `:bondtun`, and builds the signed APK (artifact
-`bondtun-android-apk`). The iOS workflow only runs on iOS changes.
+`bondtun-android-apk`) and runs `go test ./core/`. It runs on changes to
+`android/`, `core/`, `mobile/`, `engine.lock` and the engine patches. The iOS
+workflow (`ios-ipa.yml`) runs on changes to `ios/`, the C relay
+(`relay/bt_relay.*`, compiled into the tunnel), `engine.lock` and the engine
+patches; the Go lender is Android only. Every push builds, only `main` goes to
+TestFlight. Nothing in CI runs `relay/test/harness.c` yet: run it by hand after
+a relay or engine change.
