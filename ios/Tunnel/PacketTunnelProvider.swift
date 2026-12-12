@@ -515,7 +515,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let engine, let binder else { return }   // published ⇒ non-nil
         let relays = self.relays
         await withCheckedContinuation { cont in
-            engine.perform { [weak self] in
+            // A refused hop (tick thread already gone) must still let the
+            // stop finish: a stopTunnel that never returns leaves iOS stuck
+            // on "Disconnecting" with the tunnel's routes and DNS in place.
+            let once = OnceFlag()
+            let finish = { if once.take() { cont.resume() } }
+            let accepted = engine.perform { [weak self] in
                 TeardownSequence.run(
                     detach: {
                         // Callbacks off first: disconnect fires tunnel_closed
@@ -546,9 +551,26 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     destroy: { engine.destroy() },
                     complete: {
                         log.notice("GATE| STOP_FINISHED")
-                        cont.resume()
+                        finish()
                     })
+            }
+            if !accepted {
+                log.error("GATE| STOP: tick thread gone, finishing the stop without teardown")
+                finish()
+                return
+            }
+            // A path or relay release that never reports back would hold the
+            // stop forever: give the teardown a few seconds, then let iOS
+            // take the tunnel down anyway (the process ends right after).
+            DispatchQueue.global().asyncAfter(deadline: .now() + Self.stopDeadline) {
+                if once.take() {
+                    log.error("GATE| STOP_TIMEOUT: teardown still running after \(Self.stopDeadline, privacy: .public) s; finishing the stop")
+                    cont.resume()
+                }
             }
         }
     }
+
+    /// Longest stopTunnel waits for the orderly teardown.
+    static let stopDeadline: TimeInterval = 6
 }

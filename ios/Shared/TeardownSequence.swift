@@ -24,3 +24,17 @@ enum TeardownSequence {
         }
     }
 }
+
+/// True for the first caller of take() only, from any thread: stopTunnel's
+/// continuation resumes once whether the teardown or its deadline ends it.
+final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func take() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if done { return false }
+        done = true
+        return true
+    }
+}
