@@ -94,6 +94,10 @@ struct LineSnapshot: Codable, Equatable {
     let srttMs: Int32
     let txBytes: UInt64
     let rxBytes: UInt64
+    /// The engine's handle for this line: one per line, unlike the name (two
+    /// devices can lend lines with the same name). nil from a tunnel built
+    /// before it was sent.
+    var handle: Int64? = nil
 }
 
 /// A device on the local network that offers its lines.

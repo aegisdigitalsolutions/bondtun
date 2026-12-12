@@ -5,7 +5,10 @@ import NetworkExtension
 import UIKit
 
 struct LineRate: Identifiable, Equatable {
-    var id: String { name }
+    /// LineRates.key: the line's own handle, so two lines with the same
+    /// name are still two rows.
+    var id: String { key }
+    let key: String
     let name: String
     let kind: String
     let status: Int32
@@ -45,7 +48,7 @@ final class TunnelService: ObservableObject {
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
     private var poller: Task<Void, Never>?
-    private var previous: (time: Double, bytes: [String: (tx: UInt64, rx: UInt64)])?
+    private var previous: (time: Double, counts: [String: LineCount])?
 
     var isRunning: Bool { status == .connected || status == .connecting || status == .reasserting }
     var isConnected: Bool { status == .connected }
@@ -350,24 +353,21 @@ final class TunnelService: ObservableObject {
         guard let data, let snap = try? ProviderMessage.decode(data) else { return }
         snapshot = snap
         let now = snap.timestamp
-        var bytes: [String: (tx: UInt64, rx: UInt64)] = [:]
+        let current = snap.extras?.lines ?? []
         var rates: [LineRate] = []
         var down = 0.0, up = 0.0
-        for l in snap.extras?.lines ?? [] {
-            bytes[l.name] = (tx: l.txBytes, rx: l.rxBytes)
-            var d = 0.0, u = 0.0
-            if let prev = previous, let pb = prev.bytes[l.name], now > prev.time {
-                let dt = now - prev.time
-                d = Double(l.rxBytes &- min(pb.rx, l.rxBytes)) * 8 / 1e6 / dt
-                u = Double(l.txBytes &- min(pb.tx, l.txBytes)) * 8 / 1e6 / dt
+        for l in current {
+            var r = (down: 0.0, up: 0.0)
+            if let prev = previous, now > prev.time {
+                r = LineRates.rate(l, before: prev.counts, dt: now - prev.time)
             }
-            down += d
-            up += u
-            rates.append(LineRate(name: l.name, kind: l.kind, status: l.status, srttMs: l.srttMs,
-                                  downMbps: d, upMbps: u,
+            down += r.down
+            up += r.up
+            rates.append(LineRate(key: LineRates.key(l), name: l.name, kind: l.kind, status: l.status,
+                                  srttMs: l.srttMs, downMbps: r.down, upMbps: r.up,
                                   downMB: Double(l.rxBytes) / 1e6, upMB: Double(l.txBytes) / 1e6))
         }
-        previous = (time: now, bytes: bytes)
+        previous = (time: now, counts: LineRates.counts(current))
         lines = rates
         totalDownMbps = down
         totalUpMbps = up

@@ -537,5 +537,30 @@ check(Double(HelloRound.tries) * HelloRound.tryTimeout + Double(HelloRound.tries
 check(HelloRound.wait(elapsed: 4) == HelloRound.every - 4 && HelloRound.wait(elapsed: HelloRound.every + 3) == 0,
       "rounds keep a 15 s rhythm from the start of the last one")
 
+// Live speeds (LineRates): two lines with the same name are still two lines.
+// Two devices both named S26 each lent a line called "S26 cell"; measured by
+// name, one was read against the other's counts and showed its whole total
+// as one second's speed.
+func snapLine(_ name: String, _ handle: Int64?, rx: UInt64, tx: UInt64 = 0) -> LineSnapshot {
+    LineSnapshot(name: name, kind: "shared", status: 1, srttMs: 90, txBytes: tx, rxBytes: rx, handle: handle)
+}
+let twoBefore = LineRates.counts([snapLine("S26 cell", 1, rx: 100_000_000, tx: 2_000_000),
+                                  snapLine("S26 cell", 2, rx: 5_000_000, tx: 1_000_000)])
+let busyLine = LineRates.rate(snapLine("S26 cell", 1, rx: 101_000_000, tx: 2_125_000), before: twoBefore, dt: 1)
+let idleLine = LineRates.rate(snapLine("S26 cell", 2, rx: 5_000_000, tx: 1_000_000), before: twoBefore, dt: 1)
+check(abs(busyLine.down - 8) < 0.001 && abs(busyLine.up - 1) < 0.001,
+      "same-named lines: the busy one is measured against its own counts (got \(busyLine.down) down, \(busyLine.up) up)")
+check(idleLine.down == 0 && idleLine.up == 0, "same-named lines: the idle one reads 0 (got \(idleLine.down), \(idleLine.up))")
+check(LineRates.key(snapLine("S26 cell", 1, rx: 0)) != LineRates.key(snapLine("S26 cell", 2, rx: 0)),
+      "same-named lines get different keys, so the dashboard shows each as its own row")
+// a tunnel from before handles were sent: by name, as before
+let oldTunnel = LineRates.counts([snapLine("Wi-Fi", nil, rx: 1_000_000)])
+check(abs(LineRates.rate(snapLine("Wi-Fi", nil, rx: 2_000_000), before: oldTunnel, dt: 2).down - 4) < 0.001,
+      "a line without a handle is measured by name")
+let freshLine = LineRates.rate(snapLine("S26 wifi", 3, rx: 9_000_000), before: twoBefore, dt: 1)
+check(freshLine.down == 0 && freshLine.up == 0, "a line that wasn't there a second ago reads 0, not its total")
+let rebuiltLine = LineRates.rate(snapLine("S26 cell", 1, rx: 10), before: twoBefore, dt: 1)
+check(rebuiltLine.down == 0, "a count that went down reads 0")
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
