@@ -406,7 +406,11 @@ struct AppConfig: Codable, Equatable {
     }
 
     var systemOptions: SystemOptions {
-        SystemOptions(includeAllNetworks: bool(K.includeAllNetworks) || bool(K.killSwitch),
+        // kill-switch no longer turns on include-all-networks: with it on, iOS can
+        // leave the phone with no internet until a restart (after an app update,
+        // or a tunnel that stops badly). The kill switch is the tunnel holding
+        // its routes while it reconnects (ProtectionSettings.killSwitch).
+        SystemOptions(includeAllNetworks: bool(K.includeAllNetworks),
                       excludeLocalNetworks: bool(K.excludeLocalNetworks),
                       excludeAPNs: bool(K.excludeAPNs),
                       excludeCellularServices: bool(K.excludeCellularServices),

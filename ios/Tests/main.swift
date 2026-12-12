@@ -179,7 +179,11 @@ check(SplitSettings(providerConfiguration: td).usesBackupPaths, "failover uses b
 check(c.systemOptions == AppConfig.SystemOptions(), "default iPhone options")
 var ks = c
 ks.set(K.killSwitch, "true")
-check(ks.systemOptions.includeAllNetworks, "kill switch includes all networks")
+check(!ks.systemOptions.includeAllNetworks, "kill switch leaves include-all-networks off (iOS can strand the phone offline)")
+check(ProtectionSettings(providerConfiguration: ks.providerConfiguration(for: ks.exits[0])).killSwitch, "kill switch still holds the tunnel")
+var ian = c
+ian.set(K.includeAllNetworks, "true")
+check(ian.systemOptions.includeAllNetworks, "include-all-networks on its own")
 
 // 7. Settings saved before profiles become the first profile.
 let legacyJSON = """
@@ -561,6 +565,10 @@ let freshLine = LineRates.rate(snapLine("S26 wifi", 3, rx: 9_000_000), before: t
 check(freshLine.down == 0 && freshLine.up == 0, "a line that wasn't there a second ago reads 0, not its total")
 let rebuiltLine = LineRates.rate(snapLine("S26 cell", 1, rx: 10), before: twoBefore, dt: 1)
 check(rebuiltLine.down == 0, "a count that went down reads 0")
+
+// stopTunnel resumes once, whether the teardown or its deadline gets there first.
+let stopOnce = OnceFlag()
+check(stopOnce.take() && !stopOnce.take() && !stopOnce.take(), "the stop finishes once")
 
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
