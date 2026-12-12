@@ -5,9 +5,11 @@ name: iOS → build, sign, TestFlight
 on:
   workflow_dispatch:
   push:
-    # Only changes to the iPhone app build it: Android, Go and tool changes
-    # never send a new build to TestFlight.
-    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**']
+    # Everything the iPhone app is built from: its own code, the C relay it
+    # compiles in (relay/bt_relay.*), the pinned engine and Bondtun's engine
+    # patches, and this workflow. The Go lender (core/, mobile/) is Android
+    # only, so Go-only changes never send a new build to TestFlight.
+    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', '.github/workflows/ios-ipa.yml']
 
 jobs:
   ipa:
