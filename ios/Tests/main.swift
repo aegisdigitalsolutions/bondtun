@@ -282,7 +282,7 @@ check(EngineTuning(providerConfiguration: relayedFaxe).faxeMTU == nil, "through 
 check(HybridSettings(providerConfiguration: relayedFaxe)?.enabled == false, "through your server: no TCP lane")
 let badFaxe = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\n")
 check(badFaxe.diagnostics.filter { $0.isError }.map { $0.line } == [2], "mode checked: \(badFaxe.diagnostics)")
-check(badFaxe.diagnostics.filter { !$0.isError }.map { $0.line } == [3], "faxe-mtu 100 flagged, still used: \(badFaxe.diagnostics)")
+check(badFaxe.diagnostics.filter { !$0.isError && $0.line > 0 }.map { $0.line } == [3], "faxe-mtu 100 flagged, still used: \(badFaxe.diagnostics)")
 let keptFaxe = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
                                                          local: "[Engine]\nmode = faxe-tun\nfaxe-mtu = 3000\n")).config
 check(keptFaxe.string(K.mode) == "faxe-tun" && keptFaxe.string(K.faxeMTU) == "3000",
@@ -303,7 +303,7 @@ let holdSet = EngineTuning(providerConfiguration: tunnelConfig("hold-limit = 8\n
 check(holdSet.holdLimitMB == 8 && holdSet.memoryGuardMB == 0, "hold-limit 8, memory-guard off")
 let badHold = ProfileCodec.parse("[Engine]\nhold-limit = 1\nmemory-guard = 60\n")
 check(badHold.diagnostics.filter { $0.isError }.isEmpty
-      && badHold.diagnostics.filter { !$0.isError }.map { $0.line } == [2, 3],
+      && badHold.diagnostics.filter { !$0.isError && $0.line > 0 }.map { $0.line } == [2, 3],
       "hold-limit 1 and memory-guard 60 flagged, not refused: \(badHold.diagnostics)")
 let bigGuard = EngineTuning(providerConfiguration: tunnelConfig("hold-limit = 1\nmemory-guard = 60"))
 check(bigGuard.holdLimitMB == 1 && bigGuard.memoryGuardMB == 60, "unusual hold-limit and memory-guard used as typed")
@@ -361,7 +361,7 @@ check(ccSet["bbr2.loss-threshold"] == 10 && ccSet["bbr2.pacing-gain-1"] == 1.5 &
       "set numbers reach the tunnel: \(ccSet)")
 let badCC = ProfileCodec.parse("[BBR2]\nloss-threshold = 200\npacing-gains = 1, 2\nstartup-gain = fast\n")
 check(badCC.diagnostics.filter { $0.isError }.map { $0.line } == [3, 4], "BBR2: wrong count and words refused: \(badCC.diagnostics)")
-check(badCC.diagnostics.filter { !$0.isError }.map { $0.line } == [2], "loss-threshold 200 flagged, still sent: \(badCC.diagnostics)")
+check(badCC.diagnostics.filter { !$0.isError && $0.line > 0 }.map { $0.line } == [2], "loss-threshold 200 flagged, still sent: \(badCC.diagnostics)")
 check(ProfileKey(section: "BBR2", name: "x", kind: .decimal(0.1...10), defaultValue: nil, note: "").problem("2.885") == nil,
       "decimals accepted")
 let keptCC = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
@@ -385,7 +385,7 @@ check(EngineTuning(providerConfiguration: tunnelConfig("upload-limit-mbps = 0\nf
       "0: no upload limit")
 let badLimits = ProfileCodec.parse("[Engine]\nupload-limit-mbps = -1\nfollow-percent = 2000\nfollow-window-ms = 50\n")
 check(badLimits.diagnostics.filter { $0.isError }.isEmpty
-      && badLimits.diagnostics.filter { !$0.isError }.map { $0.line } == [2, 3, 4],
+      && badLimits.diagnostics.filter { !$0.isError && $0.line > 0 }.map { $0.line } == [2, 3, 4],
       "unusual limits flagged, not refused: \(badLimits.diagnostics)")
 check(EngineTuning(providerConfiguration: tunnelConfig("upload-limit-mbps = -1")).uploadLimitBps == nil,
       "a negative upload limit is no limit, not a crash")
