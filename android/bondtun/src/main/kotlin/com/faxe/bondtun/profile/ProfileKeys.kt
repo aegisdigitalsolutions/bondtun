@@ -385,6 +385,8 @@ object ProfileKeys {
             "Use lines your other devices share (same team key, same Wi-Fi).", platform = P),
         ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",
             "backup: borrowed lines only carry traffic when this phone's own lines fail.", platform = P),
+        ProfileKey("Lines", "borrowed-lag-limit-ms", Kind.Num(200..10000, zero = true), "1000",
+            "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench.", platform = P),
         ProfileKey("Lines", "share", Kind.Bool, "false",
             "Lend this phone's cellular to your other devices on the same Wi-Fi.",
             androidDefault = "true",

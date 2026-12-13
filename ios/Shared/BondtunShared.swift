@@ -28,6 +28,9 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var pathMTU: Int = 0
     /// Borrowed lines only carry traffic when this device's own lines fail.
     var borrowedAsBackup: Bool = false
+    /// A borrowed line this slow (ms), and 3× the best other line, is benched
+    /// for a while (LagBench). 0 = never.
+    var borrowedLagLimitMs: Int = 1000
     /// Kill switch hint passed to the engine.
     var killSwitch: Bool = false
 
@@ -37,7 +40,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         static let dns = "bt.dns", teamKey = "bt.teamKey", borrow = "bt.borrowLines"
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
-        static let killSwitch = "bt.killSwitch"
+        static let killSwitch = "bt.killSwitch", lagLimit = "bt.borrowedLagLimitMs"
     }
 
     init() {}
@@ -59,6 +62,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         pathMTU = (d?[Key.mtu] as? NSNumber)?.intValue ?? 0
         borrowedAsBackup = bool(Key.borrowedBackup, false)
         killSwitch = bool(Key.killSwitch, false)
+        borrowedLagLimitMs = (d?[Key.lagLimit] as? NSNumber)?.intValue ?? 1000
     }
 
     func merged(into d: inout [String: Any]) {
@@ -75,6 +79,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.mtu] = NSNumber(value: pathMTU)
         d[Key.borrowedBackup] = NSNumber(value: borrowedAsBackup)
         d[Key.killSwitch] = NSNumber(value: killSwitch)
+        d[Key.lagLimit] = NSNumber(value: borrowedLagLimitMs)
     }
 
     /// First 8 bytes of SHA-256("bondtun-relay|" + team key): the lender's
