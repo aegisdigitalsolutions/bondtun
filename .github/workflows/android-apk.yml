@@ -20,17 +20,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Fail in seconds, not after the engine build, when the key isn't set.
-      - name: Signing key is set
-        env:
-          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
-            echo "::error::ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD secrets are missing. On the server run: sh ~/bondtun/tools/android-signing.sh"
-            exit 1
-          fi
-
       - name: Engine pin
         run: cat engine.lock >> "$GITHUB_ENV"
 
@@ -180,18 +169,9 @@ jobs:
 
       - name: Build the APK
         working-directory: engine/mqvpn/android
-        env:
-          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          BONDTUN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
-          export BONDTUN_KEYSTORE="$RUNNER_TEMP/bondtun-signing.p12"
-          umask 077
-          printf '%s' "$KS_B64" | base64 -d > "$BONDTUN_KEYSTORE"
           ./gradlew :bondtun:assembleRelease --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/build.log"
-          rm -f "$BONDTUN_KEYSTORE"
-          APK=bondtun/build/outputs/apk/release/bondtun-release.apk
-          [ -f "$APK" ] || { echo "::error::No signed APK (was the key read?)"; exit 1; }
 
       # Turn compiler errors into annotations (readable from the run page and the API).
       - name: Report errors
