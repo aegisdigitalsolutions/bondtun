@@ -245,10 +245,11 @@ final class MqvpnEngine: NSObject {
         // failures; mirrors the reorder rules-first pattern above).
         var hybridOK = false
         if hybrid.enabled {
-            // profile: tcp-lane-max-flows (at most 64: iOS-profile MEMP_NUM_TCP_PCB=128)
-            // and tcp-lane-idle-timeout; download-limit-mbps when set
-            let iosTcpMaxFlows = UInt32(min(max(tuning.tcpLaneMaxFlows, 1), 64))
-            let iosIdleTimeoutSec = UInt32(max(tuning.tcpLaneIdleSec, 10))
+            // profile: tcp-lane-max-flows (usually at most 64: the engine's
+            // lwIP pool is MEMP_NUM_TCP_PCB=128) and tcp-lane-idle-timeout, as
+            // typed; download-limit-mbps when set
+            let iosTcpMaxFlows = UInt32(clamping: tuning.tcpLaneMaxFlows)
+            let iosIdleTimeoutSec = UInt32(clamping: tuning.tcpLaneIdleSec)
             let iosRecvRateLimit: UInt64 = tuning.downloadLimitBytesPerSec ?? 125_000_000  // 1 Gbps default
             let rcs = [
                 mqvpn_config_set_hybrid_tcp_mode(cfg, Int32(hybrid.tcpMode)),
@@ -294,7 +295,7 @@ final class MqvpnEngine: NSObject {
         if let on = tuning.bbr2RttvarCompensation { mqvpn_config_set_bbr2_rttvar_compensation(cfg, on ? 1 : 0) }
         if let level = tuning.logLevel { mqvpn_config_set_log_level(cfg, mqvpn_log_level_t(rawValue: UInt32(level))) }
         if let wait = tuning.reorderMaxWaitMs, reorderConfigured {
-            let rc = mqvpn_config_set_reorder_wait(cfg, UInt32(wait))
+            let rc = mqvpn_config_set_reorder_wait(cfg, UInt32(clamping: wait))
             log.notice("[bondtun] reorder max wait \(wait) ms rc=\(rc)")
         }
         if let mode = tuning.reinjection, hybridOK {
@@ -304,33 +305,34 @@ final class MqvpnEngine: NSObject {
             mqvpn_config_set_recv_rate_limit(cfg, limit)
         }
         if !tuning.multipath { mqvpn_config_set_multipath(cfg, 0) }
-        if let mtu = tuning.tunMTU { mqvpn_config_set_tun_mtu(cfg, Int32(mtu)) }
+        if let mtu = tuning.tunMTU { mqvpn_config_set_tun_mtu(cfg, Int32(clamping: mtu)) }
         // Upload queue sizes (engine-patches.sh): 0 keeps the built-in values.
-        mqvpn_bondtun_set_upload_queue(UInt32(tuning.uploadQueuePackets ?? 0), tuning.fairQueueBytes ?? 0)
+        mqvpn_bondtun_set_upload_queue(UInt32(clamping: tuning.uploadQueuePackets ?? 0), max(tuning.fairQueueBytes ?? 0, 0))
         // Hold limit (engine-patches.sh): the engine's own hold is about 35 MB
         // of a tunnel iOS ends at 50.
         let holdMB = tuning.holdLimitMB ?? EngineTuning.iPhoneHoldLimitMB
         let held = EngineTuning.heldPackets(megabytes: holdMB)
-        mqvpn_bondtun_set_hold_limit(UInt32(held))
+        mqvpn_bondtun_set_hold_limit(UInt32(clamping: held))
         log.notice("[bondtun] hold limit \(holdMB, privacy: .public) MB (\(held, privacy: .public) packets)")
         // dead-after (engine-patches.sh 11): nil keeps the engine's 120 s.
-        mqvpn_bondtun_set_dead_after(UInt32((tuning.deadAfterSec ?? 0) * 1000))
+        mqvpn_bondtun_set_dead_after(UInt32(clamping: EngineTuning.times(tuning.deadAfterSec ?? 0, 1000)))
         let deadAfter = tuning.deadAfterSec.map { String($0) + " s" } ?? "120 s (the engine's own)"
         log.notice("[bondtun] dead after \(deadAfter, privacy: .public)")
         // [BBR2] / [BBR] numbers and the upload limit and follow-% (engine-patches.sh).
         applyLive(TestModeMessage(tuning))
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
-        // on, at most what iOS takes; set on every connect, so Bond Tun resets it.
-        let faxe = hybridOK ? min(tuning.faxeMTU ?? 0, EngineTuning.iPhoneFaxeMTU) : 0
-        mqvpn_bondtun_set_faxe_mtu(Int32(faxe))
+        // on, as typed (iOS takes about 4064; past that it refuses and the
+        // tunnel uses 1280); set on every connect, so Bond Tun resets it.
+        let faxe = hybridOK ? tuning.faxeMTU ?? 0 : 0
+        mqvpn_bondtun_set_faxe_mtu(Int32(clamping: faxe))
         log.notice("[bondtun] \(faxe > 0 ? "Faxe Tun, tunnel up to \(faxe)" : "Bond Tun", privacy: .public)")
         // Paired with the coordinator's reconnectEnabled: the core must never
         // arm a reconnect the coordinator would cancel.
-        mqvpn_config_set_reconnect(cfg, protection.reconnects ? 1 : 0, Int32(tuning.reconnectInterval))
+        mqvpn_config_set_reconnect(cfg, protection.reconnects ? 1 : 0, Int32(clamping: tuning.reconnectInterval))
         mqvpn_config_set_pmtud(cfg, packetSize.pmtud ? 1 : 0)
         // Bondtun: smaller packets for double-tunnel lines (0 = engine default).
         if bondtun.pathMTU >= 1280 && bondtun.pathMTU <= 1500 {
-            let rc = mqvpn_config_set_path_mtu(cfg, Int32(bondtun.pathMTU))
+            let rc = mqvpn_config_set_path_mtu(cfg, Int32(clamping: bondtun.pathMTU))
             log.notice("[bondtun] path mtu \(bondtun.pathMTU) rc=\(rc)")
         }
         if bondtun.killSwitch || protection.killSwitch { mqvpn_config_set_killswitch_hint(cfg, 1) }
@@ -482,8 +484,9 @@ final class MqvpnEngine: NSObject {
             let rc = mqvpn_bondtun_set_cc_value(parts[0], parts[1], v)
             log.notice("[bondtun] \(k, privacy: .public) = \(v, privacy: .public)\(rc == 0 ? "" : " refused (\(rc))", privacy: .public)")
         }
-        mqvpn_bondtun_set_upload_limits(m.uploadLimitBps, UInt32(m.followPercent), UInt32(m.followWindowMs),
-                                        m.followStartBps, UInt32(m.uploadBurstBytes))
+        mqvpn_bondtun_set_upload_limits(m.uploadLimitBps, UInt32(clamping: m.followPercent),
+                                        UInt32(clamping: m.followWindowMs),
+                                        m.followStartBps, UInt32(clamping: m.uploadBurstBytes))
         log.notice("[bondtun] upload limit \(m.uploadLimitBps > 0 ? "\(m.uploadLimitBps / 1_000_000) Mbit/s" : "none", privacy: .public), follow \(m.followPercent > 0 ? "\(m.followPercent)%" : "off", privacy: .public)")
     }
 

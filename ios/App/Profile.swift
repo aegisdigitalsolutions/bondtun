@@ -268,6 +268,7 @@ enum ProfileCodec {
                         fail(i, "\(p). Using the default instead.")
                         continue
                     }
+                    if let note = key.unusual(kv.value) { warn(i, "\(kv.key): \(note)") }
                     if !seen.insert(id).inserted { warn(i, "\(kv.key) is set twice; this later one is used.") }
                     config.values[id] = kv.value
                 }

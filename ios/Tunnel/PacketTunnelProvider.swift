@@ -455,7 +455,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// reconnect's settings were being applied) until the tunnel is back.
     private func armFallback(engine: MqvpnEngine?, metrics: GateMetrics?, snapshot: SnapshotCache?) {
         guard goDirectAfterSec > 0, fallbackTask == nil else { return }
-        let first = UInt64(goDirectAfterSec) * 1_000_000_000
+        let first = EngineTuning.rate(goDirectAfterSec, times: 1_000_000_000)
         fallbackTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: first)
             while !Task.isCancelled {

@@ -143,7 +143,7 @@ struct ProtectionSettings: Equatable, ProviderConfigSection {
     init(killSwitch: Bool = false, autoReconnect: Bool = true, goDirectAfterSec: Int = 0) {
         self.killSwitch = killSwitch
         self.autoReconnect = autoReconnect
-        self.goDirectAfterSec = killSwitch || !(5...600).contains(goDirectAfterSec) ? 0 : goDirectAfterSec
+        self.goDirectAfterSec = killSwitch || goDirectAfterSec < 1 ? 0 : goDirectAfterSec
     }
 
     init(providerConfiguration dict: [String: Any]?) {

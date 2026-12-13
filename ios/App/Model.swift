@@ -511,19 +511,19 @@ struct AppConfig: Codable, Equatable {
         t.tcpLaneMaxFlows = int(K.tcpLaneMaxFlows) ?? 64
         t.tcpLaneIdleSec = int(K.tcpLaneIdle) ?? 300
         t.reinjection = ["off": 0, "deadline": 1, "idle": 2][string(K.reinjection)]
-        t.downloadLimitBytesPerSec = int(K.downloadLimit).map { UInt64($0) * 125_000 }
+        t.downloadLimitBytesPerSec = int(K.downloadLimit).map { EngineTuning.rate($0, times: 125_000) }
         t.multipath = bool(K.multipath)
         t.tunMTU = int(K.tunMTU)
         t.uploadQueuePackets = int(K.uploadQueue)
-        t.fairQueueBytes = int(K.fairQueueKB).map { $0 * 1024 }
+        t.fairQueueBytes = int(K.fairQueueKB).map { EngineTuning.times($0, 1024) }
         t.holdLimitMB = int(K.holdLimit)
         t.deadAfterSec = int(K.deadAfter)
         t.memoryGuardMB = int(K.memoryGuard)
-        t.uploadLimitBps = int(K.uploadLimit).flatMap { $0 > 0 ? UInt64($0) * 1_000_000 : nil }
+        t.uploadLimitBps = int(K.uploadLimit).flatMap { $0 > 0 ? EngineTuning.rate($0, times: 1_000_000) : nil }
         t.followPercent = int(K.followPercent).flatMap { $0 > 0 ? $0 : nil }
         t.followWindowMs = int(K.followWindow) ?? 1000
-        t.followStartBps = UInt64(int(K.followStart) ?? 10) * 1_000_000
-        t.uploadBurstBytes = (int(K.uploadBurst) ?? 64) * 1024
+        t.followStartBps = EngineTuning.rate(int(K.followStart) ?? 10, times: 1_000_000)
+        t.uploadBurstBytes = EngineTuning.times(int(K.uploadBurst) ?? 64, 1024)
         // [BBR2] / [BBR]: only the numbers set; the rest keep the protocol's.
         for (section, algo) in [("BBR2", "bbr2"), ("BBR", "bbr")] {
             for key in ProfileKeys.keys(in: section) where isSet(key.id) {
@@ -542,8 +542,9 @@ struct AppConfig: Codable, Equatable {
             }
         }
         if faxe {
-            let size = int(K.faxeMTU).flatMap { (1280...9000).contains($0) ? $0 : nil } ?? EngineTuning.iPhoneFaxeMTU
-            t.faxeMTU = min(size, EngineTuning.iPhoneFaxeMTU)
+            // As typed: iOS refuses a tunnel it can't take, and the tunnel
+            // then falls back to 1280 (PacketTunnelProvider).
+            t.faxeMTU = int(K.faxeMTU) ?? EngineTuning.iPhoneFaxeMTU
         }
         t.merged(into: &d)
         return d
