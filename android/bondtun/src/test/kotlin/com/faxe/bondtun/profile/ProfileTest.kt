@@ -200,19 +200,23 @@ class ProfileTest {
         """.trimIndent()
         val p = ProfileCodec.parse(text)
         val v = ProfileValues(p.values, p.rules)
-        assertEquals(0, v.int(K.pathMTU))
+        assertEquals(1000, v.int(K.pathMTU)) // kept as typed...
+        assertEquals(0, EngineSettings.from(v, relayed = false).pathMtu) // ...but under what the engine takes: its default
         assertEquals("wlb-udp-pin", v.string(K.scheduler))
         assertFalse(v.bool(K.reorder))
         val errors = p.diagnostics.filter { it.isError }.map { it.line to it.message }
-        assertEquals(2 to "path-mtu must be 0 or 1280-9000, all the engine takes. Using the default instead.", errors[0])
-        assertEquals(3, errors[1].first)
-        assertEquals(5 to "Expected  setting = value", errors[2])
-        assertEquals(10 to "DST-PORT rules take BOOST", errors[3])
-        assertEquals(11, errors[4].first)
-        assertEquals(12, errors[5].first)
-        assertEquals(15, errors[6].first)
-        val warnings = p.diagnostics.filter { !it.isError }.map { it.line }
-        assertEquals(listOf(4, 7, 17), warnings)
+        assertEquals(3, errors[0].first)
+        assertEquals(5 to "Expected  setting = value", errors[1])
+        assertEquals(10 to "DST-PORT rules take BOOST", errors[2])
+        assertEquals(11, errors[3].first)
+        assertEquals(12, errors[4].first)
+        assertEquals(15, errors[5].first)
+        val warnings = p.diagnostics.filter { !it.isError }
+        assertEquals(listOf(2, 4, 7, 17), warnings.map { it.line })
+        assertEquals(
+            "path-mtu: 1000 is outside the 1280-9000 the engine takes, so it keeps its default (the iPhone does the same).",
+            warnings[0].message,
+        )
     }
 
     @Test
@@ -453,9 +457,15 @@ class ProfileTest {
 
     @Test
     fun modeAndSizeAreChecked() {
-        val p = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\ntun-mtu = 1000\ntun-mtu = 9500\n")
-        // a small faxe-mtu is only unusual; a tun-mtu the engine can't take is refused
-        assertEquals(listOf(true to 2, false to 3, true to 4, true to 5), p.diagnostics.map { it.isError to it.line })
+        val p = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\ntun-mtu = 800\n")
+        // only the mode is refused: a small faxe-mtu or a tun-mtu the engine can't take is a note
+        assertEquals(listOf(true to 2, false to 3, false to 4), p.diagnostics.map { it.isError to it.line })
+        fun e(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
+        assertEquals(0, e("tun-mtu = 800").tunMtu) // the engine's default, never a refused start
+        assertEquals(0, e("tun-mtu = 9500").tunMtu)
+        assertEquals(0, e("path-mtu = 800").pathMtu)
+        assertEquals(9000, e("tun-mtu = 9000").tunMtu)
+        assertEquals(9000, e("path-mtu = 9000").pathMtu)
     }
 
     @Test

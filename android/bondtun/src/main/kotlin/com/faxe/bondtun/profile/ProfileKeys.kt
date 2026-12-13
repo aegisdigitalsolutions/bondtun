@@ -13,8 +13,8 @@ sealed class Kind {
 
     /**
      * A whole number. [range] (and 0 when [zero], meaning automatic) is the usual range, shown
-     * as a hint: any number is taken, except outside [limit] when the engine itself can't take
-     * it (the MTUs: 1280-9000, the smallest IPv6 allows to the engine's largest).
+     * as a hint: any number is taken. [limit]: what the engine itself takes (the MTUs: 1280-9000);
+     * outside it the value is still saved, and the note says the engine keeps its default.
      */
     data class Num(val range: IntRange, val zero: Boolean, val limit: IntRange? = null) : Kind()
 
@@ -76,16 +76,8 @@ data class ProfileKey(
         val v = raw.trim()
         return when (val k = kind) {
             Kind.Bool -> if (bool(v) == null) "$name takes true or false" else null
-            // any whole number: the usual range is only a hint (unusual()); only a real limit refuses
-            is Kind.Num -> {
-                val n = v.toIntOrNull() ?: return "$name takes a whole number"
-                val limit = k.limit
-                if (limit == null || n in limit || (k.zero && n == 0)) {
-                    null
-                } else {
-                    "$name must be ${if (k.zero) "0 or " else ""}${limit.first}-${limit.last}, all the engine takes"
-                }
-            }
+            // any whole number: the usual range is only a hint (unusual())
+            is Kind.Num -> if (v.toIntOrNull() == null) "$name takes a whole number" else null
             is Kind.Choice ->
                 if (v.lowercase() in k.options) null else "$name takes one of: ${k.options.joinToString(", ")}"
             Kind.Ips -> split(v).firstOrNull { !isIP(it) }?.let { "$name: $it is not an IP address" }
@@ -122,7 +114,13 @@ data class ProfileKey(
         val (odd, usual) = when (val k = kind) {
             is Kind.Num -> {
                 val n = v.toIntOrNull() ?: return null
-                if ((k.zero && n == 0) || n in k.range) return null
+                if (k.zero && n == 0) return null
+                val limit = k.limit
+                if (limit != null && n !in limit) {
+                    return "$n is outside the ${limit.first}-${limit.last} the engine takes, so it keeps its default " +
+                        "(the iPhone does the same)."
+                }
+                if (n in k.range) return null
                 n.toString() to "${if (k.zero) "0 or " else ""}${k.range.first}-${k.range.last}"
             }
             is Kind.Dec -> {

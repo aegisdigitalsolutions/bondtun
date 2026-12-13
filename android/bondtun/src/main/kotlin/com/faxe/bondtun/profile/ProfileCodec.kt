@@ -522,8 +522,8 @@ data class EngineSettings(
                 reinjection = mapOf("off" to 0, "deadline" to 1, "idle" to 2)[p.string(K.reinjection).lowercase()] ?: -1,
                 recvRateLimit = if (lane) (limit ?: 125_000_000L) else (limit ?: -1L),
                 multipath = p.bool(K.multipath),
-                // the engine kit refuses to start outside 1280-9000 (MqvpnTunnel's require), which
-                // the profile check holds to as well; past it, the engine's default
+                // the engine kit refuses to start outside 1280-9000 (MqvpnTunnel's require) and the
+                // engine refuses a tun-mtu outside it: past it, the engine's default (the note says so)
                 pathMtu = p.int(K.pathMTU)?.takeIf { it in 1280..9000 } ?: 0,
                 pmtud = p.bool(K.pmtud),
                 tunMtu = p.int(K.tunMTU)?.takeIf { it in 1280..9000 } ?: 0,
