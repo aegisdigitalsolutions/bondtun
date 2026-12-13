@@ -46,6 +46,15 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// iOS ends a packet tunnel past 50 MB; the engine's own hold is about 35.
     static let iPhoneHoldLimitMB = 16
     static let iPhoneMemoryGuardMB = 44
+    /// Room the guard leaves under the limit iOS actually gives the tunnel.
+    static let guardHeadroomMB = 6
+    /// The guard when the profile sets none: 6 MB under the limit the tunnel
+    /// measured at start (iOS's, which an increased-memory-limit entitlement
+    /// on the tunnel would raise), or iPhoneMemoryGuardMB when unmeasured.
+    static func defaultMemoryGuardMB(limitMB: Double?) -> Int {
+        guard let limitMB, limitMB >= 24 else { return iPhoneMemoryGuardMB }
+        return Int(limitMB.rounded(.down)) - guardHeadroomMB
+    }
     /// One held packet: xquic's packet record (608 bytes) and its 1.4 KB
     /// buffer, as malloc rounds them up.
     static let bytesPerHeldPacket = 2200

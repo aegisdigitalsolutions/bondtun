@@ -318,7 +318,7 @@ enum ProfileKeys {
                    note: "Seconds without hearing from your server before the connection counts as dead and reconnects. Left out: the engine's own 120. Lower finds a dead server or dead lines sooner; the phone then sends a tiny keepalive every 15 s so a quiet connection isn't taken for dead. 20 to 120."),
         ProfileKey(section: "Engine", name: "memory-guard", kind: .int(16...48, zero: true),
                    defaultValue: String(EngineTuning.iPhoneMemoryGuardMB),
-                   note: "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off."),
+                   note: "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it. Left out: 6 MB under the limit iOS gives the tunnel (50 MB, so 44, unless the tunnel has more). 0: off."),
 
         // MARK: BBR2 — how this phone sends (uploads) when congestion is bbr2.
         // No presets: a number left out keeps the protocol's own (protocolValue).

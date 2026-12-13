@@ -136,6 +136,8 @@ struct BondtunExtras: Codable, Equatable {
     var memoryMB: Double?
     var memoryPeakMB: Double?
     var guardPauses: Int?
+    /// The most memory iOS lets the tunnel use (MB), measured at start.
+    var memoryLimitMB: Double?
     /// The upload budget (limit / follow-%) and what the server confirmed lately, Mbit/s; nil while off.
     var uploadBudgetMbps: Double?
     var uploadConfirmedMbps: Double?

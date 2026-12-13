@@ -216,7 +216,9 @@ private struct LiveFooter: View {
         if let note = x?.resolveNote { parts.append(note) }
         if let mb = x?.memoryMB {
             let peak = x?.memoryPeakMB ?? mb
-            parts.append(String(format: peak >= mb + 1 ? "memory %.0f MB (peak %.0f)" : "memory %.0f MB", mb, peak))
+            var text = String(format: peak >= mb + 1 ? "memory %.0f MB (peak %.0f)" : "memory %.0f MB", mb, peak)
+            if let limit = x?.memoryLimitMB { text += String(format: " of %.0f", limit) }
+            parts.append(text)
         }
         if let n = x?.guardPauses, n > 0 { parts.append("guard waits \(n)") }
         if let b = x?.uploadBudgetMbps {
