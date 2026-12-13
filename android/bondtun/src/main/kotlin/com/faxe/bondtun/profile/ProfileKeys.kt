@@ -11,8 +11,12 @@ enum class Platform { BOTH, IPHONE, ANDROID }
 sealed class Kind {
     object Bool : Kind()
 
-    /** A whole number in [range]; [zero] also allows 0 (meaning automatic). */
-    data class Num(val range: IntRange, val zero: Boolean) : Kind()
+    /**
+     * A whole number. [range] (and 0 when [zero], meaning automatic) is the usual range, shown
+     * as a hint: any number is taken, except outside [limit] when the engine itself can't take
+     * it (the MTUs: 1280-9000, the smallest IPv6 allows to the engine's largest).
+     */
+    data class Num(val range: IntRange, val zero: Boolean, val limit: IntRange? = null) : Kind()
 
     data class Choice(val options: List<String>) : Kind()
 
@@ -34,10 +38,10 @@ sealed class Kind {
     /** A website name (www.example.com), not an IP address. */
     object Host : Kind()
 
-    /** A number with decimals in [range]. */
+    /** A number with decimals; [range] is the usual one, shown as a hint. */
     data class Dec(val range: ClosedFloatingPointRange<Double>) : Kind()
 
-    /** [count] comma-separated numbers with decimals, each in [range]. */
+    /** [count] comma-separated numbers with decimals ([range]: the usual one). */
     data class Decs(val count: Int, val range: ClosedFloatingPointRange<Double>) : Kind()
 }
 
@@ -72,14 +76,14 @@ data class ProfileKey(
         val v = raw.trim()
         return when (val k = kind) {
             Kind.Bool -> if (bool(v) == null) "$name takes true or false" else null
+            // any whole number: the usual range is only a hint (unusual()); only a real limit refuses
             is Kind.Num -> {
                 val n = v.toIntOrNull() ?: return "$name takes a whole number"
-                if (k.zero && n == 0) {
-                    null
-                } else if (n in k.range) {
+                val limit = k.limit
+                if (limit == null || n in limit || (k.zero && n == 0)) {
                     null
                 } else {
-                    "$name must be ${if (k.zero) "0 or " else ""}${k.range.first}-${k.range.last}"
+                    "$name must be ${if (k.zero) "0 or " else ""}${limit.first}-${limit.last}, all the engine takes"
                 }
             }
             is Kind.Choice ->
@@ -100,16 +104,45 @@ data class ProfileKey(
             }
             Kind.Names, Kind.Text -> null
             Kind.Host -> if (v.isEmpty() || isHostName(v)) null else "$name takes a website name like www.google.com"
-            is Kind.Dec -> {
-                val d = v.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return "$name takes a number"
-                if (d in k.range) null else "$name must be ${num(k.range.start)}-${num(k.range.endInclusive)}"
-            }
+            is Kind.Dec -> if (v.toDoubleOrNull()?.isFinite() == true) null else "$name takes a number"
             is Kind.Decs -> {
                 val items = split(v)
                 if (items.size != k.count) return "$name takes ${k.count} numbers, comma-separated"
-                items.firstOrNull { item -> item.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { it in k.range } != true }
-                    ?.let { "$name: $it must be ${num(k.range.start)}-${num(k.range.endInclusive)}" }
+                items.firstOrNull { it.toDoubleOrNull()?.isFinite() != true }?.let { "$name: $it is not a number" }
             }
+        }
+    }
+
+    /**
+     * A heads-up when a number is outside the usual range: it is still saved and sent. null when
+     * it's usual, or not a number ([problem] covers that).
+     */
+    fun unusual(raw: String): String? {
+        val v = raw.trim()
+        val (odd, usual) = when (val k = kind) {
+            is Kind.Num -> {
+                val n = v.toIntOrNull() ?: return null
+                if ((k.zero && n == 0) || n in k.range) return null
+                n.toString() to "${if (k.zero) "0 or " else ""}${k.range.first}-${k.range.last}"
+            }
+            is Kind.Dec -> {
+                val d = v.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+                if (d in k.range) return null
+                num(d) to "${num(k.range.start)}-${num(k.range.endInclusive)}"
+            }
+            is Kind.Decs -> {
+                val out = split(v).mapNotNull { it.toDoubleOrNull() }.filter { it.isFinite() && it !in k.range }
+                if (out.isEmpty()) return null
+                out.joinToString(", ") { num(it) } to "${num(k.range.start)}-${num(k.range.endInclusive)}"
+            }
+            else -> return null
+        }
+        // [BBR2] / [BBR]: these ranges are built into the engine (tools/engine/cc_knobs.tsv), which
+        // refuses a number outside them and keeps the protocol's; say so rather than pretend
+        return if (section == "BBR2" || section == "BBR") {
+            "$odd is outside the $usual the engine takes, so it keeps the protocol's value (the log says refused)."
+        } else {
+            "$odd is outside the usual $usual. Using it anyway."
         }
     }
 
@@ -239,6 +272,9 @@ object ProfileKeys {
     private val P = Platform.IPHONE
     private val A = Platform.ANDROID
 
+    /** What the engine takes for a packet size (MQVPN_MTU_MIN / MAX; the engine kit refuses to start outside it). */
+    private val MTU = 1280..9000
+
     val all: List<ProfileKey> = listOf(
         // General
         ProfileKey("General", "location", Kind.Text, null,
@@ -349,11 +385,11 @@ object ProfileKeys {
             advanced = true),
         ProfileKey("Engine", "multipath", Kind.Bool, "true",
             "Use several lines at once. Off: one line at a time."),
-        ProfileKey("Engine", "path-mtu", Kind.Num(1280..1500, zero = true), "0",
+        ProfileKey("Engine", "path-mtu", Kind.Num(1280..1500, zero = true, limit = MTU), "0",
             "Largest packet the lines carry. 0: the engine's default (1400). Try 1350 when a line is already inside another VPN."),
         ProfileKey("Engine", "pmtud", Kind.Bool, "false",
             "Find the largest packet each line carries by itself (your server must allow it too)."),
-        ProfileKey("Engine", "tun-mtu", Kind.Num(1280..9000, zero = true), null,
+        ProfileKey("Engine", "tun-mtu", Kind.Num(1280..9000, zero = true, limit = MTU), null,
             "Largest packet apps may send into the tunnel. 0: automatic.", advanced = true),
         ProfileKey("Engine", "upload-queue", Kind.Num(8..1024, zero = false), "32",
             "Packets that may wait in the one shared line before each connection takes turns. Lower: calls and games skip ahead of uploads sooner. Higher: a little more top speed on fast lines."),

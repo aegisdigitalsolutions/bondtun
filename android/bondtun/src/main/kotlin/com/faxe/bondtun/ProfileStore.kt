@@ -142,7 +142,7 @@ val ProfileValues.deviceName: String get() = string(K.deviceName).ifEmpty { "And
 
 val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi)
 /** Seconds reconnecting before traffic goes direct; 0: never. */
-val ProfileValues.goDirectAfterSec: Int get() = int(K.goDirectAfter)?.takeIf { it in 5..600 } ?: 0
+val ProfileValues.goDirectAfterSec: Int get() = int(K.goDirectAfter)?.coerceAtLeast(0) ?: 0
 val ProfileValues.bothSims: Boolean get() = bool(K.bothSims)
 val ProfileValues.keepScreenOn: Boolean get() = bool(K.keepScreenOn)
 val ProfileValues.pauseOnCalls: Boolean get() = bool(K.pauseOnCalls)

@@ -204,7 +204,7 @@ class ProfileTest {
         assertEquals("wlb-udp-pin", v.string(K.scheduler))
         assertFalse(v.bool(K.reorder))
         val errors = p.diagnostics.filter { it.isError }.map { it.line to it.message }
-        assertEquals(2 to "path-mtu must be 0 or 1280-1500. Using the default instead.", errors[0])
+        assertEquals(2 to "path-mtu must be 0 or 1280-9000, all the engine takes. Using the default instead.", errors[0])
         assertEquals(3, errors[1].first)
         assertEquals(5 to "Expected  setting = value", errors[2])
         assertEquals(10 to "DST-PORT rules take BOOST", errors[3])
@@ -254,7 +254,7 @@ class ProfileTest {
         assertEquals(4000, engine("faxe-mtu = 4000").faxeMtu)
         assertEquals(2, engine("tcp-lane-mode = raw").tcpLaneMode) // raw means no lane: auto instead
         assertEquals(0, engine("tcp-lane-mode = stream").tcpLaneMode)
-        assertEquals(9000, engine("faxe-mtu = 20000").faxeMtu) // out of range: the default
+        assertEquals(20000, engine("faxe-mtu = 20000").faxeMtu) // unusual, used anyway (the engine keeps it under its largest)
     }
 
     @Test
@@ -281,8 +281,11 @@ class ProfileTest {
         assertEquals("35", ProfileKeys.byId.getValue(K.holdLimit).defaultValue) // about the engine's own 16384
         assertEquals(16681, engine("").holdPackets) // 35 MB at 2200 bytes a held packet
         assertEquals(3813, engine("hold-limit = 8").holdPackets)
-        assertEquals(16681, engine("hold-limit = 1").holdPackets) // out of range: the default
-        assertEquals(listOf(2), ProfileCodec.parse("[Engine]\nhold-limit = 1\n").diagnostics.filter { it.isError }.map { it.line })
+        assertEquals(476, engine("hold-limit = 1").holdPackets) // unusual, used anyway
+        assertEquals(Int.MAX_VALUE, engine("hold-limit = 2147483647").holdPackets) // as much as the number holds
+        val d = ProfileCodec.parse("[Engine]\nhold-limit = 1\n").diagnostics
+        assertEquals(emptyList<Int>(), d.filter { it.isError }.map { it.line })
+        assertEquals(listOf(2 to "hold-limit: 1 is outside the usual 2-64. Using it anyway."), d.filter { !it.isError }.map { it.line to it.message })
     }
 
     @Test
@@ -291,8 +294,11 @@ class ProfileTest {
         assertNull(ProfileKeys.byId.getValue(K.deadAfter).defaultValue) // the engine's own (120 s)
         assertEquals(0, engine("").deadAfterMs)
         assertEquals(20_000, engine("dead-after = 20").deadAfterMs)
-        assertEquals(0, engine("dead-after = 5").deadAfterMs) // under 20 (keepalives every 15 s): the engine's own
-        assertEquals(listOf(2), ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics.filter { it.isError }.map { it.line })
+        assertEquals(5_000, engine("dead-after = 5").deadAfterMs) // under 20 (keepalives every 15 s): unusual, used anyway
+        assertEquals(Int.MAX_VALUE, engine("dead-after = 99999999").deadAfterMs) // ms past what an Int holds: the most it holds
+        assertEquals(0, engine("dead-after = -3").deadAfterMs) // nothing to wait: the engine's own
+        val d = ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics
+        assertEquals(listOf(false to 2), d.map { it.isError to it.line })
     }
 
     @Test
@@ -300,8 +306,9 @@ class ProfileTest {
         assertEquals("0", ProfileKeys.byId.getValue(K.goDirectAfter).defaultValue)
         assertEquals(0, ProfileValues.of("").goDirectAfterSec)
         assertEquals(30, ProfileValues.of("[General]\ngo-direct-after = 30\n").goDirectAfterSec)
-        assertEquals(0, ProfileValues.of("[General]\ngo-direct-after = 2\n").goDirectAfterSec) // under 5: off
-        assertEquals(listOf(2), ProfileCodec.parse("[General]\ngo-direct-after = 2\n").diagnostics.filter { it.isError }.map { it.line })
+        assertEquals(2, ProfileValues.of("[General]\ngo-direct-after = 2\n").goDirectAfterSec) // under 5: unusual, used anyway
+        assertEquals(0, ProfileValues.of("[General]\ngo-direct-after = -2\n").goDirectAfterSec) // below 0: off
+        assertEquals(listOf(false to 2), ProfileCodec.parse("[General]\ngo-direct-after = 2\n").diagnostics.map { it.isError to it.line })
     }
 
     @Test
@@ -329,7 +336,9 @@ class ProfileTest {
         assertEquals(mapOf("bbr2.cwnd-gain" to 3.0), undone.ccValues)
         assertEquals(0, undone.followPercent)
         assertEquals(20_000_000L, undone.uploadLimitBps)
-        assertNull(EngineSettings.live(base, mapOf("bbr2.loss-threshold" to "500")).ccValues["bbr2.loss-threshold"])
+        // sent as tried: the engine refuses a BBR number outside its own range, and the log says so
+        assertEquals(500.0, EngineSettings.live(base, mapOf("bbr2.loss-threshold" to "500")).ccValues.getValue("bbr2.loss-threshold"), 0.0)
+        assertNull(EngineSettings.live(base, mapOf("bbr2.loss-threshold" to "lots")).ccValues["bbr2.loss-threshold"])
     }
 
     @Test
@@ -355,8 +364,15 @@ class ProfileTest {
         assertEquals(20_000_000L, set.followStartBps)
         assertEquals(32 * 1024, set.uploadBurstBytes)
         assertEquals(0L, e("upload-limit-mbps = 0").uploadLimitBps)
-        val bad = ProfileCodec.parse("[Engine]\nupload-limit-mbps = -1\nfollow-percent = 2000\nfollow-window-ms = 50\n")
-        assertEquals(listOf(2, 3, 4), bad.diagnostics.filter { it.isError }.map { it.line })
+        val odd = "[Engine]\nupload-limit-mbps = -1\nfollow-percent = 2000\nfollow-window-ms = 50\n"
+        assertEquals(listOf(false to 2, false to 3, false to 4), ProfileCodec.parse(odd).diagnostics.map { it.isError to it.line })
+        val used = e(odd.removePrefix("[Engine]\n"))
+        assertEquals(0L, used.uploadLimitBps) // below 0: no limit
+        assertEquals(2000, used.followPercent)
+        assertEquals(50, used.followWindowMs)
+        assertEquals(80_000_000_000_000L, e("upload-limit-mbps = 80000000").uploadLimitBps) // far past the usual, no overflow
+        assertEquals(Int.MAX_VALUE, e("upload-burst-kb = 9999999").uploadBurstBytes)
+        assertEquals(ProfileCodec.parse("[Engine]\nupload-limit-mbps = fast\n").diagnostics.map { it.isError }, listOf(true))
     }
 
     @Test
@@ -403,13 +419,19 @@ class ProfileTest {
         assertEquals(0.0, set.getValue("bbr2.extra-ack-in-startup"), 0.0)
         assertEquals(3.0, set.getValue("bbr.cwnd-gain"), 0.0)
         assertEquals(11, set.size)
-        assertEquals(emptyMap<String, Double>(), cc("[BBR2]\nloss-threshold = 200\n")) // out of range: not sent
+        // sent anyway: the engine (cc_knobs.tsv) refuses it and keeps the protocol's, and the log says so
+        assertEquals(mapOf("bbr2.loss-threshold" to 200.0), cc("[BBR2]\nloss-threshold = 200\n"))
     }
 
     @Test
     fun bbrNumbersAreChecked() {
         val p = ProfileCodec.parse("[BBR2]\nloss-threshold = 200\npacing-gains = 1, 2\nstartup-gain = fast\n")
-        assertEquals(listOf(2, 3, 4), p.diagnostics.filter { it.isError }.map { it.line })
+        assertEquals(listOf(3, 4), p.diagnostics.filter { it.isError }.map { it.line })
+        // outside the engine's own range: kept, with a plain word that the engine won't take it
+        assertEquals(
+            listOf(2 to "loss-threshold: 200 is outside the 0-100 the engine takes, so it keeps the protocol's value (the log says refused)."),
+            p.diagnostics.filter { !it.isError }.map { it.line to it.message },
+        )
         assertNull(ProfileKey("BBR2", "x", Kind.Dec(0.1..10.0), null, "").problem("2.885"))
     }
 
@@ -431,8 +453,9 @@ class ProfileTest {
 
     @Test
     fun modeAndSizeAreChecked() {
-        val p = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\n")
-        assertEquals(listOf(2, 3), p.diagnostics.filter { it.isError }.map { it.line })
+        val p = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\ntun-mtu = 1000\ntun-mtu = 9500\n")
+        // a small faxe-mtu is only unusual; a tun-mtu the engine can't take is refused
+        assertEquals(listOf(true to 2, false to 3, true to 4, true to 5), p.diagnostics.map { it.isError to it.line })
     }
 
     @Test
@@ -514,8 +537,10 @@ class ProfileTest {
         assertEquals(19, engine("[Engine]\nthread-priority = 19\n").threadPriority)
         assertNull(key.problem("-20"))
         assertNull(key.problem("0"))
-        assertTrue(key.problem("-21") != null && key.problem("20") != null && key.problem("high") != null)
-        assertNull(engine("[Engine]\nthread-priority = -40\n").threadPriority) // refused: left alone
+        assertTrue(key.problem("high") != null)
+        assertNull(key.problem("-21")) // unusual: Linux keeps it in -20 to 19, and the log says what it got
+        assertEquals("-40 is outside the usual -20-19. Using it anyway.", key.unusual("-40"))
+        assertEquals(-40, engine("[Engine]\nthread-priority = -40\n").threadPriority)
     }
 
     @Test

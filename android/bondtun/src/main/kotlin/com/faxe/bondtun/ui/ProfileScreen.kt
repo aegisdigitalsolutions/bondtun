@@ -420,7 +420,11 @@ private fun TestRow(key: ProfileKey, v: ProfileValues, tried: String?, connected
                 TextButton(onClick = { TestMode.tryLive(key.id, null) }) { Text("Reset") }
             }
         }
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Bad) }
+        val unusual = tried?.let { key.unusual(it) }
+        when {
+            error != null -> Text(error!!, style = MaterialTheme.typography.bodySmall, color = Bad)
+            unusual != null -> Text(unusual, style = MaterialTheme.typography.bodySmall, color = Warn)
+        }
     }
 }
 
@@ -564,7 +568,12 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
                 )
             }
         }
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Bad) }
+        // set to a number outside the usual range: said, never refused
+        val unusual = written?.let { key.unusual(it) }
+        when {
+            error != null -> Text(error!!, style = MaterialTheme.typography.bodySmall, color = Bad)
+            unusual != null -> Text(unusual, style = MaterialTheme.typography.bodySmall, color = Warn)
+        }
     }
 
     if (choosing && choices != null) {
@@ -597,7 +606,7 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
 }
 
 private fun placeholder(key: ProfileKey): String = key.protocolValue ?: when (val k = key.kind) {
-    is Kind.Num -> if (k.zero) "0 or ${k.range.first}-${k.range.last}" else "${k.range.first}-${k.range.last}"
+    is Kind.Num -> (if (k.zero) "usually 0 or " else "usually ") + "${k.range.first}-${k.range.last}"
     Kind.Ips -> "1.1.1.1, 8.8.8.8"
     Kind.Ports -> "443"
     Kind.Names -> if (key.id == K.skipApps) "com.example.bank" else "Home, Office"
