@@ -259,6 +259,8 @@ private struct KeyRow: View {
     @State private var error: String?
 
     private var shown: String { store.config.values[key.id] ?? key.defaultValue ?? "" }
+    /// Set to a number outside the usual range: said, never refused.
+    private var unusual: String? { store.config.values[key.id].flatMap(key.unusual) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -266,6 +268,8 @@ private struct KeyRow: View {
             Hint(key.note)
             if let error {
                 Text(error).font(.footnote).foregroundColor(.btBad)
+            } else if let unusual {
+                Text(unusual).font(.footnote).foregroundColor(.btWarn)
             }
         }
         .padding(.vertical, 2)
@@ -335,7 +339,7 @@ private struct KeyRow: View {
     private var placeholder: String {
         if let p = key.protocolValue { return p }
         switch key.kind {
-        case .int(let r, let zero): return zero ? "0 or \(r.lowerBound)-\(r.upperBound)" : "\(r.lowerBound)-\(r.upperBound)"
+        case .int(let r, let zero): return (zero ? "usually 0 or " : "usually ") + "\(r.lowerBound)-\(r.upperBound)"
         case .ips: return "1.1.1.1, 8.8.8.8"
         case .ports: return "443"
         case .names: return "Home, Office"

@@ -166,9 +166,9 @@ jobs:
           if want.endswith('.tunnel'):
               if ent.get(mem):
                   out[mem] = True
-                  print(want, '-> increased-memory-limit ON (the Home screen shows what iOS actually allows)')
+                  print('::notice::Tunnel signed WITH increased-memory-limit (Home shows what iOS actually allows)')
               else:
-                  print(want, '-> no Increased Memory Limit on this App ID: the tunnel keeps 50 MB')
+                  print('::warning::Tunnel profile has no Increased Memory Limit: the tunnel keeps 50 MB')
           plistlib.dump(out, open(sys.argv[2], 'wb'))
           print(want, '->', prof['Name'], '| keychain group', out['keychain-access-groups'][0])
           PYEOF

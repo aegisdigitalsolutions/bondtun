@@ -78,7 +78,7 @@ check(h.managed?.url.absoluteString == "https://example.com/p.conf" && h.managed
 check(h.config.list(K.dnsServer) == ["9.9.9.9", "1.1.1.1"], "dns list")
 check(h.config.string(K.copyToEveryLine) == "5060, 3478", "inline note stripped")
 check(h.config.int(K.pathMTU) == 1350, "path-mtu")
-check(!h.config.isSet(K.uploadQueue) && h.config.int(K.uploadQueue) == 32, "bad upload-queue falls back")
+check(h.config.int(K.uploadQueue) == 4, "an unusual upload-queue is kept as typed")
 check(!h.config.isSet(K.killSwitch), "bad bool rejected")
 check(h.config.string(K.teamKey) == "abc def", "text with spaces")
 check(h.config.rules.count == 4, "rules incl. switched-off one: \(h.config.rules.count)")
@@ -92,11 +92,11 @@ check(h.config.exits.first?.key == "a+b/c=", "key decoded with + kept: \(h.confi
 let errors = h.diagnostics.filter { $0.isError }.map { $0.line }
 let warnings = h.diagnostics.filter { !$0.isError }.map { $0.line }
 check(errors.contains(7), "kill-switch = maybe is an error (line 7): \(errors)")
-check(errors.contains(11), "upload-queue = 4 is an error (line 11)")
+check(!errors.contains(11) && warnings.contains(11), "upload-queue = 4 is unusual, not refused (line 11)")
 check(errors.contains(21) && errors.contains(22), "bad rules are errors (21, 22): \(errors)")
 check(warnings.contains(6), "unknown key warns (line 6): \(warnings)")
 check(warnings.contains(26), "unknown section warns (line 26): \(warnings)")
-check(h.diagnostics.filter { $0.isError }.count == 4, "exactly 4 errors: \(h.diagnostics)")
+check(h.diagnostics.filter { $0.isError }.count == 3, "exactly 3 errors: \(h.diagnostics)")
 
 // 4. Same text, same ids (lists keep their rows across reloads).
 let h2 = ProfileCodec.parse(hand)
@@ -263,24 +263,26 @@ check(HybridSettings(providerConfiguration: bondTun)?.enabled == false, "TCP lan
 // out, the engine's own (120 s); 20 to 120 (keepalives go every 15 s).
 check(EngineTuning(providerConfiguration: bondTun).deadAfterSec == nil, "dead-after left out: the engine's own")
 check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 20")).deadAfterSec == 20, "dead-after = 20")
-check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 5")).deadAfterSec == nil,
-      "dead-after under 20 (keepalives every 15 s): the engine's own")
-check(ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics.contains { $0.isError },
-      "dead-after = 5 is flagged in the profile")
+check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 5")).deadAfterSec == 5,
+      "dead-after = 5 is used as typed")
+let deadFive = ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics
+check(!deadFive.contains { $0.isError } && deadFive.contains { !$0.isError },
+      "dead-after = 5 is flagged as unusual, not refused: \(deadFive)")
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")
 check(EngineTuning(providerConfiguration: tunnelConfig("mode = faxe-tun\nfaxe-mtu = 3000")).faxeMTU == 3000,
       "faxe-mtu 3000")
-check(EngineTuning(providerConfiguration: tunnelConfig("mode = faxe-tun\nfaxe-mtu = 9000")).faxeMTU == 4064,
-      "faxe-mtu above 4064 uses 4064")
+check(EngineTuning(providerConfiguration: tunnelConfig("mode = faxe-tun\nfaxe-mtu = 9000")).faxeMTU == 9000,
+      "faxe-mtu 9000 is sent as typed (iOS decides)")
 check(HybridSettings(providerConfiguration: tunnelConfig("mode = faxe-tun\ntcp-lane-mode = raw"))?.tcpMode
       == HybridSettings.modeAuto, "raw becomes auto in Faxe Tun")
 let relayedFaxe = tunnelConfig("mode = faxe-tun", relayed: true)
 check(EngineTuning(providerConfiguration: relayedFaxe).faxeMTU == nil, "through your server: Bond Tun")
 check(HybridSettings(providerConfiguration: relayedFaxe)?.enabled == false, "through your server: no TCP lane")
 let badFaxe = ProfileCodec.parse("[Engine]\nmode = turbo\nfaxe-mtu = 100\n")
-check(badFaxe.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3], "mode and faxe-mtu checked: \(badFaxe.diagnostics)")
+check(badFaxe.diagnostics.filter { $0.isError }.map { $0.line } == [2], "mode checked: \(badFaxe.diagnostics)")
+check(badFaxe.diagnostics.filter { !$0.isError }.map { $0.line } == [3], "faxe-mtu 100 flagged, still used: \(badFaxe.diagnostics)")
 let keptFaxe = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
                                                          local: "[Engine]\nmode = faxe-tun\nfaxe-mtu = 3000\n")).config
 check(keptFaxe.string(K.mode) == "faxe-tun" && keptFaxe.string(K.faxeMTU) == "3000",
@@ -300,7 +302,11 @@ check(EngineTuning.heldPackets(megabytes: 16) == 7626, "16 MB holds 7626 packets
 let holdSet = EngineTuning(providerConfiguration: tunnelConfig("hold-limit = 8\nmemory-guard = 0"))
 check(holdSet.holdLimitMB == 8 && holdSet.memoryGuardMB == 0, "hold-limit 8, memory-guard off")
 let badHold = ProfileCodec.parse("[Engine]\nhold-limit = 1\nmemory-guard = 60\n")
-check(badHold.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3], "hold-limit and memory-guard checked: \(badHold.diagnostics)")
+check(badHold.diagnostics.filter { $0.isError }.isEmpty
+      && badHold.diagnostics.filter { !$0.isError }.map { $0.line } == [2, 3],
+      "hold-limit 1 and memory-guard 60 flagged, not refused: \(badHold.diagnostics)")
+let bigGuard = EngineTuning(providerConfiguration: tunnelConfig("hold-limit = 1\nmemory-guard = 60"))
+check(bigGuard.holdLimitMB == 1 && bigGuard.memoryGuardMB == 60, "unusual hold-limit and memory-guard used as typed")
 
 // The guard pauses reading only while memory is at the guard and climbing,
 // so held memory that iOS keeps (and reuses) never blocks reading for good.
@@ -354,7 +360,8 @@ check(ccSet["bbr2.loss-threshold"] == 10 && ccSet["bbr2.pacing-gain-1"] == 1.5 &
       && ccSet["bbr2.extra-ack-in-startup"] == 0 && ccSet["bbr.cwnd-gain"] == 3 && ccSet.count == 11,
       "set numbers reach the tunnel: \(ccSet)")
 let badCC = ProfileCodec.parse("[BBR2]\nloss-threshold = 200\npacing-gains = 1, 2\nstartup-gain = fast\n")
-check(badCC.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3, 4], "BBR2 numbers checked: \(badCC.diagnostics)")
+check(badCC.diagnostics.filter { $0.isError }.map { $0.line } == [3, 4], "BBR2: wrong count and words refused: \(badCC.diagnostics)")
+check(badCC.diagnostics.filter { !$0.isError }.map { $0.line } == [2], "loss-threshold 200 flagged, still sent: \(badCC.diagnostics)")
 check(ProfileKey(section: "BBR2", name: "x", kind: .decimal(0.1...10), defaultValue: nil, note: "").problem("2.885") == nil,
       "decimals accepted")
 let keptCC = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
@@ -377,7 +384,13 @@ check(limitsSet.uploadLimitBps == 18_000_000 && limitsSet.followPercent == 125 &
 check(EngineTuning(providerConfiguration: tunnelConfig("upload-limit-mbps = 0\nfollow-percent = 0")).uploadLimitBps == nil,
       "0: no upload limit")
 let badLimits = ProfileCodec.parse("[Engine]\nupload-limit-mbps = -1\nfollow-percent = 2000\nfollow-window-ms = 50\n")
-check(badLimits.diagnostics.filter { $0.isError }.map { $0.line } == [2, 3, 4], "limits checked: \(badLimits.diagnostics)")
+check(badLimits.diagnostics.filter { $0.isError }.isEmpty
+      && badLimits.diagnostics.filter { !$0.isError }.map { $0.line } == [2, 3, 4],
+      "unusual limits flagged, not refused: \(badLimits.diagnostics)")
+check(EngineTuning(providerConfiguration: tunnelConfig("upload-limit-mbps = -1")).uploadLimitBps == nil,
+      "a negative upload limit is no limit, not a crash")
+check(EngineTuning.times(Int.max, 1024) == Int.max && EngineTuning.rate(-5, times: 1_000_000) == 0
+      && EngineTuning.rate(Int.max, times: 1_000_000) == UInt64.max, "huge or negative numbers never crash the math")
 
 // Test mode: settings tried live on the running tunnel over the profile's own, not saved.
 let liveBase = ProfileCodec.parse("[Engine]\ncongestion = bbr2\nupload-limit-mbps = 20\n[BBR2]\ncwnd-gain = 3\n").config
@@ -387,8 +400,10 @@ check(tried.uploadLimitBps == 20_000_000 && tried.followPercent == 125, "limits:
 let undone = TestModeMessage.live(liveBase, trying: [:])
 check(undone.cc == ["bbr2.cwnd-gain": 3] && undone.followPercent == 0 && undone.uploadLimitBps == 20_000_000,
       "undo: the profile's own")
-check(TestModeMessage.live(liveBase, trying: ["bbr2.loss-threshold": "500"]).cc["bbr2.loss-threshold"] == nil,
-      "a value out of range is not tried")
+check(TestModeMessage.live(liveBase, trying: ["bbr2.loss-threshold": "500"]).cc["bbr2.loss-threshold"] == 500,
+      "a value outside the usual range is still tried")
+check(TestModeMessage.live(liveBase, trying: ["bbr2.loss-threshold": "lots"]).cc["bbr2.loss-threshold"] == nil,
+      "a word is not tried")
 check(TestModeMessage.decode(tried.encode()) == tried, "a test message goes to the tunnel and back")
 check(TestModeMessage.decode(SnapshotRequest.encode(cursor: (sinceSeq: 1, bootId: 2))) == nil
       && TestModeMessage.decode(Data()) == nil, "a snapshot request is not a test")

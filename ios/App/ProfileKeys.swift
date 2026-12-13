@@ -7,7 +7,8 @@ import Foundation
 struct ProfileKey: Identifiable {
     enum Kind {
         case bool
-        /// A whole number in `range`; `zero` also allows 0 (meaning automatic).
+        /// A whole number. `range` (and 0 when `zero`, meaning automatic) is
+        /// the usual range, shown as a hint: any number is taken.
         case int(ClosedRange<Int>, zero: Bool)
         case choice([String])
         /// Comma-separated IP addresses.
@@ -22,9 +23,9 @@ struct ProfileKey: Identifiable {
         case text
         /// A website name (www.example.com), not an IP address.
         case host
-        /// A number with decimals in the range.
+        /// A number with decimals; the range is the usual one, shown as a hint.
         case decimal(ClosedRange<Double>)
-        /// `count` comma-separated numbers with decimals, each in the range.
+        /// `count` comma-separated numbers with decimals (range: the usual one).
         case decimals(count: Int, ClosedRange<Double>)
     }
 
@@ -58,11 +59,9 @@ struct ProfileKey: Identifiable {
         switch kind {
         case .bool:
             return ProfileKey.bool(v) == nil ? "\(name) takes true or false" : nil
-        case .int(let range, let zero):
-            guard let n = Int(v) else { return "\(name) takes a whole number" }
-            if zero && n == 0 { return nil }
-            return range.contains(n) ? nil
-                : "\(name) must be \(zero ? "0 or " : "")\(range.lowerBound)-\(range.upperBound)"
+        case .int:
+            // Any whole number: the usual range is only a hint (unusual()).
+            return Int(v) == nil ? "\(name) takes a whole number" : nil
         case .choice(let options):
             return options.contains(v.lowercased()) ? nil
                 : "\(name) takes one of: \(options.joined(separator: ", "))"
@@ -90,17 +89,35 @@ struct ProfileKey: Identifiable {
             return nil
         case .host:
             return v.isEmpty || ProfileKey.isHostName(v) ? nil : "\(name) takes a website name like www.google.com"
-        case .decimal(let r):
+        case .decimal:
             guard let d = Double(v), d.isFinite else { return "\(name) takes a number" }
-            return r.contains(d) ? nil : "\(name) must be \(ProfileKey.num(r.lowerBound))-\(ProfileKey.num(r.upperBound))"
-        case .decimals(let count, let r):
+            return nil
+        case .decimals(let count, _):
             let items = ProfileKey.split(v)
             guard items.count == count else { return "\(name) takes \(count) numbers, comma-separated" }
             for item in items {
-                guard let d = Double(item), d.isFinite, r.contains(d) else {
-                    return "\(name): \(item) must be \(ProfileKey.num(r.lowerBound))-\(ProfileKey.num(r.upperBound))"
-                }
+                guard let d = Double(item), d.isFinite else { return "\(name): \(item) is not a number" }
             }
+            return nil
+        }
+    }
+
+    /// A heads-up when a number is outside the usual range: it is still used.
+    /// nil when it's usual, or not a number (problem() covers that).
+    func unusual(_ raw: String) -> String? {
+        let v = raw.trimmingCharacters(in: .whitespaces)
+        switch kind {
+        case .int(let r, let zero):
+            guard let n = Int(v), !(zero && n == 0), !r.contains(n) else { return nil }
+            return "\(n) is outside the usual \(zero ? "0 or " : "")\(r.lowerBound)-\(r.upperBound). Using it anyway."
+        case .decimal(let r):
+            guard let d = Double(v), d.isFinite, !r.contains(d) else { return nil }
+            return "\(ProfileKey.num(d)) is outside the usual \(ProfileKey.num(r.lowerBound))-\(ProfileKey.num(r.upperBound)). Using it anyway."
+        case .decimals(_, let r):
+            let odd = ProfileKey.split(v).compactMap(Double.init).filter { $0.isFinite && !r.contains($0) }
+            guard !odd.isEmpty else { return nil }
+            return "\(odd.map(ProfileKey.num).joined(separator: ", ")) outside the usual \(ProfileKey.num(r.lowerBound))-\(ProfileKey.num(r.upperBound)). Using it anyway."
+        default:
             return nil
         }
     }

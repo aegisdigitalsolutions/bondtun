@@ -58,7 +58,18 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// One held packet: xquic's packet record (608 bytes) and its 1.4 KB
     /// buffer, as malloc rounds them up.
     static let bytesPerHeldPacket = 2200
-    static func heldPackets(megabytes: Int) -> Int { megabytes * 1_048_576 / bytesPerHeldPacket }
+    static func heldPackets(megabytes: Int) -> Int { times(megabytes, 1_048_576) / bytesPerHeldPacket }
+    /// a × b, stopping at the largest (or smallest) Int instead of crashing,
+    /// so any number typed into a profile is safe to multiply.
+    static func times(_ a: Int, _ b: Int) -> Int {
+        let (r, over) = a.multipliedReportingOverflow(by: b)
+        return over ? ((a < 0) != (b < 0) ? .min : .max) : r
+    }
+    /// n × m for a byte or bit rate; a negative n counts as 0.
+    static func rate(_ n: Int, times m: UInt64) -> UInt64 {
+        let (r, over) = UInt64(clamping: n).multipliedReportingOverflow(by: m)
+        return over ? .max : r
+    }
     /// Upload cap in bits a second, every line together (engine-patches.sh section 6); nil = none.
     var uploadLimitBps: UInt64?
     /// Upload at this percent of what the server confirmed lately; nil = off.
@@ -91,8 +102,12 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     init() {}
 
     init(providerConfiguration d: [String: Any]?) {
-        func int(_ k: String, _ range: ClosedRange<Int>) -> Int? {
-            guard let n = d?[k] as? NSNumber, let v = ReorderSettings.exactInt(n), range.contains(v) else { return nil }
+        // Numbers you type go through as typed: the usual ranges are hints in
+        // the app, not limits. Only the enum-like ones (log, cc, reinjection)
+        // keep a range, since they come from a list, not typing.
+        func int(_ k: String, _ range: ClosedRange<Int>? = nil) -> Int? {
+            guard let n = d?[k] as? NSNumber, let v = ReorderSettings.exactInt(n) else { return nil }
+            if let range, !range.contains(v) { return nil }
             return v
         }
         func bool(_ k: String) -> Bool? {
@@ -100,36 +115,36 @@ struct EngineTuning: Equatable, ProviderConfigSection {
             return n.boolValue
         }
         ipv6 = bool(Key.ipv6) ?? false
-        reconnectInterval = int(Key.reconnect, 1...300) ?? 5
+        reconnectInterval = int(Key.reconnect) ?? 5
         logLevel = int(Key.log, 0...3)
         congestion = int(Key.cc, 0...3)
         serverScheduler = bool(Key.serverSched) ?? true
         bbr2FastConvergence = bool(Key.bbr2Fast)
         bbr2RttvarCompensation = bool(Key.bbr2Rttvar)
-        reorderMaxWaitMs = int(Key.reorderWait, 1...2000)
-        tcpLaneMaxFlows = int(Key.laneFlows, 1...64) ?? 64
-        tcpLaneIdleSec = int(Key.laneIdle, 10...3600) ?? 300
+        reorderMaxWaitMs = int(Key.reorderWait)
+        tcpLaneMaxFlows = int(Key.laneFlows) ?? 64
+        tcpLaneIdleSec = int(Key.laneIdle) ?? 300
         reinjection = int(Key.reinjection, 0...2)
         if let n = d?[Key.download] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value >= 0 {
-            downloadLimitBytesPerSec = min(n.uint64Value, 10_000_000_000)
+            downloadLimitBytesPerSec = n.uint64Value
         }
         multipath = bool(Key.multipath) ?? true
-        tunMTU = int(Key.tunMTU, 0...9000)
-        uploadQueuePackets = int(Key.uploadQueue, 8...1024)
-        fairQueueBytes = int(Key.fairQueue, 16 * 1024...4 * 1024 * 1024)
-        faxeMTU = int(Key.faxeMTU, 1280...9000)
-        holdLimitMB = int(Key.holdLimit, 2...64)
-        deadAfterSec = int(Key.deadAfter, 20...120)
-        memoryGuardMB = int(Key.memoryGuard, 0...48).flatMap { $0 == 0 || $0 >= 16 ? $0 : nil }
+        tunMTU = int(Key.tunMTU)
+        uploadQueuePackets = int(Key.uploadQueue)
+        fairQueueBytes = int(Key.fairQueue)
+        faxeMTU = int(Key.faxeMTU)
+        holdLimitMB = int(Key.holdLimit)
+        deadAfterSec = int(Key.deadAfter)
+        memoryGuardMB = int(Key.memoryGuard)
         if let n = d?[Key.uploadLimit] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value > 0 {
-            uploadLimitBps = min(n.uint64Value, 80_000_000_000)
+            uploadLimitBps = n.uint64Value
         }
-        followPercent = int(Key.followPercent, 1...1000)
-        followWindowMs = int(Key.followWindow, 100...10000) ?? 1000
+        followPercent = int(Key.followPercent)
+        followWindowMs = int(Key.followWindow) ?? 1000
         if let n = d?[Key.followStart] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value > 0 {
-            followStartBps = min(n.uint64Value, 10_000_000_000)
+            followStartBps = n.uint64Value
         }
-        uploadBurstBytes = int(Key.uploadBurst, 2048...(64 << 20)) ?? 64 * 1024
+        uploadBurstBytes = int(Key.uploadBurst) ?? 64 * 1024
         if let cc = d?[Key.ccNumbers] as? [String: NSNumber] {
             for (k, n) in cc where (k.hasPrefix("bbr2.") || k.hasPrefix("bbr.")) && !ReorderSettings.isBool(n) {
                 let v = n.doubleValue
