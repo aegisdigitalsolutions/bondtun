@@ -3,6 +3,7 @@
 // the engine: the read loop's rearm and SnapshotCache both run there.
 import Foundation
 import os
+import Darwin
 
 final class MemoryBrake {
     private var rule: MemoryGuard
@@ -15,7 +16,13 @@ final class MemoryBrake {
     /// Freed memory handed back to iOS so far (MB).
     private(set) var releasedMB = 0.0
 
-    init(guardMB: Int) { rule = MemoryGuard(limitMB: Double(guardMB)) }
+    /// The limit iOS gives this tunnel (MB), measured at start; nil = unknown.
+    let iosLimitMB: Double?
+
+    init(guardMB: Int, iosLimitMB: Double? = nil) {
+        rule = MemoryGuard(limitMB: Double(guardMB))
+        self.iosLimitMB = iosLimitMB
+    }
 
     var guardMB: Double { rule.limitMB }
     var pauses: Int { rule.pauses }
@@ -56,7 +63,16 @@ final class MemoryBrake {
         return mb
     }
 
-    /// The tunnel's memory as iOS counts it against the 50 MB (phys_footprint).
+    /// The most memory iOS lets this tunnel use (MB): what it uses now plus
+    /// what is left before iOS ends it. Taken once at start. nil where iOS
+    /// sets no limit (os_proc_available_memory answers 0).
+    static func limitMB() -> Double? {
+        let left = os_proc_available_memory()
+        guard left > 0, let used = footprintMB() else { return nil }
+        return used + Double(left) / 1_048_576
+    }
+
+    /// The tunnel's memory as iOS counts it against its limit (phys_footprint).
     static func footprintMB() -> Double? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)

@@ -599,5 +599,11 @@ check(rebuiltLine.down == 0, "a count that went down reads 0")
 let stopOnce = OnceFlag()
 check(stopOnce.take() && !stopOnce.take() && !stopOnce.take(), "the stop finishes once")
 
+// The memory guard follows the limit iOS gives the tunnel.
+check(EngineTuning.defaultMemoryGuardMB(limitMB: nil) == 44, "limit unknown: the 44 MB guard")
+check(EngineTuning.defaultMemoryGuardMB(limitMB: 50.3) == 44, "50 MB limit: guard at 44")
+check(EngineTuning.defaultMemoryGuardMB(limitMB: 120) == 114, "a raised limit raises the guard")
+check(EngineTuning.defaultMemoryGuardMB(limitMB: 3) == 44, "a nonsense reading is ignored")
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

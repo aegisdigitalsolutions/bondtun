@@ -134,7 +134,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             : "Couldn't look up: " + unresolved.prefix(4).joined(separator: ", ")
         let directCount = direct.count
         let filter = blockFilter
-        memoryBrake = MemoryBrake(guardMB: tuning.memoryGuardMB ?? EngineTuning.iPhoneMemoryGuardMB)
+        // What iOS really allows this tunnel: 50 MB unless an entitlement
+        // (increased-memory-limit on the tunnel's App ID) raised it. The
+        // guard follows it unless the profile sets one.
+        let iosLimit = MemoryBrake.limitMB()
+        let guardMB = tuning.memoryGuardMB ?? EngineTuning.defaultMemoryGuardMB(limitMB: iosLimit)
+        let limitText = iosLimit.map { String(format: "%.0f MB", $0) } ?? "unknown"
+        log.notice("[bondtun] memory: iOS limit \(limitText, privacy: .public), guard \(guardMB, privacy: .public) MB")
+        memoryBrake = MemoryBrake(guardMB: guardMB, iosLimitMB: iosLimit)
         let brake = memoryBrake
         return try await withCheckedThrowingContinuation { cont in
             // (1) Terminal check + continuation registration, one critical

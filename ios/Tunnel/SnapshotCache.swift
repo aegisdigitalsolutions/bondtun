@@ -119,6 +119,7 @@ final class SnapshotCache {
             extras.memoryMB = memory.nowMB
             extras.memoryPeakMB = memory.peakMB
             extras.guardPauses = memory.pauses
+            extras.memoryLimitMB = memory.iosLimitMB
         }
         var budget: UInt64 = 0, confirmed: UInt64 = 0
         mqvpn_bondtun_upload_stats(&budget, &confirmed)

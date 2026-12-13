@@ -159,6 +159,16 @@ jobs:
           }
           if ent.get('beta-reports-active'):
               out['beta-reports-active'] = True
+          # More memory for the tunnel, only when its own App ID has the
+          # Increased Memory Limit capability (the main app's doesn't count:
+          # the 50 MB limit is the extension's). Without it, nothing changes.
+          mem = 'com.apple.developer.kernel.increased-memory-limit'
+          if want.endswith('.tunnel'):
+              if ent.get(mem):
+                  out[mem] = True
+                  print(want, '-> increased-memory-limit ON (the Home screen shows what iOS actually allows)')
+              else:
+                  print(want, '-> no Increased Memory Limit on this App ID: the tunnel keeps 50 MB')
           plistlib.dump(out, open(sys.argv[2], 'wb'))
           print(want, '->', prof['Name'], '| keychain group', out['keychain-access-groups'][0])
           PYEOF
