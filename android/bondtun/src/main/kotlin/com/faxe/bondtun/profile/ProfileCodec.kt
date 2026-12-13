@@ -148,6 +148,7 @@ object ProfileCodec {
                             fail(i, "$problem. Using the default instead.")
                             continue
                         }
+                        key.unusual(kv.second)?.let { warn(i, "${kv.first}: $it") }
                         if (!seen.add(id)) warn(i, "${kv.first} is set twice; this later one is used.")
                         values[id] = kv.second
                     }
@@ -435,7 +436,13 @@ data class EngineSettings(
         /** One held packet: xquic's packet record (608 bytes) and its 1.4 KB buffer, as malloc rounds them up. */
         const val BYTES_PER_HELD_PACKET = 2200
 
-        fun heldPackets(megabytes: Int): Int = (megabytes.toLong() * 1_048_576 / BYTES_PER_HELD_PACKET).toInt()
+        fun heldPackets(megabytes: Int): Int = clampInt(megabytes.toLong() * 1_048_576 / BYTES_PER_HELD_PACKET)
+
+        /** A Long as an Int, stopping at the largest (or smallest) Int, so any number typed is safe to scale. */
+        fun clampInt(v: Long): Int = v.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+
+        /** n × m for a byte or bit rate; a negative n counts as 0. An Int times these never overflows a Long. */
+        fun rate(n: Int, m: Long): Long = n.coerceAtLeast(0).toLong() * m
 
         /** Test mode: the profile's settings with the tried values over them; one the profile would refuse is left out. */
         fun live(profile: ProfileValues, tried: Map<String, String>): EngineSettings {
@@ -482,7 +489,7 @@ data class EngineSettings(
             // server the lane stays off and Faxe Tun runs as Bond Tun
             val faxe = p.string(K.mode).lowercase() == "faxe-tun" && !relayed
             val lane = (p.bool(K.tcpLane) || faxe) && !relayed
-            val limit = p.int(K.downloadLimit)?.let { it.toLong() * 125_000 }
+            val limit = p.int(K.downloadLimit)?.let { rate(it, 125_000) }
             val reorderPorts = p.list(K.reorderPorts).mapNotNull { it.toIntOrNull() }
             val wifi = p.string(K.wifi).lowercase()
             val cellular = p.string(K.cellular).lowercase()
@@ -508,36 +515,42 @@ data class EngineSettings(
                 // raw keeps TCP off the lane, which Faxe Tun can't do without: auto instead
                 tcpLaneMode = (mapOf("stream" to 0, "raw" to 1)[p.string(K.tcpLaneMode).lowercase()] ?: 2)
                     .let { if (faxe && it == 1) 2 else it },
-                tcpLaneMaxFlows = (p.int(K.tcpLaneMaxFlows) ?: 64).coerceIn(1, 64),
-                tcpLaneIdleSec = (p.int(K.tcpLaneIdle) ?: 300).coerceAtLeast(10),
+                // as typed (usually at most 64: the engine's lwIP pool is MEMP_NUM_TCP_PCB=128);
+                // 0 or less leaves the engine's own
+                tcpLaneMaxFlows = p.int(K.tcpLaneMaxFlows) ?: 64,
+                tcpLaneIdleSec = p.int(K.tcpLaneIdle) ?: 300,
                 reinjection = mapOf("off" to 0, "deadline" to 1, "idle" to 2)[p.string(K.reinjection).lowercase()] ?: -1,
                 recvRateLimit = if (lane) (limit ?: 125_000_000L) else (limit ?: -1L),
                 multipath = p.bool(K.multipath),
-                pathMtu = p.int(K.pathMTU)?.takeIf { it in 1280..1500 } ?: 0,
+                // the engine kit refuses to start outside 1280-9000 (MqvpnTunnel's require), which
+                // the profile check holds to as well; past it, the engine's default
+                pathMtu = p.int(K.pathMTU)?.takeIf { it in 1280..9000 } ?: 0,
                 pmtud = p.bool(K.pmtud),
                 tunMtu = p.int(K.tunMTU)?.takeIf { it in 1280..9000 } ?: 0,
                 bbr2FastConvergence = optBool(K.bbr2FastConvergence),
                 bbr2RttvarCompensation = optBool(K.bbr2RttvarCompensation),
                 uploadQueuePackets = p.int(K.uploadQueue) ?: 0,
-                uploadFairQueueBytes = (p.int(K.fairQueueKB) ?: 0) * 1024L,
+                uploadFairQueueBytes = rate(p.int(K.fairQueueKB) ?: 0, 1024),
                 wifi = wifi != "off",
                 wifiBackup = wifi == "backup",
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",
-                faxeMtu = if (faxe) p.int(K.faxeMTU)?.takeIf { it in 1280..9000 } ?: 9000 else 0,
+                // as typed; the engine keeps Faxe Tun under its own largest
+                faxeMtu = if (faxe) p.int(K.faxeMTU) ?: 9000 else 0,
                 holdPackets = heldPackets(
-                    p.int(K.holdLimit)?.takeIf { it in 2..64 }
-                        ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
+                    p.int(K.holdLimit) ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
                 ),
-                deadAfterMs = (p.int(K.deadAfter)?.takeIf { it in 20..120 } ?: 0) * 1000,
+                deadAfterMs = clampInt(rate(p.int(K.deadAfter) ?: 0, 1000)),
                 ccValues = ccValues(p),
-                uploadLimitBps = (p.int(K.uploadLimit)?.takeIf { it in 1..80000 } ?: 0).toLong() * 1_000_000,
-                followPercent = p.int(K.followPercent)?.takeIf { it in 1..1000 } ?: 0,
-                followWindowMs = p.int(K.followWindow)?.takeIf { it in 100..10000 } ?: 1000,
-                followStartBps = (p.int(K.followStart)?.takeIf { it in 1..10000 } ?: 10).toLong() * 1_000_000,
-                uploadBurstBytes = (p.int(K.uploadBurst)?.takeIf { it in 2..65536 } ?: 64) * 1024,
+                // as typed; 0 or less: off (the engine's own)
+                uploadLimitBps = rate(p.int(K.uploadLimit) ?: 0, 1_000_000),
+                followPercent = (p.int(K.followPercent) ?: 0).coerceAtLeast(0),
+                followWindowMs = p.int(K.followWindow) ?: 1000,
+                followStartBps = rate(p.int(K.followStart) ?: 10, 1_000_000),
+                uploadBurstBytes = clampInt(rate(p.int(K.uploadBurst) ?: 64, 1024)),
                 tunOnEngineThread = p.string(K.tunReader).lowercase() != "sdk",
-                threadPriority = p.int(K.threadPriority)?.takeIf { it in -20..19 },
+                // as typed: Linux keeps nice within -20 to 19, and the log says if Android refuses it
+                threadPriority = p.int(K.threadPriority),
             )
         }
     }
