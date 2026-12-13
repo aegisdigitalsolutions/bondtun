@@ -8,8 +8,3 @@ android/app/libs/*.aar
 /engine/
 __pycache__/
 *.pyc
-
-# signing keys never go in the repo
-*.jks
-*.keystore
-*.p12
