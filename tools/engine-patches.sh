@@ -784,4 +784,27 @@ patch("src/mqvpn_conn_settings.c",
       "     * shortest dead-after (20 s), so a quiet connection stays alive */\n"
       "    if (mqvpn_bondtun_dead_after_ms) out->ping_on = 1;\n",
       "dead-after: the idle timeout and keepalives")
+
+# 12. The server's BBR2 / BBR numbers, live (tools/engine/control_cc.c): two
+# control-API commands, bondtun_get_cc and bondtun_set_cc, so
+# tools/bondtun-tune.py can change a number while phones stay connected
+# instead of restarting the server. The control API listens on 127.0.0.1 only.
+CTRL = "src/platform/linux/control_socket.c"
+patch(CTRL,
+      ' *   {"cmd":"get_reorder_stats"}\n',
+      ' *   {"cmd":"get_reorder_stats"}\n'
+      ' *   {"cmd":"bondtun_get_cc","algo":"bbr2","name":"cwnd-gain"}   (Bondtun)\n'
+      ' *   {"cmd":"bondtun_set_cc","algo":"bbr2","name":"cwnd-gain","value":3}\n',
+      "live BBR numbers: listed in the control API's header")
+patch(CTRL,
+      "/* Commands take the whole socket context, not just the server handle: some\n",
+      open(f"{TOOLS}/engine/control_cc.c").read() + "\n"
+      "/* Commands take the whole socket context, not just the server handle: some\n",
+      "live BBR numbers: the commands")
+patch(CTRL,
+      '    {"get_reorder_stats", ctrl_cmd_get_reorder_stats},\n};\n',
+      '    {"get_reorder_stats", ctrl_cmd_get_reorder_stats},\n'
+      '    {"bondtun_get_cc", ctrl_cmd_bondtun_get_cc},\n'
+      '    {"bondtun_set_cc", ctrl_cmd_bondtun_set_cc},\n};\n',
+      "live BBR numbers: in the dispatch table")
 PY
