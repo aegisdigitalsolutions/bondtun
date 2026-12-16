@@ -193,6 +193,27 @@ def test_old_engine_is_still_analysed_never_changed():
     assert st["table"][f"iphone|{hour:02d}"]["0"][0] == 5
 
 
+def test_tunes_bbr_too():
+    p = os.path.join(TMP, "bbr.conf")
+    open(p, "w").write("[Multipath]\nCC = bbr\n[Control]\nListen = 127.0.0.1:9\n")
+    tn.SERVER_CONF = p
+    try:
+        assert tn.algo() == "bbr"
+        eng = FakeEngine({"cwnd-gain": 2.5, "min-cwnd": 4.0})
+        seen = []
+        real = tn.control
+        tn.control = lambda cmd, endpoint=None, timeout=3: (seen.append(cmd.get("algo")), real(cmd, eng.endpoint))[1]
+        assert tn.get_live() == {"cwnd-gain": 2.5, "min-cwnd": 4.0}
+        tn.set_live(tn.rung_values(3))
+        assert eng.values == {"cwnd-gain": 3.5, "min-cwnd": 16} and set(seen) == {"bbr"}
+        assert tn.conf_values(os.path.join(TMP, "none")) == {"cwnd-gain": 2.5, "min-cwnd": 4.0}
+        open(p, "w").write("[Multipath]\nCC = cubic\n")
+        assert tn.algo() is None
+    finally:
+        tn.control = real
+        tn.SERVER_CONF = "/nonexistent/server.conf"
+
+
 def test_conf_values():
     p = os.path.join(TMP, "bondtun.conf")
     open(p, "w").write("[BBR2]\n# cwnd-gain = 2\nmin-cwnd = 30\n[BBR]\ncwnd-gain = 9\n")
