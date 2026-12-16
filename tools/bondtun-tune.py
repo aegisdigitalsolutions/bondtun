@@ -370,6 +370,25 @@ def apply_rung(st, i, why, endpoint=None):
     say(f"set cwnd-gain {g}, min-cwnd {c} (was step {old}, now {i}): {why}")
 
 
+def conf_values(path=None):
+    """cwnd-gain and min-cwnd as the engine started: bondtun.conf [BBR2], or the engine's own."""
+    out = {"cwnd-gain": 2.0, "min-cwnd": 4.0}
+    try:
+        text = open(path or os.path.join(os.path.dirname(SERVER_CONF), "bondtun.conf")).read()
+    except OSError:
+        return out
+    section = None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            section = s.lower()
+            continue
+        m = re.match(r"(cwnd-gain|min-cwnd)\s*=\s*([\d.]+)\s*$", s)
+        if section == "[bbr2]" and m:
+            out[m.group(1)] = float(m.group(2))
+    return out
+
+
 def tune_step(st, records, t=None, endpoint=None, live=None):
     """One look. Returns what it decided, in words (also logged)."""
     t = t or now()
@@ -377,8 +396,12 @@ def tune_step(st, records, t=None, endpoint=None, live=None):
     if mode == "off" or t < st.get("paused_until", 0):
         return "paused"
     if live is None:
-        return "engine can't take live changes yet"
-    if st["start"] is None:
+        # An engine that can't change live still gets analysed: its numbers
+        # are bondtun.conf's, and nothing is changed until it can.
+        live = conf_values()
+        mode = "observe"
+        st["rung"] = nearest_rung(live)
+    elif st["start"] is None:
         st["start"] = dict(live)
         say(f"starting numbers: cwnd-gain {live['cwnd-gain']}, min-cwnd {live['min-cwnd']}")
     if st["rung"] is None:
@@ -697,7 +720,18 @@ def keep_current(st, live):
     if update_file("bondtun-watch.py", WATCH_BIN):
         sh("systemctl", "restart", "bondtun-watch")
         say("updated the recorder from GitHub")
-    # An engine without live changes: rebuild it once a day at most, when quiet.
+    if update_file("bondtun-tune.py", SELF_BIN):
+        say("updated myself from GitHub: restarting")
+        save_state(st)
+        sys.exit(0)  # systemd starts the new one
+
+
+def rebuild_engine_if_old(st, live):
+    """An engine without live changes: rebuilt at the first quiet moment
+    (looked at every 30 min), and tried again a day after a failure."""
+    if now() - st.get("rebuild_looked", 0) < 1800:
+        return
+    st["rebuild_looked"] = now()
     if live is None and active(UNIT) and now() - st.get("engine_rebuild_tried", 0) > 86400:
         try:
             r = control({"cmd": "bondtun_get_cc", "name": "cwnd-gain"})
@@ -712,10 +746,6 @@ def keep_current(st, live):
             say("engine rebuilt" if rc == 0 else f"engine rebuild failed, old engine kept: {out[-300:]}")
             if rc != 0:
                 needs_you(st, "engine-build", "the engine rebuild failed (the old engine is still running). Tell Claude.")
-    if update_file("bondtun-tune.py", SELF_BIN):
-        say("updated myself from GitHub: restarting")
-        save_state(st)
-        sys.exit(0)  # systemd starts the new one
 
 
 # ---------- the service ----------
@@ -751,6 +781,7 @@ def run():
                 say(f"{OBSERVE_DAYS} days recorded: from now on I change settings myself (and undo what doesn't help)")
             if server_cc() == "bbr2":
                 tune_step(st, recent(WINDOW * 2), live=live)
+            rebuild_engine_if_old(st, live)
             keep_current(st, live)
         except Exception as e:  # one bad look must not stop the service
             say(f"error (carrying on): {e!r}")
