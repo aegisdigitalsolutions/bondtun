@@ -4,7 +4,7 @@
 Runs beside bondtun-watch (the recorder) as one service and does three jobs:
 
 1. Tunes the server's sending (your downloads). It learns, per device and
-   per hour of the day, which BBR2 setting works best on that device's lines,
+   per hour of the day, which BBR setting (bbr2 or bbr, whichever server.conf runs) works best on that device's lines,
    from what the recorder saw: speed under load, the queue it built (delay
    over the line's best), and loss. It moves one step at a time along a
    ladder from calm (the engine's own: cwnd-gain 2, min-cwnd 4) to the
@@ -149,11 +149,20 @@ def server_cc(conf_path=None):
     return "bbr2"
 
 
+TUNABLE = ("bbr2", "bbr")   # the congestion controls whose numbers it can change
+
+
+def algo():
+    """The congestion control the server runs, if it is one this can tune."""
+    a = server_cc()
+    return a if a in TUNABLE else None
+
+
 def get_live(endpoint=None):
     """{knob: value} as the engine runs now, or None (old engine, no API)."""
     out = {}
     for k in KNOBS:
-        r = control({"cmd": "bondtun_get_cc", "algo": "bbr2", "name": k}, endpoint)
+        r = control({"cmd": "bondtun_get_cc", "algo": algo() or "bbr2", "name": k}, endpoint)
         if not r.get("ok"):
             return None
         out[k] = r["value"]
@@ -162,7 +171,7 @@ def get_live(endpoint=None):
 
 def set_live(values, endpoint=None):
     for k, v in values.items():
-        r = control({"cmd": "bondtun_set_cc", "algo": "bbr2", "name": k, "value": v}, endpoint)
+        r = control({"cmd": "bondtun_set_cc", "algo": algo() or "bbr2", "name": k, "value": v}, endpoint)
         if not r.get("ok"):
             raise OSError(f"engine refused {k} = {v}: {r.get('error')}")
 
@@ -372,7 +381,8 @@ def apply_rung(st, i, why, endpoint=None):
 
 def conf_values(path=None):
     """cwnd-gain and min-cwnd as the engine started: bondtun.conf [BBR2], or the engine's own."""
-    out = {"cwnd-gain": 2.0, "min-cwnd": 4.0}
+    a = algo() or "bbr2"
+    out = {"cwnd-gain": 2.0 if a == "bbr2" else 2.5, "min-cwnd": 4.0}
     try:
         text = open(path or os.path.join(os.path.dirname(SERVER_CONF), "bondtun.conf")).read()
     except OSError:
@@ -384,7 +394,7 @@ def conf_values(path=None):
             section = s.lower()
             continue
         m = re.match(r"(cwnd-gain|min-cwnd)\s*=\s*([\d.]+)\s*$", s)
-        if section == "[bbr2]" and m:
+        if section == f"[{a}]" and m:
             out[m.group(1)] = float(m.group(2))
     return out
 
@@ -776,10 +786,15 @@ def run():
                 st["rung"] = nearest_rung(st["start"])
                 say("tuning off: back to the starting numbers")
             if st["mode"] == "observe" and live is not None and recorded_days() >= OBSERVE_DAYS \
-                    and server_cc() == "bbr2" and not os.path.exists("/etc/mqvpn/tune-mode"):
+                    and algo() and not os.path.exists("/etc/mqvpn/tune-mode"):
                 st["mode"] = "apply"
                 say(f"{OBSERVE_DAYS} days recorded: from now on I change settings myself (and undo what doesn't help)")
-            if server_cc() == "bbr2":
+            if algo() and st.get("algo") != algo():
+                # What it learned was for another congestion control: start over.
+                if st.get("algo"):
+                    say(f"the server now runs {algo()} (was {st['algo']}): learning it from scratch")
+                st.update(algo=algo(), start=None, rung=None, table={}, pending=None)
+            if algo():
                 tune_step(st, recent(WINDOW * 2), live=live)
             rebuild_engine_if_old(st, live)
             keep_current(st, live)
@@ -806,8 +821,10 @@ def status():
               + (f"   (started from {st['start']['cwnd-gain']}, {st['start']['min-cwnd']})" if st["start"] else ""))
     else:
         print("now: the engine can't report its numbers yet (it rebuilds itself at a quiet moment)")
-    if server_cc() != "bbr2":
-        print(f"server.conf CC is {server_cc()}: tuning only works with bbr2, so it only watches")
+    if not algo():
+        print(f"server.conf CC is {server_cc()}: tuning works with bbr2 or bbr, so it only watches")
+    else:
+        print(f"tuning {algo()} (server.conf CC)")
     j = st.get("last_judgement")
     if j:
         print(f"last busy 5 min: {j['user']} {j['mbps']} Mbit/s, queue +{j['queue']} ms, loss {j['loss']}% "
