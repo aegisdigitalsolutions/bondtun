@@ -178,8 +178,25 @@ def test_off_and_pause():
     st = fresh()
     st["paused_until"] = time.time() + 100
     assert tn.tune_step(st, [], live={"cwnd-gain": 2.0, "min-cwnd": 4}) == "paused"
-    st = fresh()
-    assert tn.tune_step(st, [], live=None) == "engine can't take live changes yet"
+
+
+def test_old_engine_is_still_analysed_never_changed():
+    eng = FakeEngine()
+    st = fresh()              # even in apply mode
+    t = 3600 * 50
+    for k in range(5):
+        t += WIN
+        out = tn.tune_step(st, window(t, queue=600), t=t, endpoint=eng.endpoint, live=None)
+        assert out == "observed", out
+    assert eng.sets == [] and st["rung"] == 0   # bondtun.conf absent: the engine's own numbers
+    hour = datetime.fromtimestamp(t).hour
+    assert st["table"][f"iphone|{hour:02d}"]["0"][0] == 5
+
+
+def test_conf_values():
+    p = os.path.join(TMP, "bondtun.conf")
+    open(p, "w").write("[BBR2]\n# cwnd-gain = 2\nmin-cwnd = 30\n[BBR]\ncwnd-gain = 9\n")
+    assert tn.conf_values(p) == {"cwnd-gain": 2.0, "min-cwnd": 30.0}
 
 
 def test_control_comes_back_in_server_conf():
