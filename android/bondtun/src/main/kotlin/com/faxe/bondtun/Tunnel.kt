@@ -3,9 +3,15 @@ package com.faxe.bondtun
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.SystemClock
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.profile.ProfileValues
+import com.faxe.bondtun.profile.WifiCap
 import com.mqvpn.sdk.core.MqvpnManager
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.PathInfo
@@ -20,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.Inet4Address
 
 /** One line (lane) of the bond, as it is right now. */
 data class LaneLive(
@@ -85,6 +92,8 @@ object Tunnel {
         manager = MqvpnManager(app)
         scope.launch { sample() }
         scope.launch { ConfigStore.config.collect { applyIfRunning() } }
+        watchCappedWifi()
+        scope.launch { WifiCap.look.collect { applyIfRunning() } }
         scope.launch {
             var lending: String? = null
             ProfileStore.profile.collect { p ->
@@ -95,6 +104,34 @@ object Tunnel {
                 lending = now
             }
         }
+    }
+
+    /**
+     * wifi = auto: watch the Wi-Fi's router address and LAN name; on a capped
+     * one (capped-gateways, or an AT&T router's attlocal.net) the Wi-Fi is a
+     * lane only, and a running tunnel reconnects without its Wi-Fi line.
+     */
+    private fun watchCappedWifi() {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
+                val gws = lp.routes.filter { it.isDefaultRoute }.mapNotNull { it.gateway }
+                    .filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }
+                val capped = WifiCap.matches(gws, lp.domains, ProfileStore.values.cappedGateways)
+                val look = WifiCap.Look(capped, gws.firstOrNull())
+                if (WifiCap.update(look)) {
+                    EventLog.add("Wi-Fi router ${look.gateway ?: "-"}${lp.domains?.let { " ($it)" } ?: ""}: " +
+                        if (capped) "capped, a lane only with wifi = auto" else "a line")
+                }
+            }
+
+            override fun onLost(network: Network) {
+                WifiCap.update(WifiCap.Look())
+            }
+        }
+        cm.registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), cb,
+        )
     }
 
     private fun lendingKey(p: ProfileValues): String =
@@ -216,7 +253,9 @@ object Tunnel {
         ConfigStore.json.encodeToString(
             AppConfig.serializer(),
             AppConfig(on = true, exits = listOfNotNull(c.currentExit?.copy(name = "", flag = ""))),
-        ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts
+        ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts +
+            // wifi = auto: joining or leaving a capped Wi-Fi changes the lines
+            "|lane=" + p.wifiLane
 
     private var applyJob: Job? = null
 

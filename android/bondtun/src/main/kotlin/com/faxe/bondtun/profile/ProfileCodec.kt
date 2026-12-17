@@ -473,7 +473,7 @@ data class EngineSettings(
         private const val MAX_COPY_PORTS = 16
 
         /** [relayed]: a country location reached through your server (the TCP lane stays off there). */
-        fun from(p: ProfileValues, relayed: Boolean): EngineSettings {
+        fun from(p: ProfileValues, relayed: Boolean, cappedWifi: Boolean = false): EngineSettings {
             // copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost
             val copy = p.string(K.copyToEveryLine).lowercase()
             val allUdp = copy == "all-udp"
@@ -531,7 +531,7 @@ data class EngineSettings(
                 bbr2RttvarCompensation = optBool(K.bbr2RttvarCompensation),
                 uploadQueuePackets = p.int(K.uploadQueue) ?: 0,
                 uploadFairQueueBytes = rate(p.int(K.fairQueueKB) ?: 0, 1024),
-                wifi = wifi != "off",
+                wifi = wifi != "off" && wifi != "lane" && !(wifi == "auto" && cappedWifi),
                 wifiBackup = wifi == "backup",
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",

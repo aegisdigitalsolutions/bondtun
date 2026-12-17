@@ -70,8 +70,12 @@ final class RelayManager {
     private var lenderFD: Int32 = -1
     private var lenderCellIndex: Int32 = 0
 
-    init(engine: MqvpnEngine, config: BondtunTunnelConfig, borrowedAsBackup: Bool) {
+    /// wifi = auto: while on a capped Wi-Fi, borrow cellular only.
+    private let cappedWifi: CappedWifi?
+
+    init(engine: MqvpnEngine, config: BondtunTunnelConfig, borrowedAsBackup: Bool, cappedWifi: CappedWifi? = nil) {
         self.engine = engine
+        self.cappedWifi = config.wifiAuto ? cappedWifi : nil
         self.config = config
         self.token = config.relayToken
         self.backup = borrowedAsBackup || config.borrowedAsBackup
@@ -116,6 +120,10 @@ final class RelayManager {
             if config.shareCellular { refreshLending() }
         }
         guard config.borrowLines, engine.canAddPaths else { return }
+        // joined a capped Wi-Fi (wifi = auto): a lender's Wi-Fi uplink is that same cap
+        if cappedWifi?.isCapped == true {
+            for key in slots.keys where key.uplink == UInt8(BT_UPLINK_WIFI) { dropSlot(key, why: "capped Wi-Fi, cellular only") }
+        }
         // probe: every 2 s for the first 20 s, then every 10 s
         let every: UInt64 = (now - started < 20_000) ? 2000 : 10_000
         if now - lastProbe >= every, probeFD >= 0 {
@@ -302,10 +310,12 @@ final class RelayManager {
             let shown = String(cString: name)
             var l = lenders[addr] ?? Lender(name: shown, address: addr, mask: mask, lastSeen: 0, refusedKey: false)
             l.name = shown.isEmpty ? Self.ipString(addr) : shown
-            l.mask = mask
+            // lane mode: a lender's Wi-Fi uplink is the capped box we share
+            let cellOnly = config.borrowCellOnly || cappedWifi?.isCapped == true
+            l.mask = cellOnly ? mask & ~(1 << UInt8(BT_UPLINK_WIFI)) : mask
             l.lastSeen = Self.nowMs()
             lenders[addr] = l
-            for u in 0..<UInt8(BT_UPLINKS) where mask & (1 << u) != 0 { ensureSlot(addr, uplink: u, name: l.name) }
+            for u in 0..<UInt8(BT_UPLINKS) where l.mask & (1 << u) != 0 { ensureSlot(addr, uplink: u, name: l.name) }
         }
     }
 
