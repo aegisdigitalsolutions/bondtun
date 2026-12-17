@@ -348,6 +348,19 @@ enum ProfileCodec {
         return doc.text
     }
 
+    // MARK: New defaults
+
+    /// Old defaults written into a profile, moved to the new ones: wifi on ->
+    /// auto (a lane only on the capped AT&T Wi-Fi) and share false -> true
+    /// (every phone lends). Run once per profile; other values stay.
+    static func upgradeDefaults(_ text: String) -> String {
+        let v = parse(text).config.values
+        var doc = ProfileDocument(text)
+        if v[K.wifi]?.lowercased() == "on" { doc.set(section: "Lines", key: "wifi", value: "auto") }
+        if v[K.share]?.lowercased() == "false" { doc.set(section: "Lines", key: "share", value: "true") }
+        return doc.text
+    }
+
     // MARK: Profiles from a link
 
     /// Settings that belong to this phone rather than to a shared profile,

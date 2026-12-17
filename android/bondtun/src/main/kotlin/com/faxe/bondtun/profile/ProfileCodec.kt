@@ -196,6 +196,19 @@ object ProfileCodec {
         return doc.text
     }
 
+    /**
+     * Old defaults written into a profile, moved to the new ones: wifi on ->
+     * auto (a lane only on the capped AT&T Wi-Fi) and share false -> true.
+     * Run once; other values stay.
+     */
+    fun upgradeDefaults(text: String): String {
+        val v = parse(text).values
+        var t = text
+        if (v[K.wifi]?.lowercase() == "on") t = set(t, K.wifi, "auto")
+        if (v[K.share]?.lowercase() == "false") t = set(t, K.share, "true")
+        return t
+    }
+
     /** Sets one setting (null: back to its default) and returns the new text. */
     fun set(text: String, id: String, value: String?): String {
         val key = ProfileKeys.byId[id] ?: return text

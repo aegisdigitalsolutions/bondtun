@@ -37,7 +37,16 @@ object ProfileStore {
         file = File(dir, "Bondtun.conf")
         prefs = context.getSharedPreferences("bondtun", Context.MODE_PRIVATE)
         changes = prefs?.getInt(CHANGES, 0) ?: 0
-        val text = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull() ?: firstProfile()
+        var text = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull() ?: firstProfile()
+        if (prefs?.getBoolean(DEFAULTS_V2, false) != true) {
+            val up = ProfileCodec.upgradeDefaults(text)
+            if (up != text) {
+                writeFile(up)
+                text = up
+                EventLog.add("Profile: new defaults (Wi-Fi auto, lending on)")
+            }
+            prefs?.edit()?.putBoolean(DEFAULTS_V2, true)?.apply()
+        }
         state.value = make(text)
     }
 
@@ -116,6 +125,7 @@ object ProfileStore {
     }
 
     private const val APPLIED = "profile.shared.version"
+    private const val DEFAULTS_V2 = "profile.defaults-v2"
     private const val CHANGES = "profile.shared.changes"
 
     private fun make(text: String): State {

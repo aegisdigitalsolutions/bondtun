@@ -152,6 +152,13 @@ check(!PathPolicy(providerConfiguration: laneD).wifi && PathPolicy(providerConfi
       "lane: Wi-Fi is not a line, cellular is")
 check(BondtunTunnelConfig(providerConfiguration: laneD).borrowCellOnly, "lane: borrow cellular only")
 check(!lane.lines.wifi && lane.string(K.wifi) == "lane", "lane: Lines screen shows Wi-Fi off, value kept")
+// New defaults once: wifi on -> auto, share false -> true, anything else kept.
+let oldProfile = "[Lines]\nwifi = on\nshare = false\ncellular = backup\n"
+let upgraded = ProfileCodec.parse(ProfileCodec.upgradeDefaults(oldProfile)).config
+check(upgraded.string(K.wifi) == "auto" && upgraded.bool(K.share) && upgraded.string(K.cellular) == "backup",
+      "old defaults move to the new ones")
+check(ProfileCodec.parse(ProfileCodec.upgradeDefaults("[Lines]\nwifi = lane\n")).config.string(K.wifi) == "lane",
+      "a chosen wifi value stays")
 // wifi = auto (the default): a line, except on a capped Wi-Fi the tunnel spots.
 let autoBt = BondtunTunnelConfig(providerConfiguration: d)
 check(c.string(K.wifi) == "auto" && PathPolicy(providerConfiguration: d).wifi, "auto: Wi-Fi starts as a line")

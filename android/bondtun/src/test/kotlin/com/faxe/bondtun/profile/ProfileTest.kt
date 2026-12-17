@@ -259,6 +259,15 @@ class ProfileTest {
     }
 
     @Test
+    fun oldDefaultsMoveToTheNewOnes() {
+        val up = ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = on\nshare = false\ncellular = backup\n"))
+        assertEquals("auto", up.string(K.wifi))
+        assertTrue(up.bool(K.share))
+        assertEquals("backup", up.string(K.cellular))
+        assertEquals("lane", ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = lane\n")).string(K.wifi))
+    }
+
+    @Test
     fun autoIsALaneOnlyOnACappedWifi() {
         val list = ProfileValues.of("").list(K.cappedGateways)
         assertEquals(listOf("192.168.1.254"), list)
