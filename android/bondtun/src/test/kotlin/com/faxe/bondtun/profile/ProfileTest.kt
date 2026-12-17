@@ -2,6 +2,9 @@
 package com.faxe.bondtun.profile
 
 import com.faxe.bondtun.goDirectAfterSec
+import com.faxe.bondtun.shareWifi
+import com.faxe.bondtun.wifiLane
+import com.faxe.bondtun.wifiLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -148,7 +151,7 @@ class ProfileTest {
         assertEquals("deadline", v.string(K.reinjection))
         assertEquals(listOf("1.1.1.1", "8.8.8.8"), v.list(K.dnsServer))
         // this phone's lines, sharing, name and skip list stay
-        assertEquals("on", v.string(K.wifi))
+        assertEquals("auto", v.string(K.wifi))
         assertTrue(v.bool(K.share))
         assertEquals("S26", v.string(K.deviceName))
         assertEquals("s26teamkey", v.string(K.teamKey))
@@ -240,6 +243,42 @@ class ProfileTest {
         assertEquals(-1L, relayedLane.recvRateLimit)
         val backup = EngineSettings.from(ProfileValues.of("[Lines]\ncellular = backup\nwifi = off\n"), relayed = false)
         assertTrue(backup.cellular && backup.cellularBackup && !backup.wifi)
+        // lane: Wi-Fi only links devices, so it is not a line of the tunnel
+        val lane = EngineSettings.from(ProfileValues.of("[Lines]\nwifi = lane\n"), relayed = false)
+        assertTrue(lane.cellular && !lane.wifi && !lane.wifiBackup)
+    }
+
+    @Test
+    fun laneNeverLendsWifi() {
+        val lane = ProfileValues.of("[Lines]\nwifi = lane\nshare-wifi = true\n")
+        assertTrue(lane.wifiLane)
+        assertFalse(lane.wifiLine)
+        assertFalse(lane.shareWifi)
+        val on = ProfileValues.of("[Lines]\nwifi = on\nshare-wifi = true\n")
+        assertTrue(on.wifiLine && on.shareWifi && !on.wifiLane)
+    }
+
+    @Test
+    fun autoIsALaneOnlyOnACappedWifi() {
+        val list = ProfileValues.of("").list(K.cappedGateways)
+        assertEquals(listOf("192.168.1.254"), list)
+        assertTrue(WifiCap.matches(listOf("192.168.1.254"), null, list))
+        assertTrue(WifiCap.matches(listOf("192.168.1.1"), "attlocal.net", list))
+        assertFalse(WifiCap.matches(listOf("192.168.1.1"), "lan", list))
+        assertFalse(WifiCap.matches(emptyList(), null, list))
+        val auto = ProfileValues.of("[Lines]\nshare-wifi = true\n")
+        assertEquals("auto", auto.string(K.wifi))
+        assertTrue(EngineSettings.from(auto, relayed = false).wifi)
+        assertFalse(EngineSettings.from(auto, relayed = false, cappedWifi = true).wifi)
+        assertTrue(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = on\n"), relayed = false, cappedWifi = true).wifi)
+        try {
+            assertTrue(WifiCap.update(WifiCap.Look(true, "192.168.1.254")))
+            assertFalse(WifiCap.update(WifiCap.Look(true, "192.168.1.254")))
+            assertTrue(auto.wifiLane && !auto.wifiLine && !auto.shareWifi)
+        } finally {
+            WifiCap.update(WifiCap.Look())
+        }
+        assertTrue(auto.wifiLine && auto.shareWifi && !auto.wifiLane)
     }
 
     @Test
@@ -505,7 +544,7 @@ class ProfileTest {
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.capped-gateways", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",

@@ -294,8 +294,10 @@ fun ProfileScreen() {
 private fun lineGuard(id: String, value: String?, v: ProfileValues): String? {
     if (id != K.wifi && id != K.cellular) return null
     val other = if (id == K.wifi) K.cellular else K.wifi
-    val turningOff = (value ?: ProfileKeys.byId[id]?.defaultValue) == "off"
-    return if (turningOff && v.string(other).lowercase() == "off") "At least one line has to stay on." else null
+    // lane carries no traffic of this phone's own, so it counts as off here
+    val noLine = setOf("off", "lane")
+    val turningOff = (value ?: ProfileKeys.byId[id]?.defaultValue) in noLine
+    return if (turningOff && v.string(other).lowercase() in noLine) "At least one line has to stay on." else null
 }
 
 /** One section's settings: the everyday ones, plus the advanced ones when asked. */

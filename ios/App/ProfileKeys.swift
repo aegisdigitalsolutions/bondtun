@@ -204,6 +204,7 @@ enum K {
     static let memoryGuard = "engine.memory-guard"
 
     static let wifi = "lines.wifi"
+    static let cappedGateways = "lines.capped-gateways"
     static let cellular = "lines.cellular"
     static let borrow = "lines.borrow"
     static let borrowedLines = "lines.borrowed-lines"
@@ -484,8 +485,10 @@ enum ProfileKeys {
                    note: "How much room delay compensation adds, × the delay swing. Protocol: 1.", protocolValue: "1"),
 
         // MARK: Lines
-        ProfileKey(section: "Lines", name: "wifi", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
-                   note: "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
+        ProfileKey(section: "Lines", name: "wifi", kind: .choice(["auto", "on", "off", "backup", "lane"]), defaultValue: "auto",
+                   note: "Use this phone's Wi-Fi as a line. auto: on, except on a capped Wi-Fi (capped-gateways, or Low Data Mode on that network), where it is a lane. lane: Wi-Fi only links your devices (borrowing and lending cellular); no traffic goes out through the Wi-Fi's own internet. It is still the last resort when the server is down and go-direct-after kicks in. backup: with scheduler failover or backup-fec, it waits until the others fail."),
+        ProfileKey(section: "Lines", name: "capped-gateways", kind: .names, defaultValue: "192.168.1.254",
+                   note: "Wi-Fi networks with a data cap, by their router's address (the AT&T box is 192.168.1.254). With wifi = auto, these are lanes only. The log shows each Wi-Fi's router address."),
         ProfileKey(section: "Lines", name: "cellular", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
                    note: "Use this phone's cellular as a line. backup: as for wifi."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",
