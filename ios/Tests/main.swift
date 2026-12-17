@@ -152,6 +152,21 @@ check(!PathPolicy(providerConfiguration: laneD).wifi && PathPolicy(providerConfi
       "lane: Wi-Fi is not a line, cellular is")
 check(BondtunTunnelConfig(providerConfiguration: laneD).borrowCellOnly, "lane: borrow cellular only")
 check(!lane.lines.wifi && lane.string(K.wifi) == "lane", "lane: Lines screen shows Wi-Fi off, value kept")
+// wifi = auto (the default): a line, except on a capped Wi-Fi the tunnel spots.
+let autoBt = BondtunTunnelConfig(providerConfiguration: d)
+check(c.string(K.wifi) == "auto" && PathPolicy(providerConfiguration: d).wifi, "auto: Wi-Fi starts as a line")
+check(autoBt.wifiAuto && !autoBt.borrowCellOnly, "auto reaches the tunnel")
+check(autoBt.cappedGateways == ["192.168.1.254"], "the AT&T box's router is capped by default")
+check(CappedWifi.matches(gateways: ["192.168.1.254"], lowDataMode: false, list: autoBt.cappedGateways), "AT&T box: capped")
+check(!CappedWifi.matches(gateways: ["192.168.1.1"], lowDataMode: false, list: autoBt.cappedGateways), "other router: a line")
+check(!CappedWifi.matches(gateways: [], lowDataMode: false, list: autoBt.cappedGateways), "no router seen: a line")
+check(CappedWifi.matches(gateways: ["10.0.0.1"], lowDataMode: true, list: []), "Low Data Mode: capped")
+let cw = CappedWifi()
+check(cw.update(capped: true, gateway: "192.168.1.254") && cw.isCapped, "capped state is kept")
+check(!cw.update(capped: true, gateway: "192.168.1.254"), "same look: no change")
+var onOnly = c
+onOnly.set(K.wifi, "on")
+check(!BondtunTunnelConfig(providerConfiguration: onOnly.providerConfiguration(for: c.exits[0])).wifiAuto, "on: never lane")
 // The website name the tunnel shows: only for a server link with the server's
 // key, which the phone then checks the server by.
 let sniKey = ProfileKeys.all.first { $0.id == K.sni }

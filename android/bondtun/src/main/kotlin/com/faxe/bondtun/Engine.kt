@@ -5,6 +5,7 @@ import android.net.InetAddresses
 import android.net.Uri
 import com.faxe.bondtun.profile.EngineSettings
 import com.faxe.bondtun.profile.ProfileValues
+import com.faxe.bondtun.profile.WifiCap
 import com.faxe.bondtun.profile.tunnelSiteName
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import java.net.InetAddress
@@ -83,7 +84,7 @@ object ServerLink {
  * on every line at once, no TCP lane.
  */
 fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
-    val e = EngineSettings.from(profile, relayed = exit.relayed)
+    val e = EngineSettings.from(profile, relayed = exit.relayed, cappedWifi = WifiCap.capped)
     return MqvpnConfig(
         serverAddress = exit.host.trim(),
         serverPort = exit.port,

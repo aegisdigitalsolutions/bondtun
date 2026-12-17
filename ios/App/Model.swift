@@ -361,7 +361,8 @@ struct AppConfig: Codable, Equatable {
         exits[i] = e
     }
 
-    /// Wi-Fi carries traffic to the server itself (not off, not lane).
+    /// Wi-Fi carries traffic to the server itself (not off, not lane; auto
+    /// decides per network in the tunnel).
     var wifiIsLine: Bool { !["off", "lane"].contains(string(K.wifi)) }
 
     /// The [Lines] settings as the Lines screen edits them.
@@ -374,7 +375,7 @@ struct AppConfig: Codable, Equatable {
         set {
             let old = lines
             // switching a line on keeps it as backup if it was one
-            if newValue.wifi != old.wifi { values[K.wifi] = newValue.wifi ? "on" : "off" }
+            if newValue.wifi != old.wifi { values[K.wifi] = newValue.wifi ? "auto" : "off" }
             if newValue.cellular != old.cellular { values[K.cellular] = newValue.cellular ? "on" : "off" }
             if newValue.borrow != old.borrow { values[K.borrow] = newValue.borrow ? "true" : "false" }
             if newValue.share != old.share { values[K.share] = newValue.share ? "true" : "false" }
@@ -499,6 +500,8 @@ struct AppConfig: Codable, Equatable {
         bt.teamKey = string(K.teamKey)
         bt.borrowLines = bool(K.borrow)
         bt.borrowCellOnly = string(K.wifi) == "lane"
+        bt.wifiAuto = string(K.wifi) == "auto"
+        bt.cappedGateways = list(K.cappedGateways)
         bt.shareCellular = bool(K.share)
         bt.peers = list(K.peers)
         let name = string(K.deviceName)
