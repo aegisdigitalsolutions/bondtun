@@ -866,7 +866,7 @@ patch(SVR,
       "voice copies: losses")
 patch(SVR,
       "int\nmqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)\n",
-      open(f"{TOOLS}/engine/voice_match.c").read() + r"""
+      open(f"{TOOLS}/engine/rtp_voice.c").read() + open(f"{TOOLS}/engine/voice_match.c").read() + r"""
 /* The phone's lines a copy may take (active, not standby or frozen), from
  * xquic's stats every 100 ms, with each line's delay, rate and bytes in flight
  * for the tracker. Returns how many. */
@@ -960,6 +960,22 @@ patch(SVR,
       "    if (target->dgram_fq && !mqvpn_dgram_fq_empty(target->dgram_fq)) {\n"
       "        xret = -XQC_EAGAIN; /* wait behind the packets already queued */\n",
       "voice copies: in the send to a phone")
+# 14. A SIP call's audio is copied too, whatever its ports
+# (tools/engine/rtp_voice.c). Copies were made only for the voice ports
+# (Wi-Fi Calling's 4500/500, SIP's 5060), but a SIP call's sound (RTP) runs
+# on ports picked per call: it was pinned to one line, a slow borrowed one
+# as often as not, and the call went robotic. Now a small RTP-shaped
+# datagram goes as copies both ways: from the phone (redundant_tx.c, while
+# voice copies are on) and from the server (with section 13's ports).
+RTX = "src/redundant_tx.c"
+patch(RTX,
+      "int\nmqvpn_redundant_match(const uint16_t *ports, int n_ports, const uint8_t *pkt, size_t len)\n{\n"
+      "    if (!pkt || len < 1) return 0;\n",
+      open(f"{TOOLS}/engine/rtp_voice.c").read() +
+      "\nint\nmqvpn_redundant_match(const uint16_t *ports, int n_ports, const uint8_t *pkt, size_t len)\n{\n"
+      "    if (!pkt || len < 1) return 0;\n"
+      "    if (n_ports > 0 && bt_rtp_voice(pkt, len)) return 1; /* Bondtun 14: call audio */\n",
+      "call audio: copied from the phone")
 # bondtun.conf voice-ports reaches the setter (server_tuning.c, section 7)
 patch(LINUX,
       "#define BT_SET_HOLD mqvpn_bondtun_set_hold_limit\n",
