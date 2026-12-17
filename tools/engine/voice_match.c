@@ -2,7 +2,8 @@
  * copies onto every line of a phone. UDP whose SOURCE port is a voice port:
  * what a call's far end sends back to the phone. Wi-Fi Calling's IPsec (4500)
  * and IKE (500), and SIP (5060), unless bondtun.conf [Send] voice-ports says
- * otherwise ("off", or up to 16 ports). Pasted into mqvpn_server.c;
+ * otherwise ("off", or up to 16 ports), and a SIP call's audio on any port
+ * (rtp_voice.c, pasted just before this). Pasted into mqvpn_server.c;
  * tools/engine/voice_match_test.c builds it alone. */
 #include <stddef.h>
 #include <stdint.h>
@@ -28,6 +29,7 @@ static int
 bt_voice_match(const uint16_t *ports, int n, const uint8_t *pkt, size_t len)
 {
     if (n <= 0 || !pkt || len < 1) return 0;
+    if (bt_rtp_voice(pkt, len)) return 1; /* section 14: a call's audio, any port */
     size_t off;
     int ver = pkt[0] >> 4;
     if (ver == 4) {

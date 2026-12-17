@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "rtp_voice.c"
 #include "voice_match.c"
 
 static int failed;
@@ -37,10 +38,21 @@ v6(uint8_t *p, uint8_t next, uint16_t sport)
     return 48;
 }
 
+/* An IPv4 UDP packet carrying an RTP-shaped payload of plen bytes. */
+static size_t
+rtp4(uint8_t *p, uint16_t sport, uint16_t dport, uint8_t b0, uint8_t b1, size_t plen)
+{
+    size_t n = v4(p, 17, sport, dport, 0);
+    memset(p + n, 0, plen);
+    p[n] = b0;
+    p[n + 1] = b1;
+    return n + plen;
+}
+
 int
 main(void)
 {
-    uint8_t p[64];
+    uint8_t p[1400];
     size_t n;
 
     n = v4(p, 17, 4500, 61000, 0);
@@ -82,6 +94,33 @@ main(void)
     for (int i = 0; i < 20; i++) many[i] = (uint16_t)(20000 + i);
     mqvpn_bondtun_set_voice_ports(many, 20);
     CHECK(bt_voice_nports == 16, "at most 16 ports");
+
+    /* section 14: a SIP call's audio on whatever ports the call picked */
+    mqvpn_bondtun_set_voice_ports((const uint16_t[]){4500, 500, 5060}, 3);
+    n = rtp4(p, 16384, 52000, 0x80, 0, 172);
+    CHECK(bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "G.711 RTP on any port is voice");
+    n = rtp4(p, 20000, 61000, 0x80, 0x80 | 111, 80);
+    CHECK(bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "Opus (dynamic type, marker bit) is voice");
+    n = rtp4(p, 20001, 61001, 0x81, 200, 52);
+    CHECK(bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "RTCP sender report goes with it");
+    n = rtp4(p, 20000, 61000, 0x80, 96, 1200);
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "a big datagram (video) is not");
+    n = rtp4(p, 53, 61000, 0x80, 0, 60);
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "DNS that happens to look like RTP is not");
+    n = rtp4(p, 443, 61000, 0x80, 0, 60);
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "nothing from a low port");
+    n = rtp4(p, 20000, 61000, 0x45, 0, 60);
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "QUIC (short header) is not");
+    n = rtp4(p, 20000, 61000, 0xc3, 0, 60);
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "QUIC (long header) is not");
+    n = rtp4(p, 20000, 61000, 0x80, 72, 60);
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "an unassigned payload type is not");
+    n = rtp4(p, 20000, 61000, 0x80, 0, 172);
+    p[7] = 0x10;
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "a fragment is not");
+    mqvpn_bondtun_set_voice_ports(NULL, 0);
+    n = rtp4(p, 16384, 52000, 0x80, 0, 172);
+    CHECK(!bt_voice_match(bt_voice_ports, bt_voice_nports, p, n), "voice-ports off copies no call audio either");
 
     if (failed) return 1;
     printf("voice_match: all passed\n");
