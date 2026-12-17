@@ -263,6 +263,20 @@ class ProfileTest {
     }
 
     @Test
+    fun dnsBytesTellWhoseInternetAWifiIs() {
+        val q = DnsWire.query(0x1234, "myip.opendns.com", DnsWire.TYPE_A)
+        assertEquals(12 + 18 + 4, q.size)
+        val r = q.copyOf().also { it[2] = 0x81.toByte(); it[3] = 0x80.toByte(); it[7] = 1 } +
+            byteArrayOf(0xC0.toByte(), 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 64, 177.toByte(), 49, 68)
+        assertEquals(listOf("64.177.49.68"), DnsWire.answers(r, 0x1234, DnsWire.TYPE_A).mapNotNull { DnsWire.ipv4(it) })
+        assertTrue(DnsWire.answers(r, 0x9999, DnsWire.TYPE_A).isEmpty())
+        assertEquals("68.49.177.64.origin.asn.cymru.com", DnsWire.asnName("64.177.49.68"))
+        val txt = byteArrayOf(30) + "7018 | 12.0.0.0/9 | US | arin ".toByteArray()
+        assertEquals(7018, DnsWire.asn(DnsWire.txt(txt)))
+        assertTrue(7018 in DnsWire.cappedAsns && 21928 !in DnsWire.cappedAsns)
+    }
+
+    @Test
     fun oldDefaultsMoveToTheNewOnes() {
         val up = ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = on\nshare = false\ncellular = backup\n"))
         assertEquals("auto", up.string(K.wifi))

@@ -165,8 +165,23 @@ final class PathBinder {
                     if case let .hostPort(host, _) = $0, case let .ipv4(a) = host { return "\(a)" }
                     return nil
                 }
-                let capped = !up.isEmpty && CappedWifi.matches(gateways: gws, lowDataMode: path.isConstrained,
-                                                               list: self.cappedList)
+                // AT&T-owned (box or hotspot, any router address): asked once per network
+                var owner: Bool? = nil
+                if let gw = gws.first, let iface = up.first {
+                    owner = self.cappedWifi.ownerCapped(gw)
+                    if owner == nil, self.cappedWifi.claimLookup(gw) {
+                        let index = UInt32(iface.index)
+                        DispatchQueue.global(qos: .utility).async { [weak self] in
+                            let asn = WifiOwner.asn(ifIndex: index)
+                            guard let self else { return }
+                            self.cappedWifi.setOwner(gw, capped: asn.map { DnsWire.cappedASNs.contains($0) })
+                            log.notice("wifi router=\(gw, privacy: .public) network AS\(asn.map(String.init) ?? "?", privacy: .public)")
+                            self.engine.perform { self.reconcile() }
+                        }
+                    }
+                }
+                let capped = !up.isEmpty && (owner == true || CappedWifi.matches(gateways: gws, lowDataMode: path.isConstrained,
+                                                                                 list: self.cappedList))
                 if self.cappedWifi.update(capped: capped, gateway: gws.first), !up.isEmpty {
                     let gw = gws.first ?? "-"
                     log.notice("wifi router=\(gw, privacy: .public) low-data=\(path.isConstrained, privacy: .public): \(capped ? "capped, lane only" : "a line", privacy: .public)")
