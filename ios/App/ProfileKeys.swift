@@ -497,7 +497,7 @@ enum ProfileKeys {
                    note: "backup: borrowed lines only carry traffic when this phone's own lines fail."),
         ProfileKey(section: "Lines", name: "borrowed-lag-limit-ms", kind: .int(200...10000, zero: true), defaultValue: "1000",
                    note: "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench."),
-        ProfileKey(section: "Lines", name: "share", kind: .bool, defaultValue: "false",
+        ProfileKey(section: "Lines", name: "share", kind: .bool, defaultValue: "true",
                    note: "Lend this phone's cellular to your other devices on the same Wi-Fi."),
         ProfileKey(section: "Lines", name: "team-key", kind: .text, defaultValue: "",
                    note: "The same key on every device and in Bondtun on the S26; it keeps strangers off your lines."),
