@@ -131,7 +131,7 @@ let d = c.providerConfiguration(for: c.exits[0])
 let split = SplitSettings(providerConfiguration: d)
 check(split.scheduler == .wlbUdpPin, "the tunnel reads wlb-udp-pin")
 check(split.redundantEnabled, "BOOST ports and DNS copied")
-check(Set(split.redundantPorts) == Set([5060, 5061, 3478, 4500, 53]), "copied ports: \(split.redundantPorts)")
+check(Set(split.redundantPorts) == Set([5060, 5061, 3478, 4500, 53, 500]), "copied ports: \(split.redundantPorts)")
 let tune = EngineTuning(providerConfiguration: d)
 check(tune.uploadQueuePackets == 32 && tune.fairQueueBytes == 256 * 1024, "queue sizes reach the tunnel")
 check(!tune.ipv6 && tune.serverScheduler && tune.congestion == nil, "tuning defaults")
@@ -170,7 +170,13 @@ check(s2.redundantEnabled && s2.redundantPorts.isEmpty, "all-udp = every UDP pac
 var noCopy = c
 noCopy.rules = []
 noCopy.set(K.dnsBoost, "false")
+noCopy.set(K.voiceCopies, "false")
 check(!SplitSettings(providerConfiguration: noCopy.providerConfiguration(for: c.exits[0])).redundantEnabled, "nothing copied")
+var voice = c
+voice.rules = []
+voice.set(K.dnsBoost, "false")
+let vs = SplitSettings(providerConfiguration: voice.providerConfiguration(for: c.exits[0]))
+check(vs.redundantEnabled && vs.redundantPorts == [4500, 500, 5060], "voice-copies on by default: Wi-Fi Calling and SIP copied")
 var tuned = c
 tuned.set(K.congestion, "cubic")
 tuned.set(K.downloadLimit, "50")

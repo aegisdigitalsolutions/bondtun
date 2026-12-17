@@ -177,6 +177,7 @@ enum K {
     static let bbr2FastConvergence = "engine.bbr2-fast-convergence"
     static let bbr2RttvarCompensation = "engine.bbr2-rttvar-compensation"
     static let copyToEveryLine = "engine.copy-to-every-line"
+    static let voiceCopies = "engine.voice-copies"
     static let reorder = "engine.reorder"
     static let reorderPorts = "engine.reorder-ports"
     static let reorderProfile = "engine.reorder-profile"
@@ -296,6 +297,8 @@ enum ProfileKeys {
                    note: "BBRv2 leaves extra room for lines whose delay jumps around. Unset: the engine's default (on).", advanced: true),
         ProfileKey(section: "Engine", name: "copy-to-every-line", kind: .copyPorts, defaultValue: "off",
                    note: "Copy outgoing UDP packets onto every line; the first copy to arrive wins. off, all-udp, or ports (5060, 3478). BOOST rules and dns-boost add their ports. At most 16 ports in all."),
+        ProfileKey(section: "Engine", name: "voice-copies", kind: .bool, defaultValue: "true",
+                   note: "Copy Wi-Fi Calling and SIP packets (UDP 4500, 500, 5060) onto every line, so a call never rides one weak line; the first copy to arrive wins. A call is about 0.1 Mbit/s, so this costs almost no data. They count toward the 16 copied ports."),
         ProfileKey(section: "Engine", name: "reorder", kind: .bool, defaultValue: "true",
                    note: "Hold packets that arrive out of order for a moment on reorder-ports, so video and web don't stutter."),
         ProfileKey(section: "Engine", name: "reorder-ports", kind: .ports, defaultValue: "443",
