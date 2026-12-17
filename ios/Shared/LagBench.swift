@@ -32,15 +32,24 @@ struct LagBench {
 
     /// Is a line with delay `srttMs` laggy, next to `bestOtherMs` (the
     /// smallest delay among the other lines carrying traffic; nil: none)?
-    func isLaggy(srttMs: Int, bestOtherMs: Int?) -> Bool {
+    ///
+    /// `wifiMs` is this phone's own Wi-Fi line's delay (nil: no Wi-Fi line).
+    /// A borrowed line is reached over that Wi-Fi, and on the lending phone's
+    /// hotspot that Wi-Fi line rides the very same cellular. When it is over
+    /// the limit too, the delay is the shared pipe filling up under our own
+    /// load, not a broken line: nothing is benched. (Benching there threw the
+    /// S26's line out every time it got busy, for up to 5 minutes, and pushed
+    /// the traffic onto this phone's own data.)
+    func isLaggy(srttMs: Int, bestOtherMs: Int?, wifiMs: Int? = nil) -> Bool {
         guard limitMs > 0, srttMs >= limitMs, let best = bestOtherMs, best > 0, best < limitMs else { return false }
+        if let w = wifiMs, w >= limitMs { return false }
         return srttMs >= best * Self.ratio
     }
 
     /// Once a second for a borrowed line: true when it should be benched now.
     /// `age` is how long the line has been in (ms).
-    mutating func check(now: UInt64, age: UInt64, srttMs: Int, bestOtherMs: Int?) -> Bool {
-        guard age >= Self.warmupMs, isLaggy(srttMs: srttMs, bestOtherMs: bestOtherMs) else {
+    mutating func check(now: UInt64, age: UInt64, srttMs: Int, bestOtherMs: Int?, wifiMs: Int? = nil) -> Bool {
+        guard age >= Self.warmupMs, isLaggy(srttMs: srttMs, bestOtherMs: bestOtherMs, wifiMs: wifiMs) else {
             laggySince = nil
             return false
         }

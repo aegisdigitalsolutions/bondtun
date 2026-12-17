@@ -446,6 +446,13 @@ check(!lag.isLaggy(srttMs: 1500, bestOtherMs: 600), "the best other line is slow
 check(!lag.isLaggy(srttMs: 3000, bestOtherMs: 1200), "every line over the limit: nothing benched")
 check(!lag.isLaggy(srttMs: 3000, bestOtherMs: nil), "the only line: never benched")
 check(!LagBench(limitMs: 0).isLaggy(srttMs: 9000, bestOtherMs: 40), "limit 0: never")
+check(!lag.isLaggy(srttMs: 2500, bestOtherMs: 60, wifiMs: 2200),
+      "own Wi-Fi line as slow (the lender's hotspot filling up): not benched")
+check(lag.isLaggy(srttMs: 2500, bestOtherMs: 60, wifiMs: 40), "own Wi-Fi line fast, borrowed line slow: laggy")
+var busyPipe = LagBench(limitMs: 1000)
+check(!busyPipe.check(now: 10_000, age: 10_000, srttMs: 2000, bestOtherMs: 50, wifiMs: 1800)
+      && !busyPipe.check(now: 20_000, age: 20_000, srttMs: 2000, bestOtherMs: 50, wifiMs: 1800),
+      "a busy shared pipe never benches the borrowed line")
 check(!lag.check(now: 1000, age: 1000, srttMs: 2000, bestOtherMs: 50), "first 5 s after adding don't count")
 check(!lag.check(now: 10_000, age: 10_000, srttMs: 2000, bestOtherMs: 50), "laggy: not benched at once")
 check(!lag.check(now: 14_000, age: 14_000, srttMs: 2000, bestOtherMs: 50), "4 s laggy: not yet")
