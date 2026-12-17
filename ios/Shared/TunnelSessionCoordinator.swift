@@ -80,6 +80,16 @@ struct TunnelSessionCoordinator<Info> {
     /// The direct settings are in place (or being applied).
     private(set) var direct = false
 
+    /// A first connection that dies before it is up (MQVPN_ERR_CLOSED: the
+    /// core's 5 s handshake watchdog gave up on the line it started on)
+    /// does not fail the start while tries are left: the core reconnects on
+    /// the NEXT line (it rotates the handshake line on every reconnect).
+    /// Without this, a Wi-Fi that is joined but has no internet behind it
+    /// (another phone's hotspot whose data died) failed the whole tunnel
+    /// with "tunnel closed" though the phone's own cellular was fine.
+    static var startTries: Int { 4 }
+    private(set) var startCloses = 0
+
     init(reconnectEnabled: Bool = true, holdOnFailure: Bool = false, goDirect: Bool = false) {
         self.reconnectEnabled = reconnectEnabled
         self.holdOnFailure = holdOnFailure
@@ -164,6 +174,12 @@ struct TunnelSessionCoordinator<Info> {
             return endEstablished(.settings(err)) + (retry.map { [.applySettings($0)] } ?? [])
 
         case .closed(let reason):
+            if phase == .starting, reconnectEnabled, reason == -10, startCloses + 1 < Self.startTries {
+                // The core is already reconnecting on the next line.
+                startCloses += 1
+                if case .applying = apply { apply = .applying(pending: nil, stale: true) }
+                return []
+            }
             if phase == .starting {
                 phase = .terminal
                 return [.failStart(.core(reason))]

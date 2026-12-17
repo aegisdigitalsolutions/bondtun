@@ -446,6 +446,13 @@ check(!lag.isLaggy(srttMs: 1500, bestOtherMs: 600), "the best other line is slow
 check(!lag.isLaggy(srttMs: 3000, bestOtherMs: 1200), "every line over the limit: nothing benched")
 check(!lag.isLaggy(srttMs: 3000, bestOtherMs: nil), "the only line: never benched")
 check(!LagBench(limitMs: 0).isLaggy(srttMs: 9000, bestOtherMs: 40), "limit 0: never")
+check(!lag.isLaggy(srttMs: 2500, bestOtherMs: 60, wifiMs: 2200),
+      "own Wi-Fi line as slow (the lender's hotspot filling up): not benched")
+check(lag.isLaggy(srttMs: 2500, bestOtherMs: 60, wifiMs: 40), "own Wi-Fi line fast, borrowed line slow: laggy")
+var busyPipe = LagBench(limitMs: 1000)
+check(!busyPipe.check(now: 10_000, age: 10_000, srttMs: 2000, bestOtherMs: 50, wifiMs: 1800)
+      && !busyPipe.check(now: 20_000, age: 20_000, srttMs: 2000, bestOtherMs: 50, wifiMs: 1800),
+      "a busy shared pipe never benches the borrowed line")
 check(!lag.check(now: 1000, age: 1000, srttMs: 2000, bestOtherMs: 50), "first 5 s after adding don't count")
 check(!lag.check(now: 10_000, age: 10_000, srttMs: 2000, bestOtherMs: 50), "laggy: not benched at once")
 check(!lag.check(now: 14_000, age: 14_000, srttMs: 2000, bestOtherMs: 50), "4 s laggy: not yet")
@@ -494,6 +501,29 @@ var held = Co(reconnectEnabled: true, holdOnFailure: true, goDirect: false)
 _ = held.handle(.configReady(1)); _ = held.handle(.settingsApplied(nil))
 _ = held.handle(.closed(reason: -10))
 check(held.handle(.fallbackDue) == [] && !held.direct, "kill switch or no go-direct-after: never direct")
+// A dead first line (joined to a hotspot whose phone lost its data) must not
+// fail the start: the core moves the handshake to the next line, so the
+// start waits for it, a few tries at most. Not for a refusal (-6, -4, -5),
+// and never when the session doesn't reconnect.
+var st = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+check(st.handle(.closed(reason: -10)) == [] && st.phase == .starting, "first line dead: keep starting on the next")
+check(st.handle(.closed(reason: -10)) == [] && st.handle(.closed(reason: -10)) == [], "and the next")
+check(st.handle(.closed(reason: -10)) == [.failStart(.core(-10))], "every line tried: the start fails")
+var st2 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+_ = st2.handle(.closed(reason: -10))
+check(st2.handle(.configReady(1)) == [.applySettings(1)], "the next line connects: its settings")
+check(st2.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart] && st2.phase == .established, "started")
+var st3 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+check(st3.handle(.closed(reason: -6)) == [.failStart(.core(-6))], "server refused: fails at once")
+var st4 = Co(reconnectEnabled: false, holdOnFailure: false, goDirect: false)
+check(st4.handle(.closed(reason: -10)) == [.failStart(.core(-10))], "no reconnects: fails at once")
+var st5 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+_ = st5.handle(.configReady(1))
+check(st5.handle(.closed(reason: -10)) == [], "dies while its settings go on: keep starting")
+check(st5.handle(.settingsApplied(nil)) == [] && st5.phase == .starting, "the dead connection's settings don't count")
+check(st5.handle(.configReady(2)) == [.applySettings(2)], "the next connection's do")
+check(st5.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart], "started")
+
 func protection(_ general: String) -> ProtectionSettings {
     ProtectionSettings(providerConfiguration: ProfileCodec.parse("[General]\n\(general)\n").config
         .providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k")))

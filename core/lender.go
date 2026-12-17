@@ -82,6 +82,9 @@ type Lender struct {
 	badToken uint64
 	unknown  uint64
 	closed   bool
+	// panics caught by spawn, and the last one, for the stats
+	panics    uint64
+	lastPanic string
 }
 
 // StartLender listens on listen (e.g. "0.0.0.0:4600").
@@ -100,9 +103,36 @@ func StartLender(listen, teamKey, name string, host LenderHost) (*Lender, error)
 		name = name[:32]
 	}
 	l := &Lender{ln: ln, token: LendToken(teamKey), name: name, host: host, peers: map[string]*lendPeer{}}
-	go l.readLoop()
-	go l.janitor()
+	l.spawn("read", l.readLoop)
+	l.spawn("janitor", l.janitor)
 	return l, nil
+}
+
+// spawn runs f on its own goroutine, and a panic in it stays there. The
+// lender runs inside the S26 app, next to that phone's own tunnel: an
+// unrecovered panic on any goroutine ends the whole process, so a bug in
+// lending would take the S26's own connection down with it. Here it costs
+// the borrowed lines at most (the borrowing devices drop them and keep their
+// own), and the read loop and janitor start again unless the lender closed.
+func (l *Lender) spawn(what string, f func()) {
+	go func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			l.mu.Lock()
+			l.panics++
+			l.lastPanic = fmt.Sprintf("%s: %v", what, r)
+			closed := l.closed
+			l.mu.Unlock()
+			if !closed && (what == "read" || what == "janitor") {
+				time.Sleep(time.Second)
+				l.spawn(what, f)
+			}
+		}()
+		f()
+	}()
 }
 
 func (l *Lender) Addr() string { return l.ln.LocalAddr().String() }
@@ -160,7 +190,7 @@ func (l *Lender) readLoop() {
 		} else if !errors.Is(err, syscall.ECONNREFUSED) {
 			// Refused is the exit's answer to an earlier packet (see
 			// icmpReport); anything else is this socket failing.
-			go l.moveLine(p, up)
+			l.spawn("move", func() { l.moveLine(p, up) })
 		}
 	}
 }
@@ -243,7 +273,7 @@ func (l *Lender) hello(b []byte, from *net.UDPAddr) {
 	}
 	l.peers[key] = p
 	l.mu.Unlock()
-	go l.downLoop(p, up)
+	l.spawn("down", func() { l.downLoop(p, up) })
 	l.sendAck(from, uplink, ackUp)
 }
 
@@ -372,7 +402,7 @@ func (l *Lender) moveLine(p *lendPeer, failed *net.UDPConn) bool {
 	p.moved = time.Now()
 	l.mu.Unlock()
 	old.Close() // its downLoop sees p moved on and ends
-	go l.downLoop(p, up)
+	l.spawn("down", func() { l.downLoop(p, up) })
 	return true
 }
 
@@ -444,6 +474,9 @@ type LenderStats struct {
 	WifiUp   uint64   `json:"wifiUp"`
 	WifiDown uint64   `json:"wifiDown"`
 	Refused  uint64   `json:"refused"` // hellos with the wrong team key
+	// Crashes inside the lender that were caught (spawn), and the last one.
+	Panics    uint64 `json:"panics,omitempty"`
+	LastPanic string `json:"lastPanic,omitempty"`
 }
 
 // StatsJson is Stats as JSON (LenderStats), for apps that draw their own screen.
@@ -451,16 +484,18 @@ func (l *Lender) StatsJson() string {
 	up := l.uplinks()
 	l.mu.Lock()
 	s := LenderStats{
-		Addr:     l.ln.LocalAddr().String(),
-		Name:     l.name,
-		Uplinks:  up,
-		Devices:  []string{},
-		Flows:    len(l.peers),
-		CellUp:   l.upB[LendCell],
-		CellDown: l.downB[LendCell],
-		WifiUp:   l.upB[LendWiFi],
-		WifiDown: l.downB[LendWiFi],
-		Refused:  l.badToken,
+		Addr:      l.ln.LocalAddr().String(),
+		Name:      l.name,
+		Uplinks:   up,
+		Devices:   []string{},
+		Flows:     len(l.peers),
+		CellUp:    l.upB[LendCell],
+		CellDown:  l.downB[LendCell],
+		WifiUp:    l.upB[LendWiFi],
+		WifiDown:  l.downB[LendWiFi],
+		Refused:   l.badToken,
+		Panics:    l.panics,
+		LastPanic: l.lastPanic,
 	}
 	seen := map[string]bool{}
 	for _, p := range l.peers {

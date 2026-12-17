@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -320,5 +321,58 @@ func TestLenderReportsDownWhenABrokenLineHasNoNetwork(t *testing.T) {
 
 	if m := readMsg(t, c); m[1] != 'A' || m[3] != LendCell || m[4] != ackDown {
 		t.Fatalf("want ack down, got %q", m)
+	}
+}
+
+// A panic inside the lender (any of its goroutines) must stay there: the
+// lender shares the S26 app's process with that phone's own tunnel.
+func TestLenderSpawnSurvivesPanic(t *testing.T) {
+	l, err := StartLender("127.0.0.1:0", "k", "S26", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	done := make(chan struct{})
+	l.spawn("move", func() { defer close(done); var m map[string]int; m["x"] = 1 })
+	<-done
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		l.mu.Lock()
+		n, last := l.panics, l.lastPanic
+		l.mu.Unlock()
+		if n == 1 {
+			if !strings.HasPrefix(last, "move: ") {
+				t.Fatalf("last panic %q", last)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("panic not counted")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(l.StatsJson(), `"panics":1`) {
+		t.Fatalf("stats: %s", l.StatsJson())
+	}
+	// a panicking read loop comes back
+	runs := make(chan int, 4)
+	calls := 0
+	l.spawn("read", func() {
+		calls++
+		runs <- calls
+		if calls == 1 {
+			panic("boom")
+		}
+	})
+	if <-runs != 1 {
+		t.Fatal("first run")
+	}
+	select {
+	case n := <-runs:
+		if n != 2 {
+			t.Fatalf("second run %d", n)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("read loop was not started again")
 	}
 }

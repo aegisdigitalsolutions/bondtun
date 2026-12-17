@@ -145,7 +145,7 @@ final class RelayManager {
             } else if let d = Self.delays(of: slot.handle, in: infos) {
                 let (srtt, best) = d
                 var bench = lagBench[key] ?? LagBench(limitMs: config.borrowedLagLimitMs)
-                if bench.check(now: now, age: age, srttMs: srtt, bestOtherMs: best) {
+                if bench.check(now: now, age: age, srttMs: srtt, bestOtherMs: best, wifiMs: Self.wifiDelay(in: infos)) {
                     let wait = bench.benched(at: now)
                     lagBench[key] = bench
                     log.notice("[relay] removing \(slot.label, privacy: .public): laggy, \(srtt) ms against \(best ?? 0) ms on the best other line; back in \(wait / 1000) s")
@@ -172,6 +172,16 @@ final class RelayManager {
             ($0.status == MQVPN_PATH_ACTIVE || $0.status == MQVPN_PATH_DEGRADED)
         }
         return (Int(mine.srtt_ms), others.map { Int($0.srtt_ms) }.min())
+    }
+
+    /// This phone's own Wi-Fi line's delay (PathBinder names it after its
+    /// interface, en0), nil when there is none or it has no estimate yet.
+    static func wifiDelay(in infos: [mqvpn_path_info_t]) -> Int? {
+        for p in infos where p.srtt_ms > 0 && p.status != MQVPN_PATH_CLOSED {
+            let name = withUnsafeBytes(of: p.name) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
+            if name == "en0" { return Int(p.srtt_ms) }
+        }
+        return nil
     }
 
     private func dropSlot(_ key: Key, why: String) {
