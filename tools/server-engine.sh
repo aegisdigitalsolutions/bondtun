@@ -8,9 +8,15 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools/server-engine.sh | bash
 #   ... | bash -s -- --rollback     back to the engine that was there before
+#   ... | bash -s -- --auto         update only if Bondtun's engine changed
 #
-# Run it again whenever Bondtun's engine changes (the first build takes a few
-# minutes, later ones less). Root only. The server is down only for the few
+# After the first run the server keeps its engine current by itself: a daily
+# timer (bondtun-engine-update, 09:30 UTC, the US night) runs the latest copy
+# of this script with --auto, which rebuilds only when engine.lock,
+# tools/engine-patches.sh or tools/engine changed on main, and puts the engine
+# it had back if the new one doesn't stay up. Turn it off with
+# systemctl disable --now bondtun-engine-update.timer. (The first build takes
+# a few minutes, later ones less.) Root only. The server is down only for the few
 # seconds of the swap; if it doesn't come back up, the old engine goes back in.
 #   BONDTUN_REF   Bondtun branch to build from (default main)
 #   BONDTUN_SRC   a Bondtun checkout to use instead of downloading one
@@ -22,6 +28,9 @@ WORK=${BONDTUN_WORK:-/opt/bondtun-engine}
 REF=${BONDTUN_REF:-main}
 PREFIX=/usr/local
 STOCK=/var/lib/bondtun/stock-engine   # what the first switch replaced, for --rollback
+PREV=/var/lib/bondtun/prev-engine     # the engine before the last swap, for a failed update
+BUILT=/var/lib/bondtun/engine-built   # which engine inputs the running engine was built from
+RAW=https://raw.githubusercontent.com/aegisdigitalsolutions/bondtun/main/tools
 CONF=/etc/mqvpn/bondtun.conf
 UNIT=mqvpn-server
 # What the stock installer puts in $PREFIX for the server (and libmqvpn.so*).
@@ -40,12 +49,15 @@ server_stays_up() {
   systemctl is-active --quiet "$UNIT" && [ "$pid" != 0 ] && [ "$pid" = "$(systemctl show -p MainPID --value "$UNIT")" ]
 }
 
-put_back_stock() {
-  ( cd "$STOCK" && find . \( -type f -o -type l \) ! -name .saved ) | while read -r f; do
-    cp -P --remove-destination "$STOCK/$f" "$PREFIX/${f#./}"
+put_back() {
+  local from=$1
+  ( cd "$from" && find . \( -type f -o -type l \) ! -name .saved ) | while read -r f; do
+    cp -P --remove-destination "$from/$f" "$PREFIX/${f#./}"
   done
   ldconfig
 }
+
+put_back_stock() { put_back "$STOCK"; }
 
 # The server comes back by itself, however it stops: systemd restarts it after
 # any exit or crash, never gives up, and starts it at boot.
@@ -76,7 +88,17 @@ build() {
   apt-get install -y -qq build-essential cmake git libevent-dev python3 ca-certificates </dev/null >/dev/null
   mkdir -p "$WORK"
 
+  fetch_src
+  # shellcheck disable=SC1091
+  . "$SRC/engine.lock" # MQVPN_REPO, MQVPN_REF
+  echo "Bondtun $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "(local copy)"), engine ${MQVPN_REF:0:7}"
+  build_from_src
+}
+
+# The Bondtun source to build from: BONDTUN_SRC, or main fetched into $WORK.
+fetch_src() {
   say "Bondtun ($REF)"
+  mkdir -p "$WORK"
   if [ -n "${BONDTUN_SRC:-}" ]; then
     SRC=$BONDTUN_SRC
   else
@@ -88,10 +110,15 @@ build() {
       git clone -q --depth 1 --branch "$REF" https://github.com/aegisdigitalsolutions/bondtun "$SRC" </dev/null
     fi
   fi
-  # shellcheck disable=SC1091
-  . "$SRC/engine.lock" # MQVPN_REPO, MQVPN_REF
-  echo "Bondtun $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "(local copy)"), engine ${MQVPN_REF:0:7}"
+}
 
+# What the engine is built from, as one line: changes only when they do.
+engine_inputs() {
+  (cd "$SRC" && cat engine.lock tools/engine-patches.sh && find tools/engine -type f | LC_ALL=C sort | xargs cat) |
+    sha256sum | cut -d' ' -f1
+}
+
+build_from_src() {
   say "Engine source"
   ENG=$WORK/mqvpn
   [ -d "$ENG/.git" ] || git clone -q "$MQVPN_REPO" "$ENG" </dev/null
@@ -221,6 +248,18 @@ switch() {
   fi
   write_conf
   keep_up
+  # the engine running now, so a failed update goes back to it, not to stock
+  rm -rf "$PREV"
+  for p in $PARTS; do
+    if [ -e "$PREFIX/$p" ]; then
+      mkdir -p "$PREV/$(dirname "$p")"
+      cp -P "$PREFIX/$p" "$PREV/$p"
+    fi
+  done
+  mkdir -p "$PREV/lib"
+  for f in "$PREFIX"/lib/libmqvpn.so*; do
+    [ -e "$f" ] && cp -P "$f" "$PREV/lib/"
+  done
   systemctl stop "$UNIT" </dev/null
   for p in $PARTS; do
     case "$p" in
@@ -238,7 +277,9 @@ switch() {
     journalctl -u "$UNIT" -n 30 --no-pager
     echo "The server didn't stay up on Bondtun's engine, so the earlier one goes back in." >&2
     systemctl stop "$UNIT" </dev/null || true
-    put_back_stock
+    put_back "$PREV"
+    # an update that won't stay up isn't tried again until the engine changes again
+    engine_inputs >"$BUILT.failed" 2>/dev/null || true
     systemctl reset-failed "$UNIT" </dev/null 2>&1 || true
     systemctl start "$UNIT" </dev/null || true
     exit 1
@@ -246,6 +287,60 @@ switch() {
   journalctl -u "$UNIT" --since "-1min" --no-pager | grep "bondtun.conf" | tail -6 || true
   echo "Running on Bondtun's engine: $("$PREFIX/bin/mqvpn" --version 2>/dev/null | head -1), mqvpn ${MQVPN_REF:0:7} with Bondtun's changes."
   echo "The server's own sending: $CONF"
+  mkdir -p "$(dirname "$BUILT")"
+  engine_inputs >"$BUILT"
+  auto_timer
+}
+
+# Daily: the latest copy of this script, with --auto.
+auto_timer() {
+  mkdir -p /var/lib/bondtun
+  cat >/etc/systemd/system/bondtun-engine-update.service <<UNITFILE
+[Unit]
+Description=Bondtun: rebuild the server engine when Bondtun's engine changed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'curl -fsSL $RAW/server-engine.sh -o /var/lib/bondtun/server-engine.sh && exec bash /var/lib/bondtun/server-engine.sh --auto'
+TimeoutStartSec=3600
+Nice=10
+UNITFILE
+  cat >/etc/systemd/system/bondtun-engine-update.timer <<'UNITFILE'
+[Unit]
+Description=Bondtun: check for a new server engine daily (US night)
+
+[Timer]
+OnCalendar=*-*-* 09:30:00 UTC
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNITFILE
+  systemctl daemon-reload </dev/null
+  systemctl enable --now bondtun-engine-update.timer </dev/null >/dev/null 2>&1 || true
+  echo "Keeps itself current: bondtun-engine-update.timer (daily, 09:30 UTC)"
+}
+
+# --auto: rebuild and swap only when the engine's inputs changed on main.
+auto() {
+  { [ -x "$PREFIX/bin/mqvpn" ] && grep -q "bondtun.conf" "$PREFIX/bin/mqvpn"; } ||
+    die "This server isn't on Bondtun's engine; --auto only keeps it current."
+  fetch_src
+  local want
+  want=$(engine_inputs)
+  if [ -f "$BUILT" ] && [ "$(cat "$BUILT")" = "$want" ]; then
+    echo "Engine already current ($(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo local))."
+    return 0
+  fi
+  if [ -f "$BUILT.failed" ] && [ "$(cat "$BUILT.failed")" = "$want" ]; then
+    echo "This engine didn't stay up last time; waiting for the next change."
+    return 0
+  fi
+  echo "Bondtun's engine changed: updating"
+  switch
 }
 
 main() {
@@ -254,7 +349,8 @@ main() {
     case "$a" in
       --rollback) mode=rollback ;;
       --build-only) mode=build ;;
-      *) die "Unknown option: $a (--rollback or --build-only)" ;;
+      --auto) mode=auto ;;
+      *) die "Unknown option: $a (--rollback, --build-only or --auto)" ;;
     esac
   done
   [ "$(id -u)" = 0 ] || die "Run it as root."
@@ -265,6 +361,7 @@ main() {
       echo "Built: $ENG/build/mqvpn"
       ;;
     switch) switch ;;
+    auto) auto ;;
   esac
 }
 

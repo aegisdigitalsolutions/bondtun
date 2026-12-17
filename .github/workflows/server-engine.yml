@@ -151,6 +151,11 @@ jobs:
           grep -qx "# loss-threshold = 2" /etc/mqvpn/bondtun.conf
           grep -qx "# pacing-gains = 1.25, 0.75, 1, 1, 1.1, 1, 1, 1" /etc/mqvpn/bondtun.conf
           test "$(grep -c '^# [a-z0-9-]* = ' /etc/mqvpn/bondtun.conf)" -eq 78
+          # it keeps itself current: the daily timer, and --auto with nothing new does nothing
+          systemctl is-enabled --quiet bondtun-engine-update.timer
+          sudo test -s /var/lib/bondtun/engine-built
+          sudo BONDTUN_SRC="$GITHUB_WORKSPACE" bash tools/server-engine.sh --auto | tee "$RUNNER_TEMP/auto.log"
+          grep -q "Engine already current" "$RUNNER_TEMP/auto.log"
 
       - name: The server reads bondtun.conf
         run: |
