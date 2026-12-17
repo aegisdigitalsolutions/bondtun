@@ -47,9 +47,20 @@ put_back_stock() {
   ldconfig
 }
 
+# The server comes back by itself, however it stops: systemd restarts it after
+# any exit or crash, never gives up, and starts it at boot.
+keep_up() {
+  mkdir -p "/etc/systemd/system/$UNIT.service.d"
+  printf '[Unit]\nStartLimitIntervalSec=0\n\n[Service]\nRestart=always\nRestartSec=2\n' \
+    >"/etc/systemd/system/$UNIT.service.d/bondtun-keep-up.conf"
+  systemctl daemon-reload </dev/null
+  systemctl enable "$UNIT" </dev/null >/dev/null 2>&1 || true
+}
+
 rollback() {
   [ -e "$STOCK/.saved" ] || die "No earlier engine was saved here, so there is nothing to go back to."
   say "Putting the earlier engine back"
+  keep_up
   systemctl stop "$UNIT" </dev/null
   put_back_stock
   systemctl reset-failed "$UNIT" </dev/null 2>&1 || true
@@ -204,6 +215,7 @@ switch() {
     echo "The engine it had is kept in $STOCK"
   fi
   write_conf
+  keep_up
   systemctl stop "$UNIT" </dev/null
   for p in $PARTS; do
     case "$p" in

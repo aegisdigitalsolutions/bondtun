@@ -498,7 +498,7 @@ func protection(_ general: String) -> ProtectionSettings {
     ProtectionSettings(providerConfiguration: ProfileCodec.parse("[General]\n\(general)\n").config
         .providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k")))
 }
-check(protection("").goDirectAfterSec == 0, "go-direct-after left out: off")
+check(protection("").goDirectAfterSec == 15, "go-direct-after left out: 15 s, so a dead server never blackholes the phone")
 check(protection("go-direct-after = 30").goDirectAfterSec == 30, "go-direct-after = 30")
 check(protection("go-direct-after = 30\nkill-switch = true").goDirectAfterSec == 0,
       "the kill switch wins: never direct")
