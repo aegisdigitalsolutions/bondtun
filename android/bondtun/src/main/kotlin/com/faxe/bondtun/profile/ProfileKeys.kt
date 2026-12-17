@@ -225,6 +225,7 @@ object K {
     const val bbr2FastConvergence = "engine.bbr2-fast-convergence"
     const val bbr2RttvarCompensation = "engine.bbr2-rttvar-compensation"
     const val copyToEveryLine = "engine.copy-to-every-line"
+    const val voiceCopies = "engine.voice-copies"
     const val reorder = "engine.reorder"
     const val reorderPorts = "engine.reorder-ports"
     const val reorderProfile = "engine.reorder-profile"
@@ -362,6 +363,8 @@ object ProfileKeys {
             "BBRv2 leaves extra room for lines whose delay jumps around. Unset: the engine's default (on).", advanced = true),
         ProfileKey("Engine", "copy-to-every-line", Kind.CopyPorts, "off",
             "Copy outgoing UDP packets onto every line; the first copy to arrive wins. off, all-udp, or ports (5060, 3478). BOOST rules and dns-boost add their ports. At most 16 ports in all."),
+        ProfileKey("Engine", "voice-copies", Kind.Bool, "true",
+            "Copy Wi-Fi Calling and SIP packets (UDP 4500, 500, 5060) onto every line, so a call never rides one weak line; the first copy to arrive wins. A call is about 0.1 Mbit/s, so this costs almost no data. They count toward the 16 copied ports."),
         ProfileKey("Engine", "reorder", Kind.Bool, "true",
             "Hold packets that arrive out of order for a moment on reorder-ports, so video and web don't stutter."),
         ProfileKey("Engine", "reorder-ports", Kind.Ports, "443",

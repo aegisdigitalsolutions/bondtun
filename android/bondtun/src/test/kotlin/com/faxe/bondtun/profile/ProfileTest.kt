@@ -79,7 +79,7 @@ class ProfileTest {
         assertEquals(listOf(443), e.reorderPorts)
         assertEquals(0, e.reorderMaxWaitMs)
         assertTrue(e.redundantEnabled)
-        assertEquals(listOf(53), e.redundantPorts)
+        assertEquals(listOf(53, 4500, 500, 5060), e.redundantPorts)
         assertFalse(e.tcpLane)
         assertEquals(-1, e.reinjection)
         assertEquals(-1L, e.recvRateLimit)
@@ -162,7 +162,7 @@ class ProfileTest {
         assertEquals(listOf(5060), v.boostPorts)
         assertEquals(listOf("Miami" to "mqvpn://104.64.96.147:10020?key=abc&pin=def"), p.locations)
         val e = EngineSettings.from(v, relayed = false)
-        assertEquals(listOf(5060, 53), e.redundantPorts)
+        assertEquals(listOf(5060, 53, 4500, 500), e.redundantPorts)
         assertEquals(1, e.congestion) // auto with copies: bbr, as on the iPhone
         assertEquals(125_000_000L, e.recvRateLimit)
         assertEquals(1, e.reinjection)
@@ -225,11 +225,14 @@ class ProfileTest {
         val all = engine("copy-to-every-line = all-udp")
         assertTrue(all.redundantEnabled)
         assertEquals(emptyList<Int>(), all.redundantPorts)
-        val none = EngineSettings.from(ProfileValues.of("[General]\ndns-boost = false\n"), relayed = false)
+        val none = EngineSettings.from(ProfileValues.of("[General]\ndns-boost = false\n[Engine]\nvoice-copies = false\n"), relayed = false)
         assertFalse(none.redundantEnabled)
         assertEquals(0, none.congestion) // auto without copies: bbr2
         val ports = engine("copy-to-every-line = 5060, 3478")
-        assertEquals(listOf(5060, 3478, 53), ports.redundantPorts)
+        assertEquals(listOf(5060, 3478, 53, 4500, 500), ports.redundantPorts)
+        val voice = EngineSettings.from(ProfileValues.of("[General]\ndns-boost = false\n"), relayed = false)
+        assertTrue(voice.redundantEnabled)
+        assertEquals(listOf(4500, 500, 5060), voice.redundantPorts)
         val capped = engine("download-limit-mbps = 100")
         assertEquals(12_500_000L, capped.recvRateLimit)
         val relayedLane = EngineSettings.from(ProfileValues.of("[Engine]\ntcp-lane = true\n"), relayed = true)
@@ -493,7 +496,7 @@ class ProfileTest {
             "general.disconnect-on-sleep", "general.auto-reconnect", "general.reconnect-interval", "general.on-demand",
             "general.pause-on-wifi", "general.pause-on-cellular", "general.log-level",
             "engine.mode", "engine.faxe-mtu", "engine.scheduler", "engine.server-scheduler", "engine.congestion", "engine.bbr2-fast-convergence",
-            "engine.bbr2-rttvar-compensation", "engine.copy-to-every-line", "engine.reorder", "engine.reorder-ports",
+            "engine.bbr2-rttvar-compensation", "engine.copy-to-every-line", "engine.voice-copies", "engine.reorder", "engine.reorder-ports",
             "engine.reorder-profile", "engine.reorder-max-wait-ms", "engine.tcp-lane", "engine.tcp-lane-mode",
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
             "engine.download-limit-mbps", "engine.multipath", "engine.path-mtu", "engine.pmtud", "engine.tun-mtu",

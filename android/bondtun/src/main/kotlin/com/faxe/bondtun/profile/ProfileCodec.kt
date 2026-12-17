@@ -472,6 +472,9 @@ data class EngineSettings(
 
         private const val MAX_COPY_PORTS = 16
 
+        /** Ports voice-copies adds, as the iPhone does (Model.voicePorts). */
+        val VOICE_PORTS = listOf(4500, 500, 5060)
+
         /** [relayed]: a country location reached through your server (the TCP lane stays off there). */
         fun from(p: ProfileValues, relayed: Boolean): EngineSettings {
             // copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost
@@ -481,6 +484,8 @@ data class EngineSettings(
             if (copy != "off" && !allUdp && copy.isNotEmpty()) ports += ProfileKey.split(copy).mapNotNull { it.toIntOrNull() }
             for (b in p.boostPorts) if (b !in ports) ports += b
             if (p.bool(K.dnsBoost) && 53 !in ports) ports += 53
+            // Wi-Fi Calling (4500, 500) and SIP (5060): every other UDP flow stays on one line
+            if (p.bool(K.voiceCopies)) for (v in VOICE_PORTS) if (v !in ports) ports += v
             val redundant = allUdp || ports.isNotEmpty()
 
             val scheduler = p.string(K.scheduler).lowercase()

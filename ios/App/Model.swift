@@ -381,6 +381,11 @@ struct AppConfig: Codable, Equatable {
         }
     }
 
+    /// Ports voice-copies adds: Wi-Fi Calling (IPsec NAT-T 4500, IKE 500) and SIP (5060).
+    /// With the default scheduler every other UDP flow stays on one line, so
+    /// without these a call goes choppy whenever its one line weakens.
+    static let voicePorts: [UInt16] = [4500, 500, 5060]
+
     /// DST-PORT …,BOOST rules that are on.
     var callPorts: [UInt16] {
         var out: [UInt16] = []
@@ -445,6 +450,7 @@ struct AppConfig: Codable, Equatable {
         var ports: [UInt16] = (copy == "off" || allUDP) ? [] : ProfileKey.split(copy).compactMap { UInt16($0) }
         for p in callPorts where !ports.contains(p) { ports.append(p) }
         if bool(K.dnsBoost) && !ports.contains(53) { ports.append(53) }
+        if bool(K.voiceCopies) { for p in Self.voicePorts where !ports.contains(p) { ports.append(p) } }
         let redundant = allUDP || !ports.isEmpty
         let copied = allUDP ? [] : Array(ports.prefix(SplitSettings.maxRedundantPorts))
         SplitSettings(scheduler: Scheduler(profileName: string(K.scheduler)) ?? .wlbUdpPin,
