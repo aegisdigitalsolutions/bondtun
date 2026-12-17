@@ -293,10 +293,10 @@ class ProfileTest {
     }
 
     @Test
-    fun deadAfterIsTheEnginesOwnUnlessSet() {
+    fun deadAfterIs20UnlessSet() {
         fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
-        assertNull(ProfileKeys.byId.getValue(K.deadAfter).defaultValue) // the engine's own (120 s)
-        assertEquals(0, engine("").deadAfterMs)
+        assertEquals("20", ProfileKeys.byId.getValue(K.deadAfter).defaultValue) // not the engine's own 120 s
+        assertEquals(20_000, engine("").deadAfterMs)
         assertEquals(20_000, engine("dead-after = 20").deadAfterMs)
         assertEquals(5_000, engine("dead-after = 5").deadAfterMs) // under 20 (keepalives every 15 s): unusual, used anyway
         assertEquals(Int.MAX_VALUE, engine("dead-after = 99999999").deadAfterMs) // ms past what an Int holds: the most it holds
