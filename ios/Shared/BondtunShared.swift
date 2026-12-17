@@ -18,6 +18,9 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var teamKey: String = ""
     /// Use lines other devices share (the S26, another iPhone...).
     var borrowLines: Bool = true
+    /// Lane mode ([Lines] wifi = lane): borrow only lenders' cellular, never a
+    /// lender's Wi-Fi uplink (it is the same capped box this Wi-Fi is on).
+    var borrowCellOnly: Bool = false
     /// Share this device's cellular line with my other devices.
     var shareCellular: Bool = false
     /// Extra addresses to look for sharing devices at (besides the local network scan).
@@ -41,6 +44,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
         static let killSwitch = "bt.killSwitch", lagLimit = "bt.borrowedLagLimitMs"
+        static let cellOnly = "bt.borrowCellOnly"
     }
 
     init() {}
@@ -56,6 +60,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         dns = dnsList.isEmpty ? ["1.1.1.1", "1.0.0.1"] : dnsList
         teamKey = (d?[Key.teamKey] as? String) ?? ""
         borrowLines = bool(Key.borrow, true)
+        borrowCellOnly = bool(Key.cellOnly, false)
         shareCellular = bool(Key.share, false)
         peers = strings(Key.peers)
         deviceName = (d?[Key.name] as? String) ?? "iPhone"
@@ -73,6 +78,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.dns] = dns
         d[Key.teamKey] = teamKey
         d[Key.borrow] = NSNumber(value: borrowLines)
+        d[Key.cellOnly] = NSNumber(value: borrowCellOnly)
         d[Key.share] = NSNumber(value: shareCellular)
         d[Key.peers] = peers
         d[Key.name] = deviceName

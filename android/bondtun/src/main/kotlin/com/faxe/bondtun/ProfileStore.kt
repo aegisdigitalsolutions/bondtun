@@ -104,7 +104,7 @@ object ProfileStore {
         val v = values
         save(
             ProfileCodec.firstProfile(
-                wifi = v.string(K.wifi) != "off",
+                wifi = v.wifiLine,
                 cellular = v.string(K.cellular) != "off",
                 shareWifi = v.bool(K.shareWifi),
                 teamKey = v.string(K.teamKey),
@@ -140,7 +140,11 @@ val ProfileValues.teamKey: String get() = string(K.teamKey)
 /** The name the other devices see (as “name cell”). */
 val ProfileValues.deviceName: String get() = string(K.deviceName).ifEmpty { "Android" }
 
-val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi)
+/** Lend Wi-Fi too; never in lane mode, where Wi-Fi is the capped box everyone shares. */
+val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi) && !wifiLane
+
+/** [Lines] wifi = lane: Wi-Fi only links the devices, no traffic out through it. */
+val ProfileValues.wifiLane: Boolean get() = string(K.wifi).lowercase() == "lane"
 /** Seconds reconnecting before traffic goes direct; 0: never. */
 val ProfileValues.goDirectAfterSec: Int get() = int(K.goDirectAfter)?.coerceAtLeast(0) ?: 0
 val ProfileValues.bothSims: Boolean get() = bool(K.bothSims)
@@ -152,6 +156,6 @@ val ProfileValues.canShare: Boolean get() = bool(K.share) && teamKey.isNotBlank(
 
 val ProfileValues.skipApps: List<String> get() = list(K.skipApps)
 
-val ProfileValues.wifiLine: Boolean get() = string(K.wifi).lowercase() != "off"
+val ProfileValues.wifiLine: Boolean get() = string(K.wifi).lowercase() !in setOf("off", "lane")
 
 val ProfileValues.cellularLine: Boolean get() = string(K.cellular).lowercase() != "off"

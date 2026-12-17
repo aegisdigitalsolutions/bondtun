@@ -484,8 +484,8 @@ enum ProfileKeys {
                    note: "How much room delay compensation adds, × the delay swing. Protocol: 1.", protocolValue: "1"),
 
         // MARK: Lines
-        ProfileKey(section: "Lines", name: "wifi", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
-                   note: "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
+        ProfileKey(section: "Lines", name: "wifi", kind: .choice(["on", "off", "backup", "lane"]), defaultValue: "on",
+                   note: "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail. lane: Wi-Fi only links your devices (borrowing and lending cellular); no traffic goes out through the Wi-Fi's own internet, for a capped box or hotspot. It is still the last resort when the server is down and go-direct-after kicks in."),
         ProfileKey(section: "Lines", name: "cellular", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
                    note: "Use this phone's cellular as a line. backup: as for wifi."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",

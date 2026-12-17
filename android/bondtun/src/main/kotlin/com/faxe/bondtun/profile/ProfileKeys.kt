@@ -413,8 +413,8 @@ object ProfileKeys {
             platform = A),
 
         // Lines
-        ProfileKey("Lines", "wifi", Kind.Choice(listOf("on", "off", "backup")), "on",
-            "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
+        ProfileKey("Lines", "wifi", Kind.Choice(listOf("on", "off", "backup", "lane")), "on",
+            "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail. lane: Wi-Fi only links your devices (lending cellular); no traffic goes out through the Wi-Fi's own internet and share-wifi is ignored, for a capped box or hotspot. It is still the last resort when the server is down and go-direct-after kicks in."),
         ProfileKey("Lines", "cellular", Kind.Choice(listOf("on", "off", "backup")), "on",
             "Use this phone's cellular as a line. backup: as for wifi.",
             androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),

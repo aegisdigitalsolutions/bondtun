@@ -361,10 +361,13 @@ struct AppConfig: Codable, Equatable {
         exits[i] = e
     }
 
+    /// Wi-Fi carries traffic to the server itself (not off, not lane).
+    var wifiIsLine: Bool { !["off", "lane"].contains(string(K.wifi)) }
+
     /// The [Lines] settings as the Lines screen edits them.
     var lines: LinesConfig {
         get {
-            LinesConfig(wifi: string(K.wifi) != "off", cellular: string(K.cellular) != "off",
+            LinesConfig(wifi: wifiIsLine, cellular: string(K.cellular) != "off",
                         borrow: bool(K.borrow), share: bool(K.share), teamKey: string(K.teamKey),
                         deviceName: string(K.deviceName), peers: list(K.peers))
         }
@@ -478,7 +481,7 @@ struct AppConfig: Codable, Equatable {
         var backup: Set<TransportKind> = []
         if string(K.wifi) == "backup" { backup.insert(.wifi) }
         if string(K.cellular) == "backup" { backup.insert(.cellular) }
-        PathPolicy(wifi: string(K.wifi) != "off", cellular: string(K.cellular) != "off",
+        PathPolicy(wifi: wifiIsLine, cellular: string(K.cellular) != "off",
                    backup: backup).merged(into: &d)
 
         var bt = BondtunTunnelConfig()
@@ -495,6 +498,7 @@ struct AppConfig: Codable, Equatable {
         bt.dns = dns.isEmpty ? ["1.1.1.1", "1.0.0.1"] : dns
         bt.teamKey = string(K.teamKey)
         bt.borrowLines = bool(K.borrow)
+        bt.borrowCellOnly = string(K.wifi) == "lane"
         bt.shareCellular = bool(K.share)
         bt.peers = list(K.peers)
         let name = string(K.deviceName)

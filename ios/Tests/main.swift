@@ -143,6 +143,15 @@ var lagOff = c
 lagOff.set(K.borrowedLagLimit, "0")
 check(BondtunTunnelConfig(providerConfiguration: lagOff.providerConfiguration(for: c.exits[0])).borrowedLagLimitMs == 0,
       "lag limit 0 (never) reaches the tunnel")
+// wifi = lane: no direct Wi-Fi line, borrow only lenders' cellular, Lines screen shows Wi-Fi off.
+check(!BondtunTunnelConfig(providerConfiguration: d).borrowCellOnly, "borrows any uplink by default")
+var lane = c
+lane.set(K.wifi, "lane")
+let laneD = lane.providerConfiguration(for: c.exits[0])
+check(!PathPolicy(providerConfiguration: laneD).wifi && PathPolicy(providerConfiguration: laneD).cellular,
+      "lane: Wi-Fi is not a line, cellular is")
+check(BondtunTunnelConfig(providerConfiguration: laneD).borrowCellOnly, "lane: borrow cellular only")
+check(!lane.lines.wifi && lane.string(K.wifi) == "lane", "lane: Lines screen shows Wi-Fi off, value kept")
 // The website name the tunnel shows: only for a server link with the server's
 // key, which the phone then checks the server by.
 let sniKey = ProfileKeys.all.first { $0.id == K.sni }

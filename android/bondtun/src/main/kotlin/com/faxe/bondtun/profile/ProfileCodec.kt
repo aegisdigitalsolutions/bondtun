@@ -536,7 +536,7 @@ data class EngineSettings(
                 bbr2RttvarCompensation = optBool(K.bbr2RttvarCompensation),
                 uploadQueuePackets = p.int(K.uploadQueue) ?: 0,
                 uploadFairQueueBytes = rate(p.int(K.fairQueueKB) ?: 0, 1024),
-                wifi = wifi != "off",
+                wifi = wifi != "off" && wifi != "lane",
                 wifiBackup = wifi == "backup",
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",

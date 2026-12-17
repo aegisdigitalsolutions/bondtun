@@ -302,10 +302,11 @@ final class RelayManager {
             let shown = String(cString: name)
             var l = lenders[addr] ?? Lender(name: shown, address: addr, mask: mask, lastSeen: 0, refusedKey: false)
             l.name = shown.isEmpty ? Self.ipString(addr) : shown
-            l.mask = mask
+            // lane mode: a lender's Wi-Fi uplink is the capped box we share
+            l.mask = config.borrowCellOnly ? mask & ~(1 << UInt8(BT_UPLINK_WIFI)) : mask
             l.lastSeen = Self.nowMs()
             lenders[addr] = l
-            for u in 0..<UInt8(BT_UPLINKS) where mask & (1 << u) != 0 { ensureSlot(addr, uplink: u, name: l.name) }
+            for u in 0..<UInt8(BT_UPLINKS) where l.mask & (1 << u) != 0 { ensureSlot(addr, uplink: u, name: l.name) }
         }
     }
 

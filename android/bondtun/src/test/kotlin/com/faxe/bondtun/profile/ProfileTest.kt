@@ -2,6 +2,9 @@
 package com.faxe.bondtun.profile
 
 import com.faxe.bondtun.goDirectAfterSec
+import com.faxe.bondtun.shareWifi
+import com.faxe.bondtun.wifiLane
+import com.faxe.bondtun.wifiLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -240,6 +243,19 @@ class ProfileTest {
         assertEquals(-1L, relayedLane.recvRateLimit)
         val backup = EngineSettings.from(ProfileValues.of("[Lines]\ncellular = backup\nwifi = off\n"), relayed = false)
         assertTrue(backup.cellular && backup.cellularBackup && !backup.wifi)
+        // lane: Wi-Fi only links devices, so it is not a line of the tunnel
+        val lane = EngineSettings.from(ProfileValues.of("[Lines]\nwifi = lane\n"), relayed = false)
+        assertTrue(lane.cellular && !lane.wifi && !lane.wifiBackup)
+    }
+
+    @Test
+    fun laneNeverLendsWifi() {
+        val lane = ProfileValues.of("[Lines]\nwifi = lane\nshare-wifi = true\n")
+        assertTrue(lane.wifiLane)
+        assertFalse(lane.wifiLine)
+        assertFalse(lane.shareWifi)
+        val on = ProfileValues.of("[Lines]\nshare-wifi = true\n")
+        assertTrue(on.wifiLine && on.shareWifi && !on.wifiLane)
     }
 
     @Test
