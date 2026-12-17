@@ -5,7 +5,7 @@ name: Android → Bondtun APK
 # tools/apk-share.sh serves the newest one to the phone.
 on:
   push:
-    paths: ['android/**', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/android-patches.sh', 'tools/android/**', '.github/workflows/android-apk.yml']
+    paths: ['android/**', 'relay/*.c', 'relay/*.h', 'core/**', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/android-patches.sh', 'tools/android/**', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
 jobs:

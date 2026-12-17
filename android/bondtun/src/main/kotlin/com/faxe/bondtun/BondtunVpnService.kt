@@ -19,6 +19,10 @@ import com.mqvpn.sdk.core.MqvpnVpnService
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.TunnelInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 class BondtunVpnService : MqvpnVpnService() {
 
@@ -39,6 +43,10 @@ class BondtunVpnService : MqvpnVpnService() {
     private var fallbackArmed = false                      // main thread
     private val goDirect = Runnable { goDirectNow() }
 
+    // The lines your other devices lend (Borrow.kt), bonded beside this phone's own.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var borrower: Borrower? = null
+
     override fun onCreate() {
         super.onCreate()
         Notifications.ensureChannels(this)
@@ -49,9 +57,13 @@ class BondtunVpnService : MqvpnVpnService() {
                 acquire()
             }
         EventLog.add("Tunnel service: keeping the CPU awake while it runs" + if (wakeLock == null) " (refused)" else "")
+        borrower = Borrower(this, scope) { setBorrowedLines(it) }.also { it.start() }
     }
 
     override fun onDestroy() {
+        borrower?.stop()
+        borrower = null
+        scope.cancel()
         handler.removeCallbacks(goDirect)
         closeDirect(null)
         wakeLock?.let { if (it.isHeld) it.release() }
