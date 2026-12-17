@@ -232,7 +232,7 @@ enum ProfileKeys {
                    note: "Use IPv6 inside the tunnel when your server hands it out. Off: IPv4 only; IPv6 is blocked inside the tunnel so nothing goes around it."),
         ProfileKey(section: "General", name: "kill-switch", kind: .bool, defaultValue: "false",
                    note: "Block all internet while the tunnel is reconnecting: traffic waits for the tunnel instead of going around it."),
-        ProfileKey(section: "General", name: "go-direct-after", kind: .int(5...600, zero: true), defaultValue: "0",
+        ProfileKey(section: "General", name: "go-direct-after", kind: .int(5...600, zero: true), defaultValue: "15",
                    note: "When your server can't be reached for this many seconds, traffic goes direct (outside the tunnel, so your carrier sees it) until the server is back, then goes back in by itself. 0: off, traffic waits for the tunnel. Never with kill-switch, nor with include-all-networks (iOS sends everything into the tunnel then)."),
         ProfileKey(section: "General", name: "include-all-networks", kind: .bool, defaultValue: "false",
                    note: "Send every app through the tunnel, even apps that try to skip VPNs. Risky on iPhone: after an app update, or if the tunnel stops badly, iOS can leave the phone with no internet at all until you restart it. Can also break AirDrop and some Apple features."),

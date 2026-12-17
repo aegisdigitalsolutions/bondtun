@@ -306,9 +306,11 @@ class ProfileTest {
     }
 
     @Test
-    fun goDirectAfterIsOffUnlessSet() {
-        assertEquals("0", ProfileKeys.byId.getValue(K.goDirectAfter).defaultValue)
-        assertEquals(0, ProfileValues.of("").goDirectAfterSec)
+    fun goDirectAfterIs15UnlessSet() {
+        // A dead server must never blackhole the phone: direct after 15 s unless set.
+        assertEquals("15", ProfileKeys.byId.getValue(K.goDirectAfter).defaultValue)
+        assertEquals(15, ProfileValues.of("").goDirectAfterSec)
+        assertEquals(0, ProfileValues.of("[General]\ngo-direct-after = 0\n").goDirectAfterSec)
         assertEquals(30, ProfileValues.of("[General]\ngo-direct-after = 30\n").goDirectAfterSec)
         assertEquals(2, ProfileValues.of("[General]\ngo-direct-after = 2\n").goDirectAfterSec) // under 5: unusual, used anyway
         assertEquals(0, ProfileValues.of("[General]\ngo-direct-after = -2\n").goDirectAfterSec) // below 0: off
