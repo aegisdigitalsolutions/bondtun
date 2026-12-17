@@ -807,4 +807,164 @@ patch(CTRL,
       '    {"bondtun_get_cc", ctrl_cmd_bondtun_get_cc},\n'
       '    {"bondtun_set_cc", ctrl_cmd_bondtun_set_cc},\n};\n',
       "live BBR numbers: in the dispatch table")
+
+# 13. Voice copies to the phones (tools/engine/voice_match.c). The engine's
+# redundant mode copies what a phone SENDS onto every line; what the server
+# sends back went out once, and wlb-udp-pin keeps each UDP flow on one line,
+# so the audio you hear on a call broke up whenever that line weakened. Here
+# UDP from a voice port (Wi-Fi Calling's 4500 and 500, SIP's 5060; bondtun.conf
+# [Send] voice-ports) goes out on each of the phone's lines whose queue is
+# within 250 ms of the best one, with the tracker the phones use
+# (redundant_tx.c): when no line can carry the call alone it sends once. The
+# phone's app keeps the first copy (IPsec and RTP drop duplicates). Packets
+# behind a queue, stamped for reordering, or on a one-line phone go out as
+# before.
+SVR = "src/mqvpn_server.c"
+patch(SVR,
+      '#include "reorder_tx.h"\n',
+      '#include "reorder_tx.h"\n#include "redundant_tx.h" /* Bondtun 13: voice copies */\n',
+      "voice copies: the tracker's header")
+patch(SVR,
+      "    mqvpn_scheduler_t eff_sched;\n    int sched_swapped;\n",
+      "    mqvpn_scheduler_t eff_sched;\n    int sched_swapped;\n"
+      "\n"
+      "    /* Bondtun 13: voice copies to this phone, made on its first voice\n"
+      "     * packet; the lines a copy may take, refreshed every 100 ms */\n"
+      "    mqvpn_redundant_tx_t *bt_voice_tx;\n"
+      "    uint64_t bt_voice_refresh_us;\n"
+      "    int bt_voice_npaths;\n"
+      "    uint64_t bt_voice_path[MQVPN_MAX_PATHS];\n",
+      "voice copies: per-phone state")
+patch(SVR,
+      "svr_conn_free(svr_conn_t *conn)\n{\n    if (!conn) return;\n",
+      "svr_conn_free(svr_conn_t *conn)\n{\n    if (!conn) return;\n"
+      "    mqvpn_redundant_tx_free(conn->bt_voice_tx);\n    conn->bt_voice_tx = NULL;\n",
+      "voice copies: freed with the connection")
+patch(SVR,
+      "    svr_conn_t *conn = (svr_conn_t *)ud;\n"
+      "    if (conn) {\n"
+      "        conn->dgram_acked_cnt++;\n",
+      "    svr_conn_t *conn = (svr_conn_t *)ud;\n"
+      "    /* Bondtun 13: a second copy's ack is not a second packet */\n"
+      "    if (conn && conn->bt_voice_tx && mqvpn_redundant_tx_on_acked(conn->bt_voice_tx, id) == 0)\n"
+      "        return;\n"
+      "    if (conn) {\n"
+      "        conn->dgram_acked_cnt++;\n",
+      "voice copies: acks")
+patch(SVR,
+      "    svr_conn_t *conn = (svr_conn_t *)ud;\n"
+      "    if (!conn) return 0;\n"
+      "    mqvpn_server_t *s = conn->server;\n"
+      "    conn->dgram_lost_cnt++;\n",
+      "    svr_conn_t *conn = (svr_conn_t *)ud;\n"
+      "    if (!conn) return 0;\n"
+      "    /* Bondtun 13: a lost copy whose packet another copy carried, or may\n"
+      "     * still carry, is not a lost packet */\n"
+      "    if (conn->bt_voice_tx && mqvpn_redundant_tx_on_lost(conn->bt_voice_tx, id) == 0) return 0;\n"
+      "    mqvpn_server_t *s = conn->server;\n"
+      "    conn->dgram_lost_cnt++;\n",
+      "voice copies: losses")
+patch(SVR,
+      "int\nmqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)\n",
+      open(f"{TOOLS}/engine/voice_match.c").read() + r"""
+/* The phone's lines a copy may take (active, not standby or frozen), from
+ * xquic's stats every 100 ms, with each line's delay, rate and bytes in flight
+ * for the tracker. Returns how many. */
+static int
+bt_voice_refresh(mqvpn_server_t *s, svr_conn_t *conn, uint64_t now)
+{
+    if (conn->bt_voice_refresh_us && now - conn->bt_voice_refresh_us < 100000)
+        return conn->bt_voice_npaths;
+    conn->bt_voice_refresh_us = now ? now : 1;
+    int n = 0;
+    xqc_conn_stats_t st = xqc_conn_get_stats(s->engine, &conn->cid);
+    for (uint32_t i = 0; st.paths_info && i < st.paths_info_count && n < MQVPN_MAX_PATHS; i++) {
+        const xqc_path_metrics_t *p = &st.paths_info[i];
+        if (p->path_state != MQVPN_XQC_PATH_STATE_ACTIVE) continue;
+        if (p->path_app_status == XQC_APP_PATH_STATUS_FROZEN
+            || p->path_app_status == XQC_APP_PATH_STATUS_STANDBY)
+            continue;
+        conn->bt_voice_path[n] = p->path_id;
+        mqvpn_redundant_tx_bind_path(conn->bt_voice_tx, n, p->path_id);
+        mqvpn_redundant_tx_set_path_metrics(conn->bt_voice_tx, n, p->path_min_rtt,
+                                            p->path_est_bw, p->path_bytes_in_flight);
+        n++;
+    }
+    free(st.paths_info);
+    for (int i = n; i < conn->bt_voice_npaths; i++)
+        mqvpn_redundant_tx_detach_path(conn->bt_voice_tx, i);
+    conn->bt_voice_npaths = n;
+    if (n) {
+        int usable[MQVPN_MAX_PATHS];
+        for (int i = 0; i < n; i++) usable[i] = i;
+        int mode = mqvpn_redundant_tx_update_mode(conn->bt_voice_tx, usable, n, now);
+        if (mode > 0)
+            LOG_I(s, "voice copies: no line can carry the call alone; sending once");
+        else if (mode < 0)
+            LOG_I(s, "voice copies: copying onto every line again");
+    }
+    return n;
+}
+
+/* Send one framed voice packet as copies. 1: at least one copy went out.
+ * 0: send it the ordinary way (one line, no tracker, or nothing taken). */
+static int
+bt_voice_send(mqvpn_server_t *s, svr_conn_t *conn, const uint8_t *frame, size_t n)
+{
+    if (!conn->bt_voice_tx) {
+        conn->bt_voice_tx = mqvpn_redundant_tx_new();
+        if (!conn->bt_voice_tx) return 0;
+    }
+    uint64_t now = now_us();
+    int np = bt_voice_refresh(s, conn, now);
+    if (np < 2) return 0;
+    if (mqvpn_redundant_tx_overload_bypass(conn->bt_voice_tx, now)) return 0;
+    int usable[MQVPN_MAX_PATHS], sel[MQVPN_MAX_PATHS], paths[MQVPN_MAX_PATHS];
+    uint64_t ids[MQVPN_MAX_PATHS];
+    for (int i = 0; i < np; i++) usable[i] = i;
+    int k = mqvpn_redundant_tx_select(conn->bt_voice_tx, usable, np, sel, now);
+    int accepted = 0;
+    uint32_t gen = conn->session_gen;
+    for (int j = 0; j < k; j++) {
+        uint64_t id = 0;
+        xqc_int_t r = xqc_h3_ext_datagram_send_on_path(
+            conn->h3_conn, (void *)frame, n, &id, mqvpn_dgram_qos_level(conn->eff_sched),
+            conn->bt_voice_path[sel[j]]);
+        if (r >= 0) {
+            ids[accepted] = id;
+            paths[accepted++] = sel[j];
+        }
+        /* a send can end the session: no more copies on it */
+        if (conn->session_gen != gen) break;
+    }
+    mqvpn_redundant_tx_commit(conn->bt_voice_tx, ids, paths, accepted, now, n);
+    if (accepted) s->dgram_sent++;
+    return accepted ? 1 : 0;
+}
+
+int
+mqvpn_server_on_tun_packet(mqvpn_server_t *s, const uint8_t *pkt, size_t len)
+""",
+      "voice copies: matching and sending")
+patch(SVR,
+      "    if (target->dgram_fq && !mqvpn_dgram_fq_empty(target->dgram_fq)) {\n"
+      "        xret = -XQC_EAGAIN; /* wait behind the packets already queued */\n",
+      "    /* Bondtun 13: a voice packet goes out as copies (behind queued\n"
+      "     * packets a copy would overtake them, so not then) */\n"
+      "    if (!do_stamp && !(target->dgram_fq && !mqvpn_dgram_fq_empty(target->dgram_fq))\n"
+      "        && bt_voice_match(bt_voice_ports, bt_voice_nports, pkt, len)\n"
+      "        && bt_voice_send(s, target, frame_buf, frame_written)) {\n"
+      "        if (frame_buf != stack_buf) free(frame_buf);\n"
+      "        return MQVPN_OK;\n"
+      "    }\n"
+      "    if (target->dgram_fq && !mqvpn_dgram_fq_empty(target->dgram_fq)) {\n"
+      "        xret = -XQC_EAGAIN; /* wait behind the packets already queued */\n",
+      "voice copies: in the send to a phone")
+# bondtun.conf voice-ports reaches the setter (server_tuning.c, section 7)
+patch(LINUX,
+      "#define BT_SET_HOLD mqvpn_bondtun_set_hold_limit\n",
+      "#define BT_SET_HOLD mqvpn_bondtun_set_hold_limit\n"
+      "void mqvpn_bondtun_set_voice_ports(const uint16_t *ports, int n);\n"
+      "#define BT_SET_VOICE mqvpn_bondtun_set_voice_ports\n",
+      "voice copies: bondtun.conf voice-ports")
 PY

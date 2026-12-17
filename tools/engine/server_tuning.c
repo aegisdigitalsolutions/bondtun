@@ -5,7 +5,8 @@
  * [Send] for everything the server sends, all your devices together:
  * limit-mbps, follow-percent, follow-window-ms, follow-start-mbps, burst-kb
  * (the budget), queue and fair-queue-kb (the queues before the lines) and
- * hold-limit. Read once when the server starts, before it builds its
+ * hold-limit, and voice-ports (the source ports whose packets go out on
+ * every line of a phone, section 13; "off" copies none). Read once when the server starts, before it builds its
  * connection settings (restart it after a change); without the file, and for
  * whatever the file leaves out, everything stays the engine's own.
  * Pasted into platform_linux.c after
@@ -13,6 +14,7 @@
  *   #define BT_SET_LIMITS(l, f, w, s, b)   the send budget (0: the engine's own)
  *   #define BT_SET_QUEUE(packets, bytes)   the queues (0: the engine's own)
  *   #define BT_SET_HOLD(packets)           the hold limit (0: the engine's own)
+ *   #define BT_SET_VOICE(ports, n)         the voice ports (n 0: off)
  *   #define BT_LOG(msg)                    one line in the server's log
  * tools/engine/server_tuning_test.c builds it alone. */
 #include <ctype.h>
@@ -129,6 +131,30 @@ bondtun_server_tuning(const char *path)
                      ok ? "" : " refused (not a number it takes, or out of range)");
             BT_LOG(msg);
             if (ok) applied++;
+        } else if (!strcmp(section, "send") && !strcmp(key, "voice-ports")) {
+            /* "off", or up to 16 ports 1-65535 separated by commas */
+            uint16_t ports[16];
+            int np = 0, ok = 1;
+            if (strcmp(val, "off") && strcmp(val, "none")) {
+                char buf[256];
+                snprintf(buf, sizeof buf, "%s", val);
+                for (char *t = strtok(buf, ","); t && ok; t = strtok(NULL, ",")) {
+                    char *e;
+                    t = bt_trim(t);
+                    long p = strtol(t, &e, 10);
+                    if (e == t || *e || p < 1 || p > 65535 || np == 16) ok = 0;
+                    else ports[np++] = (uint16_t)p;
+                }
+                if (!np) ok = 0;
+            }
+            if (ok) {
+                BT_SET_VOICE(ports, np);
+                snprintf(msg, sizeof msg, "bondtun.conf: send.voice-ports = %s", val);
+                applied++;
+            } else {
+                snprintf(msg, sizeof msg, "bondtun.conf: send.voice-ports = %s refused (off, or up to 16 ports)", val);
+            }
+            BT_LOG(msg);
         } else if (!strcmp(section, "send")) {
             int k = 0;
             double v = 0;

@@ -34,6 +34,10 @@ jobs:
           shellcheck -S warning tools/tune-install.sh
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_tuning_test" tools/engine/server_tuning_test.c
           "$RUNNER_TEMP/server_tuning_test"
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/voice_match_test" tools/engine/voice_match_test.c
+          "$RUNNER_TEMP/voice_match_test"
+          bash -n tools/engine/voice_copies_e2e.sh
+          shellcheck -S warning tools/engine/voice_copies_e2e.sh
 
       - name: Apt mirror
         # The Azure mirror is often throttled and stalls apt (the engine's own CI drops it too).
@@ -69,6 +73,12 @@ jobs:
           sudo apt-get install -y -qq iperf3 netcat-openbsd iptables jq >/dev/null
           sudo "$ENG/scripts/ci_e2e/run_test.sh" "$ENG/build/mqvpn" --log-level info
           sudo "$ENG/scripts/ci_e2e/run_throughput_floor_test.sh" "$ENG/build/mqvpn"
+
+      # Engine patch 13: a call's audio from the server goes out on both of a
+      # phone's lines, every packet arrives while one line dies mid-call, and
+      # voice-ports = off copies nothing.
+      - name: Voice copies to the phones, two lines, one dies mid-call
+        run: sudo bash tools/engine/voice_copies_e2e.sh "$ENG"
 
       - name: A phone's network (a namespace with its own link to the server)
         run: |
