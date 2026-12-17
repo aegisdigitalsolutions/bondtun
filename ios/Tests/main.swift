@@ -159,6 +159,18 @@ check(upgraded.string(K.wifi) == "auto" && upgraded.bool(K.share) && upgraded.st
       "old defaults move to the new ones")
 check(ProfileCodec.parse(ProfileCodec.upgradeDefaults("[Lines]\nwifi = lane\n")).config.string(K.wifi) == "lane",
       "a chosen wifi value stays")
+// Whose internet a Wi-Fi is: the DNS bytes (WifiOwner asks, DnsWire reads).
+let dq = DnsWire.query(id: 0x1234, name: "myip.opendns.com", type: DnsWire.typeA)
+check(dq.count == 12 + 18 + 4 && dq[0] == 0x12 && dq[1] == 0x34, "a DNS question is built")
+var reply = dq
+reply[2] = 0x81; reply[3] = 0x80; reply[7] = 1
+reply += [0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 64, 177, 49, 68]
+check(DnsWire.answers(reply, id: 0x1234, type: DnsWire.typeA).compactMap(DnsWire.ipv4) == ["64.177.49.68"], "A answer read")
+check(DnsWire.answers(reply, id: 0x9999, type: DnsWire.typeA).isEmpty, "another question's answer ignored")
+check(DnsWire.asnName(ip: "64.177.49.68") == "68.49.177.64.origin.asn.cymru.com", "owner question name")
+let txtData: [UInt8] = [UInt8(30)] + Array("7018 | 12.0.0.0/9 | US | arin ".utf8)
+check(DnsWire.asn(fromTXT: DnsWire.txt(txtData)) == 7018 && DnsWire.cappedASNs.contains(7018), "AT&T owner read and capped")
+check(!DnsWire.cappedASNs.contains(21928), "T-Mobile is not capped")
 // wifi = auto (the default): a line, except on a capped Wi-Fi the tunnel spots.
 let autoBt = BondtunTunnelConfig(providerConfiguration: d)
 check(c.string(K.wifi) == "auto" && PathPolicy(providerConfiguration: d).wifi, "auto: Wi-Fi starts as a line")

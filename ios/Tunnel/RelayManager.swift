@@ -323,8 +323,10 @@ final class RelayManager {
         let key = Key(address: addr, uplink: uplink)
         guard slots[key] == nil, let lan, let token, engine.canAddPaths else { return }
         if let until = cooldown[key], Self.nowMs() < until { return }
-        guard let fd = Self.lanSocket(index: lan.index, port: 0) else { return }
         let label = Self.pathLabel(name, uplink)
+        // the same lender answering at a second address is the same line: one path, not two
+        if slots.values.contains(where: { $0.label == label }) { return }
+        guard let fd = Self.lanSocket(index: lan.index, port: 0) else { return }
         var desc = mqvpn_path_desc_t()
         desc.struct_size = UInt32(MemoryLayout<mqvpn_path_desc_t>.size)
         withUnsafeMutableBytes(of: &desc.iface) { dst in

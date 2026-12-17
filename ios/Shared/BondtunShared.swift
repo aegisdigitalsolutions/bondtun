@@ -231,6 +231,32 @@ final class CappedWifi {
 
     var isCapped: Bool { lock.lock(); defer { lock.unlock() }; return capped }
 
+    // Who owns each Wi-Fi's internet (by its router address): AT&T or not,
+    // learned once per network (WifiOwner) and kept 10 minutes.
+    private var owners: [String: (capped: Bool, at: Date)] = [:]
+    private var asking: [String: Date] = [:]
+
+    /// true / false once known, nil while not known yet.
+    func ownerCapped(_ gateway: String) -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        guard let o = owners[gateway], Date().timeIntervalSince(o.at) < 600 else { return nil }
+        return o.capped
+    }
+
+    /// True when the caller should ask now (not asked in the last 30 s).
+    func claimLookup(_ gateway: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let t = asking[gateway], Date().timeIntervalSince(t) < 30 { return false }
+        asking[gateway] = Date()
+        return true
+    }
+
+    /// The answer (nil: no answer, ask again later).
+    func setOwner(_ gateway: String, capped: Bool?) {
+        lock.lock(); defer { lock.unlock() }
+        if let capped { owners[gateway] = (capped, Date()) }
+    }
+
     /// Records the latest look at the Wi-Fi; true when the answer changed.
     @discardableResult
     func update(capped now: Bool, gateway gw: String?) -> Bool {
