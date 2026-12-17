@@ -100,7 +100,8 @@ S26 (Samsung settings):
 - Data saver off (or Bondtun allowed with it on).
 - The CA: Settings → Security and privacy → More security settings → Install
   from device storage → CA certificate → `bondtun-ca.crt`.
-- Two SIMs: profile `[Lines] both-sims = true` asks for a data line on each.
+- Two SIMs: Android gives apps data on the data SIM only, so the second SIM
+  can't be its own line. Put it in a hotspot and join that hotspot's Wi-Fi.
 
 S26 one-time shell (Developer options → Wireless debugging, then an on-phone
 shell such as aShell with Shizuku, or `adb shell` in front of each line from
