@@ -260,8 +260,8 @@ let bondTun = tunnelConfig("")
 check(EngineTuning(providerConfiguration: bondTun).faxeMTU == nil, "Bond Tun by default")
 check(HybridSettings(providerConfiguration: bondTun)?.enabled == false, "TCP lane off by default")
 // dead-after: seconds of silence before the connection counts as dead. Left
-// out, the engine's own (120 s); 20 to 120 (keepalives go every 15 s).
-check(EngineTuning(providerConfiguration: bondTun).deadAfterSec == nil, "dead-after left out: the engine's own")
+// out, 20 s; 20 to 120 (keepalives go every 15 s).
+check(EngineTuning(providerConfiguration: bondTun).deadAfterSec == 20, "dead-after left out: 20 s, so a carrier address change doesn't leave the phone dead for 2 minutes")
 check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 20")).deadAfterSec == 20, "dead-after = 20")
 check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 5")).deadAfterSec == 5,
       "dead-after = 5 is used as typed")
