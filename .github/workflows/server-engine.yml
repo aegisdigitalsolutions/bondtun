@@ -150,7 +150,7 @@ jobs:
           cp /etc/mqvpn/bondtun.conf "$RUNNER_TEMP/template.conf"
           grep -qx "# loss-threshold = 2" /etc/mqvpn/bondtun.conf
           grep -qx "# pacing-gains = 1.25, 0.75, 1, 1, 1.1, 1, 1, 1" /etc/mqvpn/bondtun.conf
-          test "$(grep -c '^# [a-z0-9-]* = ' /etc/mqvpn/bondtun.conf)" -eq 77
+          test "$(grep -c '^# [a-z0-9-]* = ' /etc/mqvpn/bondtun.conf)" -eq 78
 
       - name: The server reads bondtun.conf
         run: |
