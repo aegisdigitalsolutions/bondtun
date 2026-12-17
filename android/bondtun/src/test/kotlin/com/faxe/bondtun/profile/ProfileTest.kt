@@ -1,6 +1,7 @@
 // Profile tests for the S26 (plain JVM: ./gradlew :bondtun:testReleaseUnitTest).
 package com.faxe.bondtun.profile
 
+import com.faxe.bondtun.deviceName
 import com.faxe.bondtun.goDirectAfterSec
 import com.faxe.bondtun.shareWifi
 import com.faxe.bondtun.wifiLane
@@ -58,8 +59,11 @@ class ProfileTest {
     fun templateIsClean() {
         val p = ProfileCodec.parse(ProfileCodec.template())
         assertEquals(emptyList<Diagnostic>(), p.diagnostics)
-        assertEquals("true", p.values[K.share])
-        assertEquals("Android", p.values[K.deviceName])
+        // the Lines settings sit under Advanced: notes in the template, defaults in effect
+        val v = ProfileValues(p.values, p.rules)
+        assertTrue(v.bool(K.share))
+        assertEquals("Android", v.deviceName)
+        assertEquals("auto", v.string(K.wifi))
         // iPhone-only settings are not offered here
         assertFalse(p.values.containsKey("general.on-demand"))
         assertFalse(p.values.containsKey(K.location))
