@@ -494,6 +494,29 @@ var held = Co(reconnectEnabled: true, holdOnFailure: true, goDirect: false)
 _ = held.handle(.configReady(1)); _ = held.handle(.settingsApplied(nil))
 _ = held.handle(.closed(reason: -10))
 check(held.handle(.fallbackDue) == [] && !held.direct, "kill switch or no go-direct-after: never direct")
+// A dead first line (joined to a hotspot whose phone lost its data) must not
+// fail the start: the core moves the handshake to the next line, so the
+// start waits for it, a few tries at most. Not for a refusal (-6, -4, -5),
+// and never when the session doesn't reconnect.
+var st = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+check(st.handle(.closed(reason: -10)) == [] && st.phase == .starting, "first line dead: keep starting on the next")
+check(st.handle(.closed(reason: -10)) == [] && st.handle(.closed(reason: -10)) == [], "and the next")
+check(st.handle(.closed(reason: -10)) == [.failStart(.core(-10))], "every line tried: the start fails")
+var st2 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+_ = st2.handle(.closed(reason: -10))
+check(st2.handle(.configReady(1)) == [.applySettings(1)], "the next line connects: its settings")
+check(st2.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart] && st2.phase == .established, "started")
+var st3 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+check(st3.handle(.closed(reason: -6)) == [.failStart(.core(-6))], "server refused: fails at once")
+var st4 = Co(reconnectEnabled: false, holdOnFailure: false, goDirect: false)
+check(st4.handle(.closed(reason: -10)) == [.failStart(.core(-10))], "no reconnects: fails at once")
+var st5 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
+_ = st5.handle(.configReady(1))
+check(st5.handle(.closed(reason: -10)) == [], "dies while its settings go on: keep starting")
+check(st5.handle(.settingsApplied(nil)) == [] && st5.phase == .starting, "the dead connection's settings don't count")
+check(st5.handle(.configReady(2)) == [.applySettings(2)], "the next connection's do")
+check(st5.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart], "started")
+
 func protection(_ general: String) -> ProtectionSettings {
     ProtectionSettings(providerConfiguration: ProfileCodec.parse("[General]\n\(general)\n").config
         .providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k")))
