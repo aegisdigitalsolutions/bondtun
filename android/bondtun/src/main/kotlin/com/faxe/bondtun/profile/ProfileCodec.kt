@@ -196,6 +196,15 @@ object ProfileCodec {
         return doc.text
     }
 
+    /**
+     * A profile made before wifi = auto has wifi = on written in, which sends
+     * bulk out the capped AT&T Wi-Fi. Run once: wifi on -> auto. Other values stay.
+     */
+    fun upgradeDefaults(text: String): String {
+        val v = parse(text).values
+        return if (v[K.wifi]?.lowercase() == "on") set(text, K.wifi, "auto") else text
+    }
+
     /** Sets one setting (null: back to its default) and returns the new text. */
     fun set(text: String, id: String, value: String?): String {
         val key = ProfileKeys.byId[id] ?: return text
