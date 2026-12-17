@@ -38,6 +38,24 @@ object ProfileStore {
         changes = prefs?.getInt(CHANGES, 0) ?: 0
         val text = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull() ?: firstProfile()
         state.value = make(text)
+        unlinkOnce()
+    }
+
+    /**
+     * Dec 17: every device goes straight to the server. Lending this phone's
+     * lines to the others (over its hotspot or Wi-Fi) is switched off once on
+     * update; Settings can still turn it back on.
+     */
+    private fun unlinkOnce() {
+        val p = prefs ?: return
+        if (p.getBoolean(UNLINKED, false)) return
+        p.edit().putBoolean(UNLINKED, true).apply()
+        if (values.bool(K.share)) {
+            val text = ProfileCodec.set(state.value.text, K.share, "false")
+            writeFile(text)
+            state.value = make(text)
+            EventLog.add("Profile: line sharing turned off; every device now goes straight to the server")
+        }
     }
 
     private fun firstProfile(): String {
@@ -116,6 +134,7 @@ object ProfileStore {
 
     private const val APPLIED = "profile.shared.version"
     private const val CHANGES = "profile.shared.changes"
+    private const val UNLINKED = "profile.unlinked.v1"
 
     private fun make(text: String): State {
         val p = ProfileCodec.parse(text)

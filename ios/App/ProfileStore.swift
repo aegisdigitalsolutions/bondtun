@@ -55,6 +55,21 @@ final class ConfigStore: ObservableObject {
         }
         let wanted = UserDefaults.standard.string(forKey: Self.activeKey) ?? "Default"
         open(profiles.contains { $0.name == wanted } ? wanted : (profiles.first?.name ?? "Default"))
+        unlinkOnce()
+    }
+
+    /// Dec 17: every device goes straight to the server. Borrowing another
+    /// phone's lines (over its hotspot) and lending this one's are switched
+    /// off once on update; the Lines screen can still turn them back on.
+    private static let unlinkedKey = "bondtun.unlinked.v1"
+    private func unlinkOnce() {
+        guard !UserDefaults.standard.bool(forKey: Self.unlinkedKey) else { return }
+        UserDefaults.standard.set(true, forKey: Self.unlinkedKey)
+        var l = config.lines
+        guard l.borrow || l.share else { return }
+        l.borrow = false
+        l.share = false
+        config.lines = l
     }
 
     // MARK: files

@@ -485,7 +485,7 @@ enum ProfileKeys {
                    note: "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
         ProfileKey(section: "Lines", name: "cellular", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
                    note: "Use this phone's cellular as a line. backup: as for wifi."),
-        ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",
+        ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "false",
                    note: "Use lines your other devices share (same team key, same Wi-Fi)."),
         ProfileKey(section: "Lines", name: "borrowed-lines", kind: .choice(["on", "backup"]), defaultValue: "on",
                    note: "backup: borrowed lines only carry traffic when this phone's own lines fail."),

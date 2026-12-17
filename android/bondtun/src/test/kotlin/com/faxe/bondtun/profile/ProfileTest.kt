@@ -55,7 +55,7 @@ class ProfileTest {
     fun templateIsClean() {
         val p = ProfileCodec.parse(ProfileCodec.template())
         assertEquals(emptyList<Diagnostic>(), p.diagnostics)
-        assertEquals("true", p.values[K.share])
+        assertEquals("false", p.values[K.share])
         assertEquals("Android", p.values[K.deviceName])
         // iPhone-only settings are not offered here
         assertFalse(p.values.containsKey("general.on-demand"))
@@ -93,7 +93,7 @@ class ProfileTest {
         assertEquals(256 * 1024L, e.uploadFairQueueBytes)
         assertTrue(e.wifi && e.cellular && !e.wifiBackup && !e.cellularBackup)
         val v = ProfileValues(p.values, p.rules)
-        assertTrue(v.bool(K.share))
+        assertFalse(v.bool(K.share)) // lending is off by default: devices go straight to the server
         assertFalse(v.bool(K.shareWifi))
         assertEquals("s26teamkey", v.string(K.teamKey))
         assertEquals("S26", v.string(K.deviceName))
@@ -149,7 +149,7 @@ class ProfileTest {
         assertEquals(listOf("1.1.1.1", "8.8.8.8"), v.list(K.dnsServer))
         // this phone's lines, sharing, name and skip list stay
         assertEquals("on", v.string(K.wifi))
-        assertTrue(v.bool(K.share))
+        assertFalse(v.bool(K.share))
         assertEquals("S26", v.string(K.deviceName))
         assertEquals("s26teamkey", v.string(K.teamKey))
         assertEquals(listOf("com.chase.sig.android"), v.list(K.skipApps))

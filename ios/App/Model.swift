@@ -172,7 +172,7 @@ enum RulePresets {
 struct LinesConfig: Codable, Equatable {
     var wifi = true
     var cellular = true
-    var borrow = true
+    var borrow = false
     var share = false
     var teamKey = ""
     var deviceName = "iPhone"
