@@ -174,7 +174,7 @@ jobs:
           sudo sh -c "sed 's/^# \([a-z0-9-]* = \)/\1/' '$RUNNER_TEMP/template.conf' >/etc/mqvpn/bondtun.conf"
           restart
           if grep -q refused "$RUNNER_TEMP/read.log"; then exit 1; fi
-          grep -qx "bondtun.conf: 77 settings in effect" "$RUNNER_TEMP/read.log"
+          grep -qx "bondtun.conf: 78 settings in effect" "$RUNNER_TEMP/read.log"
           sudo cp "$RUNNER_TEMP/template.conf" /etc/mqvpn/bondtun.conf
 
       - name: A download through it, then with limit-mbps
