@@ -250,6 +250,10 @@ class ProfileTest {
         // lane: Wi-Fi only links devices, so it is not a line of the tunnel
         val lane = EngineSettings.from(ProfileValues.of("[Lines]\nwifi = lane\n"), relayed = false)
         assertTrue(lane.cellular && !lane.wifi && !lane.wifiBackup)
+        // ...but it still carries call copies, as a voice-only line
+        assertTrue(lane.wifiVoice)
+        assertFalse(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = lane\n[Engine]\nvoice-copies = false\n"), relayed = false).wifiVoice)
+        assertFalse(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = on\n"), relayed = false).wifiVoice)
     }
 
     @Test
@@ -297,6 +301,8 @@ class ProfileTest {
         assertEquals("auto", auto.string(K.wifi))
         assertTrue(EngineSettings.from(auto, relayed = false).wifi)
         assertFalse(EngineSettings.from(auto, relayed = false, cappedWifi = true).wifi)
+        assertTrue(EngineSettings.from(auto, relayed = false, cappedWifi = true).wifiVoice)
+        assertFalse(EngineSettings.from(auto, relayed = false).wifiVoice)
         assertTrue(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = on\n"), relayed = false, cappedWifi = true).wifi)
         try {
             assertTrue(WifiCap.update(WifiCap.Look(true, "192.168.1.254")))

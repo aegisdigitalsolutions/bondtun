@@ -444,6 +444,8 @@ data class EngineSettings(
     val tunOnEngineThread: Boolean = true,
     /** The engine thread's priority as Linux nice, -20 to 19; null: as Android starts it. */
     val threadPriority: Int? = null,
+    /** The capped Wi-Fi (wifi = lane, or auto on it) still carries calls: a voice-only line. */
+    val wifiVoice: Boolean = false,
 ) {
     companion object {
         /** One held packet: xquic's packet record (608 bytes) and its 1.4 KB buffer, as malloc rounds them up. */
@@ -569,6 +571,8 @@ data class EngineSettings(
                 tunOnEngineThread = p.string(K.tunReader).lowercase() != "sdk",
                 // as typed: Linux keeps nice within -20 to 19, and the log says if Android refuses it
                 threadPriority = p.int(K.threadPriority),
+                // calls ride the capped Wi-Fi too (copies only); bulk never does
+                wifiVoice = (wifi == "lane" || (wifi == "auto" && cappedWifi)) && p.bool(K.voiceCopies),
             )
         }
     }

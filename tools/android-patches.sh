@@ -602,6 +602,54 @@ patch(PATHS,
       "            }\n",
       "PathManager: a line that comes back retries the connection now")
 
+# 8. The voice-only line (engine-patches.sh 15). With wifi = lane, or auto on
+# the capped AT&T Wi-Fi, the app sets wifiVoiceOnly: the Wi-Fi path is added
+# with MQVPN_PATH_FLAG_VOICE, so calls get the AT&T box and bulk never does.
+patch(CONFIG,
+      "    val enginePriority: Int? = null,\n) : Parcelable {\n",
+      "    val enginePriority: Int? = null,\n"
+      "    /** Bondtun: the Wi-Fi path carries call copies only (MQVPN_PATH_FLAG_VOICE). */\n"
+      "    val wifiVoiceOnly: Boolean = false,\n"
+      ") : Parcelable {\n",
+      "MqvpnConfig: wifiVoiceOnly")
+patch(BRIDGE,
+      "    const val PATH_FLAG_BACKUP: Int = 1\n",
+      "    const val PATH_FLAG_BACKUP: Int = 1\n"
+      "    /** Bondtun: a voice-only path (MQVPN_PATH_FLAG_VOICE). */\n"
+      "    const val PATH_FLAG_VOICE: Int = 2\n",
+      "NativeBridge: PATH_FLAG_VOICE")
+patch(TUNNEL,
+      "    fun addPath(fd: Int, iface: String, backup: Boolean = false): Long = live(-1L) {\n"
+      "        NativeBridge.reactorAddPath(\n"
+      "            reactorHandle, it, fd, iface, if (backup) NativeBridge.PATH_FLAG_BACKUP else 0,\n"
+      "        )\n"
+      "    }\n",
+      "    fun addPath(fd: Int, iface: String, backup: Boolean = false, voice: Boolean = false): Long = live(-1L) {\n"
+      "        NativeBridge.reactorAddPath(\n"
+      "            reactorHandle, it, fd, iface,\n"
+      "            (if (backup) NativeBridge.PATH_FLAG_BACKUP else 0) or (if (voice) NativeBridge.PATH_FLAG_VOICE else 0),\n"
+      "        )\n"
+      "    }\n",
+      "MqvpnTunnel: addPath takes voice")
+patch(PATHS,
+      "    private val isBackup: (NetworkPath) -> Boolean = { false },\n",
+      "    private val isBackup: (NetworkPath) -> Boolean = { false },\n"
+      "    /** Bondtun: whether a network joins as a voice-only path (MQVPN_PATH_FLAG_VOICE). */\n"
+      "    private val isVoice: (NetworkPath) -> Boolean = { false },\n",
+      "PathManager: isVoice")
+patch(PATHS,
+      "            val h = tunnel.addPath(fd, name, isBackup(event.path))\n",
+      "            val voice = isVoice(event.path)\n"
+      "            val h = tunnel.addPath(fd, name, isBackup(event.path), voice)\n"
+      "            if (voice && h >= 0) Log.i(TAG, \"Path $name is voice-only: calls ride it, nothing else\")\n",
+      "PathManager: adds the voice-only line")
+patch(SESSION,
+      "                isBackup = { path -> isBackupPath(config, path) },\n",
+      "                isBackup = { path -> isBackupPath(config, path) },\n"
+      "                // Bondtun: the capped Wi-Fi carries calls only\n"
+      "                isVoice = { path -> config.wifiVoiceOnly && path.type == com.mqvpn.sdk.network.PathType.WIFI },\n",
+      "Session: the Wi-Fi is voice-only when the config says so")
+
 # 7. Borrowed lines: the S26 bonds the lines your other devices lend (their
 # cellular, through the lender on UDP 4600), as the iPhone does. The reactor
 # takes a path whose datagrams go to a lender (relay/bt_relay.c, compiled in

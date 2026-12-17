@@ -130,7 +130,8 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         },
         pathMtu = e.pathMtu,
         pmtud = e.pmtud,
-        wifiPathEnabled = e.wifi,
+        // the capped Wi-Fi joins as a voice-only line (VoiceLine.kt), unless its guard tripped
+        wifiPathEnabled = e.wifi || (e.wifiVoice && !VoiceLine.tripped),
         cellularPathEnabled = e.cellular,
         ethernetPathEnabled = true,
         wifiPathBackup = e.wifiBackup,
@@ -159,5 +160,6 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         uploadBurstBytes = e.uploadBurstBytes,
         tunOnEngineThread = e.tunOnEngineThread,
         enginePriority = e.threadPriority,
+        wifiVoiceOnly = !e.wifi && e.wifiVoice && !VoiceLine.tripped,
     )
 }
