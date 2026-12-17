@@ -976,6 +976,99 @@ patch(RTX,
       "    if (!pkt || len < 1) return 0;\n"
       "    if (n_ports > 0 && bt_rtp_voice(pkt, len)) return 1; /* Bondtun 14: call audio */\n",
       "call audio: copied from the phone")
+# 15. A voice-only line (profile: wifi = lane / auto on the AT&T Wi-Fi). The
+# phone adds its capped Wi-Fi with MQVPN_PATH_FLAG_VOICE: the path runs
+# STANDBY (the server learns it from PATH_STANDBY), the wlb scheduler sends
+# nothing on a STANDBY path while an AVAILABLE one works, and the call copies
+# (redundant_tx on the phone, section 13 on the server) still go on it. Calls
+# get the AT&T box; bulk never does, unless every other line is down (the
+# last resort Jeff chose). minrtt already ranks STANDBY paths last.
+LIBH = "include/libmqvpn.h"
+CLI = "src/mqvpn_client.c"
+WLB = "third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c"
+patch(LIBH,
+      "#define MQVPN_PATH_FLAG_BACKUP (1u << 0)\n",
+      "#define MQVPN_PATH_FLAG_BACKUP (1u << 0)\n"
+      "/* Bondtun: a voice-only path. STANDBY under every scheduler; wlb sends no\n"
+      " * data on it while another path works, but call copies (redundant mode,\n"
+      " * the server's voice copies) still go on it. */\n"
+      "#define MQVPN_PATH_FLAG_VOICE (1u << 1)\n",
+      "voice-only line: the flag")
+patch(CLI,
+      "client_path_is_backup(const mqvpn_client_t *c, const path_entry_t *p, int bootstrap)\n{\n",
+      "client_path_is_backup(const mqvpn_client_t *c, const path_entry_t *p, int bootstrap)\n{\n"
+      "    if (p->flags & MQVPN_PATH_FLAG_VOICE) return 1; /* Bondtun 15: always STANDBY */\n",
+      "voice-only line: runs STANDBY")
+patch(CLI,
+      "        if (p->xquic_path_live && p->state == PATH_LC_ACTIVE) {\n"
+      "            mqvpn_redundant_tx_bind_path(conn->redundant_tx, i, p->xqc_path_id);\n",
+      "        if (p->xquic_path_live && (p->state == PATH_LC_ACTIVE ||\n"
+      "                                   /* Bondtun 15: call copies ride the voice-only line */\n"
+      "                                   (p->state == PATH_LC_STANDBY &&\n"
+      "                                    (p->flags & MQVPN_PATH_FLAG_VOICE)))) {\n"
+      "            mqvpn_redundant_tx_bind_path(conn->redundant_tx, i, p->xqc_path_id);\n",
+      "voice-only line: call copies from the phone")
+patch(SVR,
+      "        if (p->path_app_status == XQC_APP_PATH_STATUS_FROZEN\n"
+      "            || p->path_app_status == XQC_APP_PATH_STATUS_STANDBY)\n"
+      "            continue;\n",
+      "        /* Bondtun 15: a STANDBY line (the phone's voice-only line) takes copies */\n"
+      "        if (p->path_app_status == XQC_APP_PATH_STATUS_FROZEN)\n"
+      "            continue;\n",
+      "voice-only line: call copies to the phone")
+patch(WLB,
+      '#include "src/congestion_control/xqc_window_filter.h"\n',
+      '#include "src/congestion_control/xqc_window_filter.h"\n'
+      "\n"
+      "/* Bondtun (engine-patches.sh 15): a STANDBY path (a voice-only line) takes\n"
+      " * no data while an AVAILABLE path is up, works and isn't blackholed. */\n"
+      "static xqc_bool_t\n"
+      "bt_standby_waits(xqc_path_ctx_t *path)\n"
+      "{\n"
+      "    if (path->app_path_status != XQC_APP_PATH_STATUS_STANDBY) return XQC_FALSE;\n"
+      "    xqc_list_head_t *pos, *next;\n"
+      "    xqc_list_for_each_safe(pos, next, &path->parent_conn->conn_paths_list) {\n"
+      "        xqc_path_ctx_t *p = xqc_list_entry(pos, xqc_path_ctx_t, path_list);\n"
+      "        if (p == path || p->path_state != XQC_PATH_STATE_ACTIVE\n"
+      "            || p->app_path_status != XQC_APP_PATH_STATUS_AVAILABLE\n"
+      "            || (p->path_flag & XQC_PATH_FLAG_SOCKET_ERROR))\n"
+      "            continue;\n"
+      "        if (p->path_send_ctl && xqc_send_ctl_get_effective_pto_count(p->path_send_ctl) >= 3)\n"
+      "            continue;\n"
+      "        return XQC_TRUE;\n"
+      "    }\n"
+      "    return XQC_FALSE;\n"
+      "}\n",
+      "voice-only line: wlb's test")
+patch(WLB,
+      "    return path->path_state == XQC_PATH_STATE_ACTIVE\n"
+      "           && path->app_path_status != XQC_APP_PATH_STATUS_FROZEN\n"
+      "           && !(path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR);\n",
+      "    return path->path_state == XQC_PATH_STATE_ACTIVE\n"
+      "           && path->app_path_status != XQC_APP_PATH_STATUS_FROZEN\n"
+      "           && !(path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR)\n"
+      "           && !bt_standby_waits(path); /* Bondtun 15 */\n",
+      "voice-only line: wlb skips it")
+patch(WLB,
+      "        if (scan_path->path_state != XQC_PATH_STATE_ACTIVE\n"
+      "            || scan_path->app_path_status == XQC_APP_PATH_STATUS_FROZEN\n"
+      "            || (scan_path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR))\n",
+      "        if (scan_path->path_state != XQC_PATH_STATE_ACTIVE\n"
+      "            || scan_path->app_path_status == XQC_APP_PATH_STATUS_FROZEN\n"
+      "            || (scan_path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR)\n"
+      "            || bt_standby_waits(scan_path)) /* Bondtun 15 */\n",
+      "voice-only line: wlb's healthy scan skips it")
+patch(WLB,
+      "        if (path->path_state != XQC_PATH_STATE_ACTIVE\n"
+      "            || path->app_path_status == XQC_APP_PATH_STATUS_FROZEN\n"
+      "            || (path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR)\n"
+      "            || (reinject && (packet_out->po_path_id == path->path_id)))\n",
+      "        if (path->path_state != XQC_PATH_STATE_ACTIVE\n"
+      "            || path->app_path_status == XQC_APP_PATH_STATUS_FROZEN\n"
+      "            || (path->path_flag & XQC_PATH_FLAG_SOCKET_ERROR)\n"
+      "            || bt_standby_waits(path) /* Bondtun 15 */\n"
+      "            || (reinject && (packet_out->po_path_id == path->path_id)))\n",
+      "voice-only line: wlb's minrtt fallback skips it")
 # bondtun.conf voice-ports reaches the setter (server_tuning.c, section 7)
 patch(LINUX,
       "#define BT_SET_HOLD mqvpn_bondtun_set_hold_limit\n",

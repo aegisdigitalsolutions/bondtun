@@ -203,6 +203,7 @@ object Tunnel {
      */
     fun turnOn(ctx: Context) {
         EventLog.add("Switch: on")
+        VoiceLine.reset()
         ConfigStore.update { it.copy(on = true) }
         ShareService.sync(ctx)
         connect()
@@ -301,7 +302,7 @@ object Tunnel {
             AppConfig(on = true, exits = listOfNotNull(c.currentExit?.copy(name = "", flag = ""))),
         ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts +
             // wifi = auto: joining or leaving a capped Wi-Fi changes the lines
-            "|lane=" + p.wifiLane
+            "|lane=" + p.wifiLane + "|voice-line-off=" + VoiceLine.tripped
 
     private var applyJob: Job? = null
 
@@ -347,11 +348,18 @@ object Tunnel {
             }
             val stats = manager.stats.value
             val paths = manager.paths.value
+            // the capped Wi-Fi as a voice-only line: named so, and watched (VoiceLine.kt)
+            val voiceOnly = ProfileStore.values.wifiLane && !VoiceLine.tripped
+            val voicePath = if (voiceOnly) paths.firstOrNull { it.iface.startsWith("wifi") } else null
+            if (VoiceLine.check(now, voicePath?.let { it.bytesRx + it.bytesTx })) {
+                EventLog.add("Voice line: the AT&T Wi-Fi carried over 30 MB in a minute, so the server isn't keeping it to calls (update it). The line is off until you turn Bondtun off and on.")
+                applyIfRunning()
+            }
             val lanes = paths.map { p ->
                 val prev = lastPaths[p.handle]
                 LaneLive(
                     handle = p.handle,
-                    name = laneName(p.iface),
+                    name = if (p === voicePath) "Wi-Fi · calls" else laneName(p.iface),
                     isCellular = p.iface.startsWith("cell"),
                     status = p.status,
                     rttMs = p.srttMs,
