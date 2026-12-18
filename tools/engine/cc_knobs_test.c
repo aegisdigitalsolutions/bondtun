@@ -70,9 +70,13 @@ main(void)
     CHECK(test_set("events", 0) == 0 && events == 0, "events %u", events);
     CHECK(test_set("in-startup", 0) == 0 && !in_startup, "in-startup off");
 
-    /* outside the range or unknown: refused, left as it was */
+    /* past the usual range: taken. Physically impossible: refused, left as it was */
+    CHECK(test_set("gain", 50) == 0 && near(gain, 50), "gain 50 taken");
+    CHECK(test_set("rounds", 5000) == 0 && rounds == 5000, "rounds past usual taken");
     CHECK(test_set("wait-ms", 0) == -2 && wait_us == 500000, "0 ms refused (a divisor)");
-    CHECK(test_set("gain", 50) == -2 && near(gain, 2.885), "gain 50 refused");
+    CHECK(test_set("events", 256) == -2 && events == 0, "256 doesn't fit a byte");
+    CHECK(test_set("wait-ms", 5e6) == -2 && wait_us == 500000, "past what 32 bits hold in us");
+    CHECK(test_set("gain", -1) == -2, "negative gain refused");
     CHECK(test_set("gain", 0.0 / 0.0) == -2, "NaN refused");
     CHECK(test_set("no-such", 1) == -1, "unknown name");
     CHECK(test_set(NULL, 1) == -1, "no name");
@@ -86,6 +90,27 @@ main(void)
           wait_us, cwnd_bytes, (unsigned long long)rtt_ms, rounds, in_startup, events, cycle[1]);
     /* and the base stays the protocol's after changes */
     CHECK(test_set("gain", 3) == 0 && test_base("gain", &v) == 0 && near(v, 2.885), "base kept");
+
+    /* describe: only what a profile set, in profile units */
+    test_reset();
+    char buf[256];
+    CHECK(test_describe(buf, sizeof buf, 0, "t") == 0, "nothing set: empty");
+    CHECK(test_set("gain", 4.5) == 0 && test_set("wait-ms", 300) == 0, "set two");
+    int n = test_describe(buf, sizeof buf, 0, "t");
+    CHECK(n > 0 && strcmp(buf, "t.gain=4.5;t.wait-ms=300;") == 0, "describe: %s", buf);
+    CHECK(test_describe(buf, 8, 0, "t") == -1, "too small: -1");
+
+    /* by position, for one connection's own set */
+    int gi = test_index("gain"), wi = test_index("wait-ms");
+    CHECK(gi == 0 && wi == 1 && test_index("no-such") == -1, "index %d %d", gi, wi);
+    CHECK(test_check(gi, 100) == 0 && test_check(gi, -1) == -2 && test_check(99, 1) == -1, "check");
+    double saved[16];
+    test_save(saved);
+    test_put(gi, 7);
+    CHECK(near(gain, 7), "put %f", gain);
+    test_restore(saved);
+    CHECK(near(gain, 4.5) && wait_us == 300000, "restore %f %u", gain, wait_us);
+    CHECK(test_count() == 10, "count %d", test_count());
 
     printf(failures ? "cc knob tests: %d failed\n" : "cc knob tests: all passed\n", failures);
     return failures ? 1 : 0;

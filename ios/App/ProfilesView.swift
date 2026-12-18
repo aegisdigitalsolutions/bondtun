@@ -254,6 +254,7 @@ struct KeyFormView: View {
 
 private struct KeyRow: View {
     @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
     let key: ProfileKey
     @State private var draft = ""
     @State private var error: String?
@@ -270,6 +271,14 @@ private struct KeyRow: View {
                 Text(error).font(.footnote).foregroundColor(.btBad)
             } else if let unusual {
                 Text(unusual).font(.footnote).foregroundColor(.btWarn)
+            }
+            // [BBR2] / [BBR]: whether this phone and the server use it (engine-patches.sh 13)
+            if key.section == "BBR2" || key.section == "BBR",
+               store.config.values[key.id] != nil,
+               let s = CcStatus.line(keyID: key.id, info: tunnel.snapshot?.tunnel,
+                                     askServer: ProfileKey.bool(store.config.values[K.serverScheduler] ?? "true") ?? true) {
+                Text(s.text).font(.footnote)
+                    .foregroundColor(s.tone == .ok ? .btGood : s.tone == .warn ? .btWarn : .btBad)
             }
         }
         .padding(.vertical, 2)

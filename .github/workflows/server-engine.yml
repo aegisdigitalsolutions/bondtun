@@ -59,6 +59,18 @@ jobs:
               <"$RUNNER_TEMP/first-packets.txt"
           done
 
+      # One phone's own BBR numbers on the server (engine-patches.sh 13):
+      # in force only for its connection, reported back, setters keep the
+      # server's own.
+      - name: Per-phone BBR numbers
+        run: |
+          B=$(sudo find "$ENG/third_party/xquic/third_party/boringssl/build" -name libssl.a | head -1)
+          C=$(sudo find "$ENG/third_party/xquic/third_party/boringssl/build" -name libcrypto.a | head -1)
+          sudo cc -std=gnu11 -O1 -I "$ENG/third_party/xquic" -I "$ENG/third_party/xquic/include" \
+            -I "$ENG/third_party/xquic/build/include" -o "$RUNNER_TEMP/cc_conn_test" tools/engine/cc_conn_test.c \
+            "$ENG/third_party/xquic/build/libxquic-static.a" "$B" "$C" -lm -lpthread -ldl -lstdc++
+          "$RUNNER_TEMP/cc_conn_test"
+
       # The engine's API tests, built with Bondtun's changes (and with
       # Bondtun's own tests that tools/engine-patches.sh adds to them).
       - name: The engine's API tests, on this build

@@ -3,8 +3,10 @@
 # tests check their keys against this list. Columns (tab-separated):
 # algo, key, the engine's variable, type (f float, u uint32_t, U uint64_t,
 # i int, b bool, c uint8_t), scale (engine value = profile value x scale),
-# lowest and highest profile value. A number used as a divisor never goes
-# below 1.
+# lowest and highest profile value. The lowest is what is physically
+# possible (a number used as a divisor never goes below 1) and the engine
+# refuses below it; the highest is only the usual range the apps show: any
+# value the engine's variable holds is taken (cc_knobs.c).
 bbr2	startup-gain	xqc_bbr2_high_gain	f	1	0.1	10
 bbr2	startup-cwnd-gain	xqc_bbr2_startup_cwnd_gain	f	1	0.1	10
 bbr2	startup-gain-on-loss	xqc_bbr2_startup_pacing_gain_on_lost	f	1	0.1	10

@@ -601,4 +601,90 @@ patch(PATHS,
       "                tunnel.connect()\n"
       "            }\n",
       "PathManager: a line that comes back retries the connection now")
+
+# 7. "Ask the server to match" carries this phone's BBR numbers too
+# (engine-patches.sh 13): what was sent, the server's answer and the
+# profile's numbers this phone itself refused ride in TunnelInfo, for the
+# app to show beside each number.
+TINFO = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/model/TunnelInfo.kt"
+patch(JNI, macro, macro + r"""
+/* engine-patches.sh 13: what this phone asks the server to match, and its answer. */
+int xqc_bondtun_cc_describe(char *buf, size_t len);
+int mqvpn_client_bondtun_cc_echo(mqvpn_client_t *client, char *buf, size_t len);
+
+JNIEXPORT jstring JNICALL
+JNI_FN(bondtunCcDescribe)(JNIEnv *env, jobject thiz)
+{
+    (void)thiz;
+    char buf[2048];
+    if (xqc_bondtun_cc_describe(buf, sizeof buf) < 0) buf[0] = '\0';
+    return (*env)->NewStringUTF(env, buf);
+}
+
+JNIEXPORT jstring JNICALL
+JNI_FN(bondtunCcEcho)(JNIEnv *env, jobject thiz, jlong client)
+{
+    (void)thiz;
+    char buf[600];
+    if (mqvpn_client_bondtun_cc_echo((mqvpn_client_t *)(intptr_t)client, buf, sizeof buf) < 0)
+        buf[0] = '\0';
+    return (*env)->NewStringUTF(env, buf);
+}
+""", "JNI: the numbers sent to the server, and its answer")
+patch(BRIDGE,
+      "    external fun bondtunResetCcValues()\n",
+      "    external fun bondtunResetCcValues()\n\n"
+      "    /** The BBR numbers this phone's profile sets, as sent for the server to match (\"algo.key=value;...\"). */\n"
+      "    external fun bondtunCcDescribe(): String\n\n"
+      "    /** The server's answer on this connection: \"used=N;refused=algo.key:why,...\", \"\" for none. */\n"
+      "    external fun bondtunCcEcho(client: Long): String\n",
+      "NativeBridge: the numbers sent to the server, and its answer")
+patch(TUNNEL,
+      "    fun getState(): Int = live(STATE_CLOSED) { NativeBridge.getState(it) }\n",
+      "    fun getState(): Int = live(STATE_CLOSED) { NativeBridge.getState(it) }\n\n"
+      "    /** Bondtun: the server's answer to this phone's BBR numbers (\"\" for none). */\n"
+      "    fun ccEcho(): String = live(\"\") { NativeBridge.bondtunCcEcho(it) }\n",
+      "MqvpnTunnel: the server's answer")
+patch(TUNNEL,
+      "            NativeBridge.bondtunResetCcValues()\n"
+      "            for ((k, v) in config.ccValues.toSortedMap()) {\n"
+      "                val dot = k.indexOf('.')\n"
+      "                if (dot > 0) warnIf(NativeBridge.bondtunSetCcValue(k.substring(0, dot), k.substring(dot + 1), v), \"BBR number $k\")\n"
+      "            }\n",
+      "            NativeBridge.bondtunResetCcValues()\n"
+      "            val refused = mutableListOf<String>()\n"
+      "            for ((k, v) in config.ccValues.toSortedMap()) {\n"
+      "                val dot = k.indexOf('.')\n"
+      "                if (dot <= 0) continue\n"
+      "                val rc = NativeBridge.bondtunSetCcValue(k.substring(0, dot), k.substring(dot + 1), v)\n"
+      "                warnIf(rc, \"BBR number $k\")\n"
+      "                if (rc != 0) refused += k\n"
+      "            }\n"
+      "            ccRefusedHere = refused\n",
+      "MqvpnTunnel: keeps the numbers the engine refused")
+patch(TUNNEL,
+      "    companion object {\n",
+      "    companion object {\n"
+      "        /** Bondtun: the profile's BBR numbers the engine refused at the last connect (physically impossible). */\n"
+      "        @Volatile var ccRefusedHere: List<String> = emptyList()\n",
+      "MqvpnTunnel: where the refused numbers are kept")
+patch(TINFO,
+      "    val connectedAtMs: Long = 0,\n)\n",
+      "    val connectedAtMs: Long = 0,\n"
+      "    /** Bondtun: the BBR numbers sent for the server to match (null: not asked). */\n"
+      "    val ccSent: String? = null,\n"
+      "    /** Bondtun: the server's answer (\"used=N;refused=algo.key:why,...\"; null: none). */\n"
+      "    val ccServer: String? = null,\n"
+      "    /** Bondtun: the profile's BBR numbers this phone itself refused. */\n"
+      "    val ccRefusedHere: List<String> = emptyList(),\n)\n",
+      "TunnelInfo: the numbers and the server's answer")
+patch(SESSION,
+      "            requestedScheduler = config.scheduler.takeIf { config.requestServerScheduler },\n"
+      "            connectedAtMs = System.currentTimeMillis(),\n",
+      "            requestedScheduler = config.scheduler.takeIf { config.requestServerScheduler },\n"
+      "            connectedAtMs = System.currentTimeMillis(),\n"
+      "            ccSent = if (config.requestServerScheduler) com.mqvpn.sdk.native_.NativeBridge.bondtunCcDescribe().ifEmpty { null } else null,\n"
+      "            ccServer = t.ccEcho().ifEmpty { null },\n"
+      "            ccRefusedHere = MqvpnTunnel.ccRefusedHere,\n",
+      "Session: the numbers and the server's answer reach the app")
 PY

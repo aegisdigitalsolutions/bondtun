@@ -43,8 +43,11 @@ void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 /* engine-patches.sh 11: seconds of silence before the connection counts as dead; 0 keeps stock (120 s). */
 void mqvpn_bondtun_set_dead_after(uint32_t ms);
 // BBR2 / BBR numbers (tools/engine-patches.sh, tools/engine/cc_knobs.tsv):
-// algo "bbr2" or "bbr", the profile key, its value. 0 set, -1 unknown, -2 out of range.
+// algo "bbr2" or "bbr", the profile key, its value. 0 set, -1 unknown, -2 physically
+// impossible (below the lowest, too big for the engine, not a number).
 int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
+// engine-patches.sh 13: xqc_bondtun_cc_describe and mqvpn_client_bondtun_cc_echo
+// come from libmqvpn.h (what this phone asks the server to match, and its answer).
 // Every BBR2 / BBR number back to the protocol's own.
 void mqvpn_bondtun_reset_cc_values(void);
 // Upload limit and follow-% (tools/engine-patches.sh section 6): one budget for every
