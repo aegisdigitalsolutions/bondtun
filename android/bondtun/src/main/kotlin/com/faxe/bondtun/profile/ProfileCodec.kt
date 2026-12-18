@@ -196,6 +196,15 @@ object ProfileCodec {
         return doc.text
     }
 
+    /**
+     * A profile made before wifi = auto has wifi = on written in, which sends
+     * bulk out the capped AT&T Wi-Fi. Run once: wifi on -> auto. Other values stay.
+     */
+    fun upgradeDefaults(text: String): String {
+        val v = parse(text).values
+        return if (v[K.wifi]?.lowercase() == "on") set(text, K.wifi, "auto") else text
+    }
+
     /** Sets one setting (null: back to its default) and returns the new text. */
     fun set(text: String, id: String, value: String?): String {
         val key = ProfileKeys.byId[id] ?: return text
@@ -473,7 +482,7 @@ data class EngineSettings(
         private const val MAX_COPY_PORTS = 16
 
         /** [relayed]: a country location reached through your server (the TCP lane stays off there). */
-        fun from(p: ProfileValues, relayed: Boolean): EngineSettings {
+        fun from(p: ProfileValues, relayed: Boolean, cappedWifi: Boolean = false): EngineSettings {
             // copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost
             val copy = p.string(K.copyToEveryLine).lowercase()
             val allUdp = copy == "all-udp"
@@ -531,7 +540,7 @@ data class EngineSettings(
                 bbr2RttvarCompensation = optBool(K.bbr2RttvarCompensation),
                 uploadQueuePackets = p.int(K.uploadQueue) ?: 0,
                 uploadFairQueueBytes = rate(p.int(K.fairQueueKB) ?: 0, 1024),
-                wifi = wifi != "off",
+                wifi = wifi != "off" && wifi != "lane" && !(wifi == "auto" && cappedWifi),
                 wifiBackup = wifi == "backup",
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",

@@ -18,6 +18,13 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var teamKey: String = ""
     /// Use lines other devices share (the S26, another iPhone...).
     var borrowLines: Bool = true
+    /// Lane mode ([Lines] wifi = lane): borrow only lenders' cellular, never a
+    /// lender's Wi-Fi uplink (it is the same capped box this Wi-Fi is on).
+    var borrowCellOnly: Bool = false
+    /// [Lines] wifi = auto: lane mode only while the Wi-Fi is a capped one.
+    var wifiAuto: Bool = false
+    /// Router addresses of capped Wi-Fi networks ([Lines] capped-gateways).
+    var cappedGateways: [String] = []
     /// Share this device's cellular line with my other devices.
     var shareCellular: Bool = false
     /// Extra addresses to look for sharing devices at (besides the local network scan).
@@ -41,6 +48,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
         static let killSwitch = "bt.killSwitch", lagLimit = "bt.borrowedLagLimitMs"
+        static let cellOnly = "bt.borrowCellOnly", wifiAuto = "bt.wifiAuto", capped = "bt.cappedGateways"
     }
 
     init() {}
@@ -56,6 +64,9 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         dns = dnsList.isEmpty ? ["1.1.1.1", "1.0.0.1"] : dnsList
         teamKey = (d?[Key.teamKey] as? String) ?? ""
         borrowLines = bool(Key.borrow, true)
+        borrowCellOnly = bool(Key.cellOnly, false)
+        wifiAuto = bool(Key.wifiAuto, false)
+        cappedGateways = strings(Key.capped)
         shareCellular = bool(Key.share, false)
         peers = strings(Key.peers)
         deviceName = (d?[Key.name] as? String) ?? "iPhone"
@@ -73,6 +84,9 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.dns] = dns
         d[Key.teamKey] = teamKey
         d[Key.borrow] = NSNumber(value: borrowLines)
+        d[Key.cellOnly] = NSNumber(value: borrowCellOnly)
+        d[Key.wifiAuto] = NSNumber(value: wifiAuto)
+        d[Key.capped] = cappedGateways
         d[Key.share] = NSNumber(value: shareCellular)
         d[Key.peers] = peers
         d[Key.name] = deviceName
@@ -198,5 +212,64 @@ enum SHA256Small {
         var out: [UInt8] = []
         for v in h { out += [UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)] }
         return out
+    }
+}
+
+/// Is the Wi-Fi this device is on a capped one (wifi = auto)? Its router's
+/// address is in the list, or the user turned on Low Data Mode for it.
+/// Shared by PathBinder (no Wi-Fi line) and RelayManager (borrow cellular only).
+final class CappedWifi {
+    private let lock = NSLock()
+    private var capped = false
+    private var gateway: String?
+
+    static func matches(gateways: [String], lowDataMode: Bool, list: [String]) -> Bool {
+        if lowDataMode { return true }
+        let wanted = Set(list.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        return gateways.contains { wanted.contains($0) }
+    }
+
+    /// The whole call: AT&T-owned internet (owner, from WifiOwner), or a
+    /// capped router / Low Data Mode. Jeff's rule: such a Wi-Fi carries no bulk.
+    static func decide(owner: Bool?, gateways: [String], lowDataMode: Bool, list: [String]) -> Bool {
+        owner == true || matches(gateways: gateways, lowDataMode: lowDataMode, list: list)
+    }
+
+    var isCapped: Bool { lock.lock(); defer { lock.unlock() }; return capped }
+
+    // Who owns each Wi-Fi's internet (by its router address): AT&T or not,
+    // learned once per network (WifiOwner) and kept 10 minutes.
+    private var owners: [String: (capped: Bool, at: Date)] = [:]
+    private var asking: [String: Date] = [:]
+
+    /// true / false once known, nil while not known yet.
+    func ownerCapped(_ gateway: String) -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        guard let o = owners[gateway], Date().timeIntervalSince(o.at) < 600 else { return nil }
+        return o.capped
+    }
+
+    /// True when the caller should ask now (not asked in the last 30 s).
+    func claimLookup(_ gateway: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let t = asking[gateway], Date().timeIntervalSince(t) < 30 { return false }
+        asking[gateway] = Date()
+        return true
+    }
+
+    /// The answer (nil: no answer, ask again later).
+    func setOwner(_ gateway: String, capped: Bool?) {
+        lock.lock(); defer { lock.unlock() }
+        if let capped { owners[gateway] = (capped, Date()) }
+    }
+
+    /// Records the latest look at the Wi-Fi; true when the answer changed.
+    @discardableResult
+    func update(capped now: Bool, gateway gw: String?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let changed = now != capped || gw != gateway
+        capped = now
+        gateway = gw
+        return changed
     }
 }

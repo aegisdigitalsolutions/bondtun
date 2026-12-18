@@ -348,6 +348,18 @@ enum ProfileCodec {
         return doc.text
     }
 
+    // MARK: Wi-Fi auto
+
+    /// A profile made before wifi = auto has wifi = on written in, which sends
+    /// bulk out the capped AT&T Wi-Fi. Run once per profile: wifi on -> auto.
+    static func upgradeDefaults(_ text: String) -> String {
+        let v = parse(text).config.values
+        guard v[K.wifi]?.lowercased() == "on" else { return text }
+        var doc = ProfileDocument(text)
+        doc.set(section: "Lines", key: "wifi", value: "auto")
+        return doc.text
+    }
+
     // MARK: Profiles from a link
 
     /// Settings that belong to this phone rather than to a shared profile,

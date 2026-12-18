@@ -143,6 +143,78 @@ var lagOff = c
 lagOff.set(K.borrowedLagLimit, "0")
 check(BondtunTunnelConfig(providerConfiguration: lagOff.providerConfiguration(for: c.exits[0])).borrowedLagLimitMs == 0,
       "lag limit 0 (never) reaches the tunnel")
+// wifi = lane: no direct Wi-Fi line, borrow only lenders' cellular, Lines screen shows Wi-Fi off.
+check(!BondtunTunnelConfig(providerConfiguration: d).borrowCellOnly, "borrows any uplink by default")
+var lane = c
+lane.set(K.wifi, "lane")
+let laneD = lane.providerConfiguration(for: c.exits[0])
+check(!PathPolicy(providerConfiguration: laneD).wifi && PathPolicy(providerConfiguration: laneD).cellular,
+      "lane: Wi-Fi is not a line, cellular is")
+check(BondtunTunnelConfig(providerConfiguration: laneD).borrowCellOnly, "lane: borrow cellular only")
+check(!lane.lines.wifi && lane.string(K.wifi) == "lane", "lane: Lines screen shows Wi-Fi off, value kept")
+// Once: wifi on -> auto (bulk never out an AT&T Wi-Fi), anything else kept.
+let oldProfile = "[Lines]\nwifi = on\nshare = false\ncellular = backup\n"
+let upgraded = ProfileCodec.parse(ProfileCodec.upgradeDefaults(oldProfile)).config
+check(upgraded.string(K.wifi) == "auto" && !upgraded.bool(K.share) && upgraded.string(K.cellular) == "backup",
+      "wifi on moves to auto, nothing else changes")
+check(ProfileCodec.parse(ProfileCodec.upgradeDefaults("[Lines]\nwifi = lane\n")).config.string(K.wifi) == "lane",
+      "a chosen wifi value stays")
+// Whose internet a Wi-Fi is: the DNS bytes (WifiOwner asks, DnsWire reads).
+let dq = DnsWire.query(id: 0x1234, name: "myip.opendns.com", type: DnsWire.typeA)
+check(dq.count == 12 + 18 + 4 && dq[0] == 0x12 && dq[1] == 0x34, "a DNS question is built")
+var reply = dq
+reply[2] = 0x81; reply[3] = 0x80; reply[7] = 1
+reply += [0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 64, 177, 49, 68]
+check(DnsWire.answers(reply, id: 0x1234, type: DnsWire.typeA).compactMap(DnsWire.ipv4) == ["64.177.49.68"], "A answer read")
+check(DnsWire.answers(reply, id: 0x9999, type: DnsWire.typeA).isEmpty, "another question's answer ignored")
+check(DnsWire.asnName(ip: "64.177.49.68") == "68.49.177.64.origin.asn.cymru.com", "owner question name")
+let txtData: [UInt8] = [UInt8(30)] + Array("7018 | 12.0.0.0/9 | US | arin ".utf8)
+check(DnsWire.asn(fromTXT: DnsWire.txt(txtData)) == 7018 && DnsWire.cappedASNs.contains(7018), "AT&T owner read and capped")
+check(!DnsWire.cappedASNs.contains(21928), "T-Mobile is not capped")
+// wifi = auto (the default): a line, except on a capped Wi-Fi the tunnel spots.
+let autoBt = BondtunTunnelConfig(providerConfiguration: d)
+check(c.string(K.wifi) == "auto" && PathPolicy(providerConfiguration: d).wifi, "auto: Wi-Fi starts as a line")
+check(autoBt.wifiAuto && !autoBt.borrowCellOnly, "auto reaches the tunnel")
+check(autoBt.cappedGateways == ["192.168.1.254"], "the AT&T box's router is capped by default")
+check(CappedWifi.matches(gateways: ["192.168.1.254"], lowDataMode: false, list: autoBt.cappedGateways), "AT&T box: capped")
+check(!CappedWifi.matches(gateways: ["192.168.1.1"], lowDataMode: false, list: autoBt.cappedGateways), "other router: a line")
+check(!CappedWifi.matches(gateways: [], lowDataMode: false, list: autoBt.cappedGateways), "no router seen: a line")
+check(CappedWifi.matches(gateways: ["10.0.0.1"], lowDataMode: true, list: []), "Low Data Mode: capped")
+let cw = CappedWifi()
+check(cw.update(capped: true, gateway: "192.168.1.254") && cw.isCapped, "capped state is kept")
+check(!cw.update(capped: true, gateway: "192.168.1.254"), "same look: no change")
+// Jeff's standing rule: bulk never goes out an AT&T Wi-Fi (box or hotspot,
+// 100 GB caps). There Wi-Fi only links the devices: no Wi-Fi line, borrow only
+// lenders' cellular, own cellular stays. Any other Wi-Fi is still a line.
+do {
+    let list = autoBt.cappedGateways
+    check(DnsWire.cappedASNs.contains(7018) && DnsWire.cappedASNs.contains(20057), "rule: AT&T box and hotspot owners")
+    check(CappedWifi.decide(owner: nil, gateways: ["192.168.1.254"], lowDataMode: false, list: list), "rule: AT&T box by router")
+    check(CappedWifi.decide(owner: DnsWire.cappedASNs.contains(20057), gateways: ["192.168.0.1"], lowDataMode: false, list: list),
+          "rule: AT&T hotspot by owner")
+    check(CappedWifi.decide(owner: DnsWire.cappedASNs.contains(7018), gateways: ["10.0.0.1"], lowDataMode: false, list: list),
+          "rule: AT&T box by owner")
+    check(!CappedWifi.decide(owner: DnsWire.cappedASNs.contains(21928), gateways: ["192.168.1.1"], lowDataMode: false, list: list),
+          "rule: other Wi-Fi is a line")
+    let oldOn = template.replacingOccurrences(of: "\nwifi = auto\n", with: "\nwifi = on\n")
+    check(ProfileCodec.parse(oldOn).config.string(K.wifi) == "on", "rule: an old profile says wifi = on")
+    var sources: [(String, String)] = [("new install", template),
+        ("old profile with wifi = on", ProfileCodec.upgradeDefaults(oldOn))]
+    if let pub = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) { sources.append(("published profile", pub)) }
+    check(sources.count == 3, "rule: published profile read")
+    for (name, text) in sources {
+        var pc = ProfileCodec.parse(text).config
+        if pc.exits.isEmpty { pc.exits = c.exits }
+        let pd = pc.providerConfiguration(for: pc.exits[0])
+        let bt = BondtunTunnelConfig(providerConfiguration: pd)
+        check(pc.string(K.wifi) == "auto", "rule: \(name) has wifi = auto")
+        check(bt.wifiAuto && bt.cappedGateways.contains("192.168.1.254"), "rule: \(name) spots AT&T in the tunnel")
+        check(PathPolicy(providerConfiguration: pd).cellular, "rule: \(name) keeps its own cellular")
+    }
+}
+var onOnly = c
+onOnly.set(K.wifi, "on")
+check(!BondtunTunnelConfig(providerConfiguration: onOnly.providerConfiguration(for: c.exits[0])).wifiAuto, "on: never lane")
 // The website name the tunnel shows: only for a server link with the server's
 // key, which the phone then checks the server by.
 let sniKey = ProfileKeys.all.first { $0.id == K.sni }

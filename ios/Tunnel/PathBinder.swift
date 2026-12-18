@@ -40,8 +40,17 @@ final class PathBinder {
     /// the session uses backup paths (SplitSettings.usesBackupPaths).
     private let backupTypes: Set<NWInterface.InterfaceType>
 
-    init(engine: MqvpnEngine, policy: PathPolicy = PathPolicy(), usesBackupPaths: Bool) {
+    /// wifi = auto: a capped Wi-Fi (CappedWifi) gets no line of its own.
+    private let wifiAuto: Bool
+    private let cappedList: [String]
+    let cappedWifi: CappedWifi
+
+    init(engine: MqvpnEngine, policy: PathPolicy = PathPolicy(), usesBackupPaths: Bool,
+         wifiAuto: Bool = false, cappedGateways: [String] = [], cappedWifi: CappedWifi = CappedWifi()) {
         self.engine = engine
+        self.wifiAuto = wifiAuto
+        self.cappedList = cappedGateways
+        self.cappedWifi = cappedWifi
         monitoredTypes = policy.enabledKinds.map(\.interfaceType)
         backupTypes = usesBackupPaths ? Set(policy.backup.map(\.interfaceType)) : []
     }
@@ -149,7 +158,36 @@ final class PathBinder {
             // not release the stored Swift closure that keeps `p` alive.
             p.pathUpdateHandler = nil
             guard let self else { return }
-            let up = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
+            var up = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
+            if type == .wifi, self.wifiAuto {
+                // a capped Wi-Fi (AT&T box, hotspot) only links the devices
+                let gws: [String] = path.gateways.compactMap {
+                    if case let .hostPort(host, _) = $0, case let .ipv4(a) = host { return "\(a)" }
+                    return nil
+                }
+                // AT&T-owned (box or hotspot, any router address): asked once per network
+                var owner: Bool? = nil
+                if let gw = gws.first, let iface = up.first {
+                    owner = self.cappedWifi.ownerCapped(gw)
+                    if owner == nil, self.cappedWifi.claimLookup(gw) {
+                        let index = UInt32(iface.index)
+                        DispatchQueue.global(qos: .utility).async { [weak self] in
+                            let asn = WifiOwner.asn(ifIndex: index)
+                            guard let self else { return }
+                            self.cappedWifi.setOwner(gw, capped: asn.map { DnsWire.cappedASNs.contains($0) })
+                            log.notice("wifi router=\(gw, privacy: .public) network AS\(asn.map(String.init) ?? "?", privacy: .public)")
+                            self.engine.perform { self.reconcile() }
+                        }
+                    }
+                }
+                let capped = !up.isEmpty && CappedWifi.decide(owner: owner, gateways: gws,
+                                                              lowDataMode: path.isConstrained, list: self.cappedList)
+                if self.cappedWifi.update(capped: capped, gateway: gws.first), !up.isEmpty {
+                    let gw = gws.first ?? "-"
+                    log.notice("wifi router=\(gw, privacy: .public) low-data=\(path.isConstrained, privacy: .public): \(capped ? "capped, lane only" : "a line", privacy: .public)")
+                }
+                if capped { up = [] }
+            }
             self.engine.perform {   // hop to tick thread
                 switch LineBinding.step(bound: self.slots[type]?.ifname, available: up.map(\.name)) {
                 case .keep:
