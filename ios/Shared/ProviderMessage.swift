@@ -109,6 +109,12 @@ struct TunnelInfoSnapshot: Codable, Equatable {
     let mtu: Int32
     let serverScheduler: Int32?
     let requestedScheduler: Int32?
+    /// engine-patches.sh 13: the BBR numbers sent for the server to match
+    /// ("algo.key=value;..."), its answer ("used=N;refused=algo.key:why,...";
+    /// nil: none), and the profile's numbers this phone itself refused.
+    var ccSent: String? = nil
+    var ccServer: String? = nil
+    var ccRefusedHere: [String]? = nil
 }
 
 struct StatsSnapshot: Codable, Equatable {

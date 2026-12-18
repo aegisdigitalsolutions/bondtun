@@ -229,6 +229,16 @@ class BondtunVpnService : MqvpnVpnService() {
     }
 
     override fun onVpnStateChanged(newState: MqvpnState) {
+        if (newState is MqvpnState.Connected) {
+            // engine-patches.sh 13: what the server did with this phone's BBR numbers
+            val ti = newState.tunnelInfo
+            com.faxe.bondtun.profile.CcStatus.live =
+                com.faxe.bondtun.profile.CcStatus.Live(ti.ccSent, ti.ccServer, ti.ccRefusedHere)
+            ti.ccServer?.let { EventLog.add("Server's BBR numbers for this phone: $it") }
+            if (ti.ccRefusedHere.isNotEmpty()) EventLog.add("BBR numbers not possible here: ${ti.ccRefusedHere.joinToString()}")
+        } else if (newState is MqvpnState.Disconnected) {
+            com.faxe.bondtun.profile.CcStatus.live = null
+        }
         EventLog.add(
             "State: " + when (newState) {
                 is MqvpnState.Connected ->

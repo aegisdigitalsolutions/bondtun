@@ -503,12 +503,14 @@ _ = held.handle(.closed(reason: -10))
 check(held.handle(.fallbackDue) == [] && !held.direct, "kill switch or no go-direct-after: never direct")
 // A dead first line (joined to a hotspot whose phone lost its data) must not
 // fail the start: the core moves the handshake to the next line, so the
-// start waits for it, a few tries at most. Not for a refusal (-6, -4, -5),
+// start waits for it, however long. Not for a refusal (-6, -4, -5),
 // and never when the session doesn't reconnect.
 var st = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
 check(st.handle(.closed(reason: -10)) == [] && st.phase == .starting, "first line dead: keep starting on the next")
 check(st.handle(.closed(reason: -10)) == [] && st.handle(.closed(reason: -10)) == [], "and the next")
-check(st.handle(.closed(reason: -10)) == [.failStart(.core(-10))], "every line tried: the start fails")
+check(st.handle(.closed(reason: -10)) == [] && st.phase == .starting, "every line tried: keeps going round them")
+for _ in 0..<20 { _ = st.handle(.closed(reason: -10)) }
+check(st.phase == .starting && st.startCloses == 24, "never gives up on a line that doesn't answer")
 var st2 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
 _ = st2.handle(.closed(reason: -10))
 check(st2.handle(.configReady(1)) == [.applySettings(1)], "the next line connects: its settings")
@@ -649,6 +651,24 @@ check(EngineTuning.defaultMemoryGuardMB(limitMB: nil) == 44, "limit unknown: the
 check(EngineTuning.defaultMemoryGuardMB(limitMB: 50.3) == 44, "50 MB limit: guard at 44")
 check(EngineTuning.defaultMemoryGuardMB(limitMB: 120) == 114, "a raised limit raises the guard")
 check(EngineTuning.defaultMemoryGuardMB(limitMB: 3) == 44, "a nonsense reading is ignored")
+
+// engine-patches.sh 13: what the app says under a BBR number
+do {
+    var info = TunnelInfoSnapshot(assignedIp: "10.0.0.2", assignedIp6: nil, mtu: 1280, serverScheduler: nil, requestedScheduler: nil)
+    check(CcStatus.line(keyID: "bbr.cwnd-gain", info: nil, askServer: true) == nil, "not connected: nothing")
+    info.ccSent = "bbr.cwnd-gain=5;bbr.pacing-gain-1=1.4;bbr2.drain-gain=0.5;"
+    info.ccServer = "used=2;refused=bbr2.drain-gain:impossible"
+    check(CcStatus.line(keyID: "bbr.cwnd-gain", info: info, askServer: true)?.tone == .ok, "server uses it")
+    check(CcStatus.line(keyID: "bbr.pacing-gains", info: info, askServer: true)?.tone == .ok, "pacing gains: by their 8 names")
+    check(CcStatus.line(keyID: "bbr2.drain-gain", info: info, askServer: true)?.tone == .bad, "server refused it")
+    check(CcStatus.line(keyID: "bbr.startup-gain", info: info, askServer: true) == nil, "not set: nothing")
+    check(CcStatus.line(keyID: "bbr.cwnd-gain", info: info, askServer: false)?.text.contains("switch") == false, "switch off: uploads only")
+    info.ccServer = nil
+    check(CcStatus.line(keyID: "bbr.cwnd-gain", info: info, askServer: true)?.tone == .warn, "older server: said")
+    info.ccRefusedHere = ["bbr.cwnd-gain"]
+    check(CcStatus.line(keyID: "bbr.cwnd-gain", info: info, askServer: true)?.tone == .bad, "refused on this phone")
+    check(CcStatus.refused("used=0;refused=all:not-allowed")["all"] == "not-allowed", "server not allowing")
+}
 
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

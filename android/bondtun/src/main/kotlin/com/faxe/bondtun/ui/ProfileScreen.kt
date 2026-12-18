@@ -574,6 +574,20 @@ private fun KeyRow(key: ProfileKey, v: ProfileValues, guard: (String?) -> String
             error != null -> Text(error!!, style = MaterialTheme.typography.bodySmall, color = Bad)
             unusual != null -> Text(unusual, style = MaterialTheme.typography.bodySmall, color = Warn)
         }
+        // [BBR2] / [BBR]: whether this phone and the server use it (engine-patches.sh 13)
+        if ((key.section == "BBR2" || key.section == "BBR") && written != null) {
+            val ask = v.bool(com.faxe.bondtun.profile.K.serverScheduler)
+            com.faxe.bondtun.profile.CcStatus.line(id, com.faxe.bondtun.profile.CcStatus.live, ask)?.let { (text, tone) ->
+                Text(
+                    text, style = MaterialTheme.typography.bodySmall,
+                    color = when (tone) {
+                        com.faxe.bondtun.profile.CcStatus.Tone.OK -> Accent
+                        com.faxe.bondtun.profile.CcStatus.Tone.WARN -> Warn
+                        com.faxe.bondtun.profile.CcStatus.Tone.BAD -> Bad
+                    },
+                )
+            }
+        }
     }
 
     if (choosing && choices != null) {

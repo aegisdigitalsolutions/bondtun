@@ -88,7 +88,7 @@ ctrl_cmd_bondtun_set_cc(yyjson_val *req, char *resp, size_t resp_len, ctrl_socke
     if (!yyjson_is_num(val)) return ctrl_error(resp, resp_len, "value must be a number");
     if (!mqvpn_bondtun_set_cc_value) return ctrl_error(resp, resp_len, "this build has no such numbers");
     int rc = mqvpn_bondtun_set_cc_value(algo, name, yyjson_get_num(val));
-    if (rc == -2) return ctrl_error(resp, resp_len, "outside its range");
+    if (rc == -2) return ctrl_error(resp, resp_len, "not physically possible");
     if (rc < 0) return ctrl_error(resp, resp_len, "no such number");
     LOG_INF("control: %s.%s = %g", algo, name, yyjson_get_num(val));
     return ctrl_bondtun_cc_answer(algo, name, resp, resp_len);

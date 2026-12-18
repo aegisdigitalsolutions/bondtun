@@ -22,20 +22,21 @@
 #include <string.h>
 
 /* [Send]: what each key takes. 0, or leaving it out, is the engine's own
- * (off for limit-mbps and follow-percent). */
+ * (off for limit-mbps and follow-percent). No usual ranges here: only what
+ * the engine's variable can hold (and a whole number where it counts). */
 static const struct {
     const char *key;
     double lo, hi;
     int whole;
 } bt_send_keys[] = {
-    {"limit-mbps", 1, 80000, 0},
-    {"follow-percent", 1, 1000, 1},
-    {"follow-window-ms", 100, 10000, 1},
-    {"follow-start-mbps", 1, 10000, 0},
-    {"burst-kb", 2, 65536, 1},
-    {"queue", 8, 16384, 1},
-    {"fair-queue-kb", 16, 65536, 1},
-    {"hold-limit", 2, 1024, 1},
+    {"limit-mbps", 0.000001, 1e12, 0},
+    {"follow-percent", 1, 4294967295.0, 1},
+    {"follow-window-ms", 1, 4294967295.0, 1},
+    {"follow-start-mbps", 0.000001, 1e12, 0},
+    {"burst-kb", 1, 4194303, 1},
+    {"queue", 1, 4294967295.0, 1},
+    {"fair-queue-kb", 1, 1e12, 1},
+    {"hold-limit", 1, 8000000, 1},
 };
 #define BT_SEND_KEYS ((int)(sizeof bt_send_keys / sizeof bt_send_keys[0]))
 /* hold-limit is in MB; a held packet counts as the phones count it

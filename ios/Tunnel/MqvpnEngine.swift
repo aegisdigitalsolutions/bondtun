@@ -50,6 +50,10 @@ private let mqvpnCertVerify: mqvpn_cert_verify_fn = { certs, certLen, nCerts, ho
 /// hop in via `perform{}`.
 final class MqvpnEngine: NSObject {
     private var client: OpaquePointer?          // mqvpn_client_t*
+    /// The profile's BBR numbers the engine refused (physically impossible), "algo.key".
+    private var ccRefusedHere: [String] = []
+    /// Profile: server-scheduler ("ask the server to match").
+    private var askServer = false
     private var serverAddr: ResolvedServerAddress!
     private var startFailed = false
     private var connected = false
@@ -284,8 +288,11 @@ final class MqvpnEngine: NSObject {
         }
         if let sched = split.scheduler {
             mqvpn_config_set_scheduler(cfg, mqvpn_scheduler_t(rawValue: UInt32(sched.rawValue)))
-            mqvpn_config_set_request_server_scheduler(cfg, tuning.serverScheduler ? 1 : 0)
         }
+        // "Ask the server to match": the scheduler and this phone's BBR numbers
+        // (engine-patches.sh 13), whether or not the profile names a scheduler.
+        mqvpn_config_set_request_server_scheduler(cfg, tuning.serverScheduler ? 1 : 0)
+        askServer = tuning.serverScheduler
         if let cc = tuning.congestion {
             mqvpn_config_set_cc(cfg, mqvpn_cc_t(rawValue: UInt32(cc)))
         } else if split.scheduler != nil || redundantActive {
@@ -393,11 +400,23 @@ final class MqvpnEngine: NSObject {
     private func latchTunnelInfo(_ info: mqvpn_tunnel_info_t) {
         let v6 = Self.assignedV6(info)
         let hasSched = Self.covers(info, \.server_scheduler) && info.has_server_scheduler != 0
-        tunnelInfo = TunnelInfoSnapshot(
+        var snap = TunnelInfoSnapshot(
             assignedIp: Self.ip4String(info.assigned_ip), assignedIp6: v6?.ip,
             mtu: Int32(info.mtu),
             serverScheduler: hasSched ? Int32(info.server_scheduler) : nil,
             requestedScheduler: requestedScheduler)
+        // engine-patches.sh 13: what this phone asked the server to match, and its answer
+        var buf = [CChar](repeating: 0, count: 2048)
+        if askServer, xqc_bondtun_cc_describe(&buf, buf.count) > 0 {
+            snap.ccSent = String(cString: buf)
+        }
+        if let c = client {
+            buf = [CChar](repeating: 0, count: 600)
+            if mqvpn_client_bondtun_cc_echo(c, &buf, buf.count) > 0 { snap.ccServer = String(cString: buf) }
+        }
+        snap.ccRefusedHere = ccRefusedHere.isEmpty ? nil : ccRefusedHere.sorted()
+        if let echo = snap.ccServer { log.notice("[bondtun] server's numbers for this phone: \(echo, privacy: .public)") }
+        tunnelInfo = snap
     }
 
     static func ip4String(_ b: (UInt8, UInt8, UInt8, UInt8)) -> String {
@@ -478,10 +497,12 @@ final class MqvpnEngine: NSObject {
     /// limit and follow-%, from the next packet on: on each connect, and in test mode.
     func applyLive(_ m: TestModeMessage) {
         mqvpn_bondtun_reset_cc_values()
+        ccRefusedHere = []
         for (k, v) in m.cc.sorted(by: { $0.key < $1.key }) {
             let parts = k.split(separator: ".", maxSplits: 1).map(String.init)
             guard parts.count == 2 else { continue }
             let rc = mqvpn_bondtun_set_cc_value(parts[0], parts[1], v)
+            if rc != 0 { ccRefusedHere.append(k) }
             log.notice("[bondtun] \(k, privacy: .public) = \(v, privacy: .public)\(rc == 0 ? "" : " refused (\(rc))", privacy: .public)")
         }
         mqvpn_bondtun_set_upload_limits(m.uploadLimitBps, UInt32(clamping: m.followPercent),

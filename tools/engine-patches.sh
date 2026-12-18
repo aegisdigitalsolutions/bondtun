@@ -334,7 +334,12 @@ def append(rel, text, what):
         f.write(text)
     print(f"engine-patches: {what}")
 
-KNOBS_C = open(f"{TOOLS}/engine/cc_knobs.c").read()
+# Every setter puts the server's own set back first, in case one phone's set
+# is in force (section 13, tools/engine/cc_conn.c).
+KNOBS_C = ("void xqc_bondtun_cc_load(const void *p);\n"
+           "#define BT_CC_LOAD_DEFAULTS() xqc_bondtun_cc_load(NULL)\n"
+           + open(f"{TOOLS}/engine/cc_knobs.c").read()
+           + "\n#undef BT_CC_LOAD_DEFAULTS\n")
 BBR2 = "third_party/xquic/src/congestion_control/xqc_bbr2.c"
 BBR = "third_party/xquic/src/congestion_control/xqc_bbr.c"
 
@@ -807,4 +812,202 @@ patch(CTRL,
       '    {"bondtun_get_cc", ctrl_cmd_bondtun_get_cc},\n'
       '    {"bondtun_set_cc", ctrl_cmd_bondtun_set_cc},\n};\n',
       "live BBR numbers: in the dispatch table")
+
+# 13. "Ask the server to match" carries the phone's BBR2 / BBR numbers too
+# (tools/engine/cc_conn.c). The phone sends the numbers its profile sets in a
+# bondtun-cc request header; the server runs that phone's connection on them
+# (its own for the rest) and answers in a bondtun-cc response header which it
+# used and which it refused (unknown to this server, or physically
+# impossible), so the app can show it. xquic keeps one set per program, so
+# every call into a connection's congestion control first puts that
+# connection's set in force (xqc_bt_cc); one phone's numbers never reach
+# another's. With the switch off, or on an older server, nothing changes.
+import glob
+XQ = "third_party/xquic/src"
+patch(f"{XQ}/transport/xqc_conn.h",
+      "struct xqc_connection_s {\n    xqc_conn_settings_t             conn_settings;\n",
+      "struct xqc_connection_s {\n    xqc_conn_settings_t             conn_settings;\n"
+      "    /* Bondtun 13: this connection's own BBR numbers (cc_conn.c), or NULL */\n"
+      "    void                           *bt_cc_knobs;\n",
+      "per-phone numbers: the connection keeps its set")
+patch(f"{XQ}/transport/xqc_send_ctl.h",
+      "} xqc_send_ctl_t;\n",
+      "} xqc_send_ctl_t;\n\n"
+      "/* Bondtun 13 (cc_conn.c): the congestion control, with this connection's\n"
+      " * own numbers in force. */\n"
+      "const xqc_cong_ctrl_callback_t *xqc_bt_cc(xqc_send_ctl_t *ctl);\n"
+      "void xqc_bondtun_cc_load(const void *p);\n"
+      "void xqc_bondtun_cc_forget(const void *p);\n",
+      "per-phone numbers: the accessor")
+n_sites = 0
+for path in sorted(glob.glob(f"{E}/{XQ}/**/*.c", recursive=True)):
+    src = open(path).read()
+    new, k1 = re.subn(r"\bpath->path_send_ctl->ctl_cong_callback->", "xqc_bt_cc(path->path_send_ctl)->", src)
+    new, k2 = re.subn(r"(?<![\w>])(send_ctl|ctl)->ctl_cong_callback->", r"xqc_bt_cc(\1)->", new)
+    if k1 + k2:
+        open(path, "w").write(new)
+        n_sites += k1 + k2
+if n_sites != 70:
+    print(f"::error::engine-patches: per-phone numbers: {n_sites} congestion calls found, expected 70")
+    sys.exit(1)
+print(f"engine-patches: per-phone numbers: every congestion call goes through xqc_bt_cc ({n_sites})")
+append(f"{XQ}/transport/xqc_send_ctl.c",
+       "\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+       "#ifndef XQC_EXPORT_PUBLIC_API\n#  define XQC_EXPORT_PUBLIC_API\n#endif\n"
+       + open(f"{TOOLS}/engine/cc_conn.c").read(),
+       "per-phone numbers: the sets")
+patch(f"{XQ}/transport/xqc_conn.c",
+      "    if (xc->conn_pool) {\n        xqc_destroy_pool(xc->conn_pool);\n",
+      "    xqc_bondtun_cc_forget(xc->bt_cc_knobs); /* Bondtun 13: its set goes with it */\n"
+      "    if (xc->conn_pool) {\n        xqc_destroy_pool(xc->conn_pool);\n",
+      "per-phone numbers: a closed connection's set goes")
+patch("third_party/xquic/scripts/xquic.lds",
+      "        xqc_bondtun_bbr2_set;\n",
+      "        xqc_bondtun_bbr2_set;\n"
+      "        xqc_bondtun_conn_set_cc;\n"
+      "        xqc_bondtun_cc_describe;\n",
+      "per-phone numbers: exported")
+
+# The phone: the header, and the server's answer kept for the app.
+CLI = "src/mqvpn_client.c"
+patch(CLI,
+      "    int has_peer_sched;\n    int peer_sched;\n",
+      "    int has_peer_sched;\n    int peer_sched;\n"
+      "    /* Bondtun 13: the server's bondtun-cc answer (\"\": none) */\n"
+      "    char bt_cc_echo[512];\n",
+      "per-phone numbers: the phone keeps the answer")
+patch(CLI,
+      "    xqc_http_header_t hdrs[9] = {\n",
+      "    char bt_cc[2048]; /* Bondtun 13: this phone's numbers for the server */\n"
+      "    xqc_http_header_t hdrs[10] = {\n",
+      "per-phone numbers: room for the header")
+patch(CLI,
+      "        hdrs[hdr_count].flags = 0;\n"
+      "        hdr_count++;\n"
+      "        c->hold_extra_paths = 1;\n"
+      "    }\n"
+      "    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 9};\n",
+      "        hdrs[hdr_count].flags = 0;\n"
+      "        hdr_count++;\n"
+      "        c->hold_extra_paths = 1;\n"
+      "        /* Bondtun 13: and the numbers the profile sets, for this phone only */\n"
+      "        int bt_n = xqc_bondtun_cc_describe(bt_cc, sizeof bt_cc);\n"
+      "        if (bt_n > 0) {\n"
+      "            hdrs[hdr_count].name = (struct iovec){.iov_base = \"bondtun-cc\", .iov_len = 10};\n"
+      "            hdrs[hdr_count].value = (struct iovec){.iov_base = bt_cc, .iov_len = (size_t)bt_n};\n"
+      "            hdrs[hdr_count].flags = 0;\n"
+      "            hdr_count++;\n"
+      "            LOG_I(c, \"asking the server to match: %s\", bt_cc);\n"
+      "        }\n"
+      "    }\n"
+      "    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 10};\n",
+      "per-phone numbers: the phone sends them")
+patch(CLI,
+      "            sched_echo = mqvpn_sched_from_name_n(h->value.iov_base, h->value.iov_len);\n"
+      "        }\n",
+      "            sched_echo = mqvpn_sched_from_name_n(h->value.iov_base, h->value.iov_len);\n"
+      "        }\n"
+      "        if (h->name.iov_len == 10 && memcmp(h->name.iov_base, \"bondtun-cc\", 10) == 0) {\n"
+      "            size_t bn = h->value.iov_len < sizeof conn->bt_cc_echo - 1\n"
+      "                            ? h->value.iov_len : sizeof conn->bt_cc_echo - 1;\n"
+      "            memcpy(conn->bt_cc_echo, h->value.iov_base, bn);\n"
+      "            conn->bt_cc_echo[bn] = '\\0';\n"
+      "            LOG_I(c, \"server's numbers for this phone: %s\", conn->bt_cc_echo);\n"
+      "        }\n",
+      "per-phone numbers: the phone reads the answer")
+patch(CLI,
+      "mqvpn_client_test_conn_peer_sched(mqvpn_client_t *c, int *out_sched)\n",
+      "mqvpn_client_test_conn_peer_sched(mqvpn_client_t *c, int *out_sched);\n\n"
+      "/* Bondtun 13: the server's bondtun-cc answer on this connection, into\n"
+      " * buf: \"used=N;refused=algo.key:why,...\", \"\" when the server sent none.\n"
+      " * Returns its length, or -1 with no connection. */\n"
+      "MQVPN_API int\n"
+      "mqvpn_client_bondtun_cc_echo(mqvpn_client_t *c, char *buf, size_t len)\n"
+      "{\n"
+      "    if (!c || !buf || !len) return -1;\n"
+      "    buf[0] = '\\0';\n"
+      "    if (!c->conn) return -1;\n"
+      "    snprintf(buf, len, \"%s\", c->conn->bt_cc_echo);\n"
+      "    return (int)strlen(buf);\n"
+      "}\n\n"
+      "int\n"
+      "mqvpn_client_test_conn_peer_sched(mqvpn_client_t *c, int *out_sched)\n",
+      "per-phone numbers: the app asks for the answer")
+patch("include/libmqvpn.h",
+      "MQVPN_API int mqvpn_client_disconnect(mqvpn_client_t *client);\n",
+      "MQVPN_API int mqvpn_client_disconnect(mqvpn_client_t *client);\n"
+      "/* Bondtun: the server's answer to \"ask the server to match\" for the BBR\n"
+      " * numbers: \"used=N;refused=algo.key:why,...\" (why: unknown, impossible),\n"
+      " * \"\" when it sent none (an older server, or the switch off). */\n"
+      "MQVPN_API int mqvpn_client_bondtun_cc_echo(mqvpn_client_t *client, char *buf, size_t len);\n"
+      "/* Bondtun: the numbers this phone's profile sets, as sent (algo.key=value;...). */\n"
+      "int xqc_bondtun_cc_describe(char *buf, size_t len);\n",
+      "per-phone numbers: in the public header")
+
+# The server: read, apply to this connection, answer.
+SVRI = "src/mqvpn_server_internal.h"
+patch(SVRI,
+      "} svr_req_headers_t;\n",
+      "    /* Bondtun 13: the phone's own BBR numbers (bondtun-cc), not owned */\n"
+      "    const char *bt_cc;\n"
+      "    size_t bt_cc_len;\n"
+      "} svr_req_headers_t;\n",
+      "per-phone numbers: the request's header")
+patch("src/mqvpn_server.c",
+      "        /* §19.3: client advertised mqvpn-reorder → it supports the shim. */\n",
+      "        if (h->name.iov_len == 10 && memcmp(h->name.iov_base, \"bondtun-cc\", 10) == 0) {\n"
+      "            out->bt_cc = (const char *)h->value.iov_base;\n"
+      "            out->bt_cc_len = h->value.iov_len;\n"
+      "        }\n"
+      "        /* §19.3: client advertised mqvpn-reorder → it supports the shim. */\n",
+      "per-phone numbers: the server reads the header")
+patch("src/mqvpn_server.c",
+      "    svr_negotiate_scheduler(s, conn, req_hdrs);\n\n"
+      "    /* 1. Send 200 response headers */\n"
+      "    xqc_http_header_t resp_hdrs[4] = {\n",
+      "    svr_negotiate_scheduler(s, conn, req_hdrs);\n\n"
+      "    /* Bondtun 13: the phone's own BBR numbers, for its connection only */\n"
+      "    char bt_cc_report[1100] = \"\";\n"
+      "    if (req_hdrs->bt_cc && s->config.allow_client_scheduler) {\n"
+      "        int used = xqc_bondtun_conn_set_cc(xqc_h3_conn_get_xqc_conn(conn->h3_conn),\n"
+      "                                           req_hdrs->bt_cc, req_hdrs->bt_cc_len,\n"
+      "                                           bt_cc_report, sizeof bt_cc_report);\n"
+      "        LOG_I(s, \"phone's own numbers: %d in use, %s (user=%s)\", used < 0 ? 0 : used,\n"
+      "              bt_cc_report, conn->username);\n"
+      "    } else if (req_hdrs->bt_cc) {\n"
+      "        snprintf(bt_cc_report, sizeof bt_cc_report, \"used=0;refused=all:not-allowed\");\n"
+      "    }\n\n"
+      "    /* 1. Send 200 response headers */\n"
+      "    xqc_http_header_t resp_hdrs[5] = {\n",
+      "per-phone numbers: the server applies them")
+patch("src/mqvpn_server.c",
+      "    resp_hdrs[resp_count].flags = 0;\n"
+      "    resp_count++;\n"
+      "    xqc_http_headers_t hdrs = {\n"
+      "        .headers = resp_hdrs,\n"
+      "        .count = resp_count,\n"
+      "        .capacity = 4,\n"
+      "    };\n",
+      "    resp_hdrs[resp_count].flags = 0;\n"
+      "    resp_count++;\n"
+      "    if (bt_cc_report[0]) {\n"
+      "        resp_hdrs[resp_count].name = (struct iovec){.iov_base = \"bondtun-cc\", .iov_len = 10};\n"
+      "        resp_hdrs[resp_count].value =\n"
+      "            (struct iovec){.iov_base = bt_cc_report, .iov_len = strlen(bt_cc_report)};\n"
+      "        resp_hdrs[resp_count].flags = 0;\n"
+      "        resp_count++;\n"
+      "    }\n"
+      "    xqc_http_headers_t hdrs = {\n"
+      "        .headers = resp_hdrs,\n"
+      "        .count = resp_count,\n"
+      "        .capacity = 5,\n"
+      "    };\n",
+      "per-phone numbers: the server answers")
+patch("src/mqvpn_server.c",
+      "static void svr_negotiate_scheduler(mqvpn_server_t *s, svr_conn_t *conn,\n",
+      "/* Bondtun 13 (xquic, tools/engine/cc_conn.c). */\n"
+      "int xqc_bondtun_conn_set_cc(xqc_connection_t *conn, const char *text, size_t text_len,\n"
+      "                            char *report, size_t report_len);\n"
+      "static void svr_negotiate_scheduler(mqvpn_server_t *s, svr_conn_t *conn,\n",
+      "per-phone numbers: the server's declaration")
 PY
