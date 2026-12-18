@@ -122,7 +122,7 @@ object Tunnel {
                 val gws = lp.routes.filter { it.isDefaultRoute }.mapNotNull { it.gateway }
                     .filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }
                 val owner = owners[network]
-                val capped = owner == true || WifiCap.matches(gws, lp.domains, ProfileStore.values.cappedGateways)
+                val capped = WifiCap.decide(owner, gws, lp.domains, ProfileStore.values.cappedGateways)
                 val look = WifiCap.Look(capped, gws.firstOrNull())
                 if (WifiCap.update(look)) {
                     EventLog.add("Wi-Fi router ${look.gateway ?: "-"}${lp.domains?.let { " ($it)" } ?: ""}: " +

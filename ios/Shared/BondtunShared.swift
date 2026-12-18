@@ -229,6 +229,12 @@ final class CappedWifi {
         return gateways.contains { wanted.contains($0) }
     }
 
+    /// The whole call: AT&T-owned internet (owner, from WifiOwner), or a
+    /// capped router / Low Data Mode. Jeff's rule: such a Wi-Fi carries no bulk.
+    static func decide(owner: Bool?, gateways: [String], lowDataMode: Bool, list: [String]) -> Bool {
+        owner == true || matches(gateways: gateways, lowDataMode: lowDataMode, list: list)
+    }
+
     var isCapped: Bool { lock.lock(); defer { lock.unlock() }; return capped }
 
     // Who owns each Wi-Fi's internet (by its router address): AT&T or not,

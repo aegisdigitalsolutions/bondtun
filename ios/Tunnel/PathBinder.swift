@@ -180,8 +180,8 @@ final class PathBinder {
                         }
                     }
                 }
-                let capped = !up.isEmpty && (owner == true || CappedWifi.matches(gateways: gws, lowDataMode: path.isConstrained,
-                                                                                 list: self.cappedList))
+                let capped = !up.isEmpty && CappedWifi.decide(owner: owner, gateways: gws,
+                                                              lowDataMode: path.isConstrained, list: self.cappedList)
                 if self.cappedWifi.update(capped: capped, gateway: gws.first), !up.isEmpty {
                     let gw = gws.first ?? "-"
                     log.notice("wifi router=\(gw, privacy: .public) low-data=\(path.isConstrained, privacy: .public): \(capped ? "capped, lane only" : "a line", privacy: .public)")

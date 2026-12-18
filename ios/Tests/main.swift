@@ -183,6 +183,35 @@ check(CappedWifi.matches(gateways: ["10.0.0.1"], lowDataMode: true, list: []), "
 let cw = CappedWifi()
 check(cw.update(capped: true, gateway: "192.168.1.254") && cw.isCapped, "capped state is kept")
 check(!cw.update(capped: true, gateway: "192.168.1.254"), "same look: no change")
+// Jeff's standing rule: bulk never goes out an AT&T Wi-Fi (box or hotspot,
+// 100 GB caps). There Wi-Fi only links the devices: no Wi-Fi line, borrow only
+// lenders' cellular, own cellular stays. Any other Wi-Fi is still a line.
+do {
+    let list = autoBt.cappedGateways
+    check(DnsWire.cappedASNs.contains(7018) && DnsWire.cappedASNs.contains(20057), "rule: AT&T box and hotspot owners")
+    check(CappedWifi.decide(owner: nil, gateways: ["192.168.1.254"], lowDataMode: false, list: list), "rule: AT&T box by router")
+    check(CappedWifi.decide(owner: DnsWire.cappedASNs.contains(20057), gateways: ["192.168.0.1"], lowDataMode: false, list: list),
+          "rule: AT&T hotspot by owner")
+    check(CappedWifi.decide(owner: DnsWire.cappedASNs.contains(7018), gateways: ["10.0.0.1"], lowDataMode: false, list: list),
+          "rule: AT&T box by owner")
+    check(!CappedWifi.decide(owner: DnsWire.cappedASNs.contains(21928), gateways: ["192.168.1.1"], lowDataMode: false, list: list),
+          "rule: other Wi-Fi is a line")
+    let oldOn = template.replacingOccurrences(of: "\nwifi = auto\n", with: "\nwifi = on\n")
+    check(ProfileCodec.parse(oldOn).config.string(K.wifi) == "on", "rule: an old profile says wifi = on")
+    var sources: [(String, String)] = [("new install", template),
+        ("old profile with wifi = on", ProfileCodec.upgradeDefaults(oldOn))]
+    if let pub = try? String(contentsOfFile: "profiles/Bondtun.conf", encoding: .utf8) { sources.append(("published profile", pub)) }
+    check(sources.count == 3, "rule: published profile read")
+    for (name, text) in sources {
+        var pc = ProfileCodec.parse(text).config
+        if pc.exits.isEmpty { pc.exits = c.exits }
+        let pd = pc.providerConfiguration(for: pc.exits[0])
+        let bt = BondtunTunnelConfig(providerConfiguration: pd)
+        check(pc.string(K.wifi) == "auto", "rule: \(name) has wifi = auto")
+        check(bt.wifiAuto && bt.cappedGateways.contains("192.168.1.254"), "rule: \(name) spots AT&T in the tunnel")
+        check(PathPolicy(providerConfiguration: pd).cellular, "rule: \(name) keeps its own cellular")
+    }
+}
 var onOnly = c
 onOnly.set(K.wifi, "on")
 check(!BondtunTunnelConfig(providerConfiguration: onOnly.providerConfiguration(for: c.exits[0])).wifiAuto, "on: never lane")

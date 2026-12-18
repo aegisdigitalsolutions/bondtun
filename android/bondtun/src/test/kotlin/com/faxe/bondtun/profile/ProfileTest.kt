@@ -1,6 +1,7 @@
 // Profile tests for the S26 (plain JVM: ./gradlew :bondtun:testReleaseUnitTest).
 package com.faxe.bondtun.profile
 
+import com.faxe.bondtun.cellularLine
 import com.faxe.bondtun.goDirectAfterSec
 import com.faxe.bondtun.shareWifi
 import com.faxe.bondtun.wifiLane
@@ -276,6 +277,53 @@ class ProfileTest {
         assertFalse(up.bool(K.share))
         assertEquals("backup", up.string(K.cellular))
         assertEquals("lane", ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = lane\n")).string(K.wifi))
+    }
+
+    /**
+     * Jeff's standing rule: bulk never goes out an AT&T Wi-Fi (the box or the
+     * hotspot, 100 GB caps). There Wi-Fi only links the devices; the phone's
+     * own cellular stays a line and nothing lends the Wi-Fi. Any other Wi-Fi
+     * is still a line, so the tunnel works on any network.
+     */
+    @Test
+    fun rule_bulkNeverLeavesThroughAnAttWifi() {
+        var dir: java.io.File? = java.io.File("").absoluteFile
+        while (dir != null && !java.io.File(dir, "profiles/Bondtun.conf").exists()) dir = dir.parentFile
+        val published = java.io.File(dir ?: error("profiles/Bondtun.conf is missing"), "profiles/Bondtun.conf").readText()
+        val profiles = mapOf(
+            "new install" to ProfileCodec.template(),
+            "published profile" to published,
+            "old profile with wifi = on" to ProfileCodec.upgradeDefaults("[Lines]\nwifi = on\nshare-wifi = true\n"),
+            "auto, share-wifi on" to "[Lines]\nwifi = auto\nshare-wifi = true\n",
+        )
+        val list = ProfileValues.of("").list(K.cappedGateways)
+        val attAsn = DnsWire.cappedAsns
+        assertTrue("AT&T box and hotspot owners", 7018 in attAsn && 20057 in attAsn)
+        val att = mapOf(
+            "AT&T box by router" to WifiCap.decide(null, listOf("192.168.1.254"), null, list),
+            "AT&T router by LAN name" to WifiCap.decide(null, listOf("192.168.1.1"), "attlocal.net", list),
+            "AT&T hotspot by owner" to WifiCap.decide(20057 in attAsn, listOf("192.168.0.1"), null, list),
+            "AT&T box by owner" to WifiCap.decide(7018 in attAsn, listOf("10.0.0.1"), null, list),
+        )
+        for ((how, capped) in att) assertTrue("$how is capped", capped)
+        assertFalse("other Wi-Fi is a line", WifiCap.decide(21928 in attAsn, listOf("192.168.1.1"), "lan", list))
+        assertFalse("owner not known yet, other router: a line", WifiCap.decide(null, listOf("192.168.0.1"), null, list))
+        for ((name, text) in profiles) {
+            val p = ProfileValues.of(text)
+            assertEquals("$name: wifi", "auto", p.string(K.wifi))
+            assertTrue("$name: Wi-Fi is a line elsewhere", EngineSettings.from(p, relayed = false).wifi)
+            assertFalse("$name: no Wi-Fi line on AT&T", EngineSettings.from(p, relayed = false, cappedWifi = true).wifi)
+            assertTrue("$name: own cellular stays", EngineSettings.from(p, relayed = false, cappedWifi = true).cellular)
+            try {
+                WifiCap.update(WifiCap.Look(true, "192.168.1.254"))
+                assertTrue("$name: lane", p.wifiLane)
+                assertFalse("$name: no Wi-Fi line", p.wifiLine)
+                assertFalse("$name: Wi-Fi never lent", p.shareWifi)
+                assertTrue("$name: cellular line", p.cellularLine)
+            } finally {
+                WifiCap.update(WifiCap.Look())
+            }
+        }
     }
 
     @Test

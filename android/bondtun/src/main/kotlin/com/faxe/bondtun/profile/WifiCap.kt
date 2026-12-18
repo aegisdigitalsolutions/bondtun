@@ -21,6 +21,13 @@ object WifiCap {
         return gateways.any { it in wanted }
     }
 
+    /**
+     * The whole call: AT&T-owned internet (owner, from the DNS check), or a
+     * capped router / attlocal.net. Jeff's rule: such a Wi-Fi carries no bulk.
+     */
+    fun decide(owner: Boolean?, gateways: List<String>, domains: String?, list: List<String>): Boolean =
+        owner == true || matches(gateways, domains, list)
+
     /** Records a look; true when it changed. */
     fun update(look: Look): Boolean {
         val changed = state.value != look
