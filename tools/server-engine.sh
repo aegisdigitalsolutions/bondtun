@@ -205,10 +205,6 @@ EOF
 #   fair-queue-kb      per device, past the queue, shared fairly between flows
 #   hold-limit         MB a device's connection may hold, sent or waiting
 #                      (the engine's own: 16384 packets, about 34 MB)
-#   voice-ports        UDP source ports whose packets go to a device on each of
-#                      its lines (a call's audio, copied; the first to arrive
-#                      wins): off, or up to 16 ports (built in: Wi-Fi Calling
-#                      4500 and 500, SIP 5060)
 [Send]
 # limit-mbps = 0
 # follow-percent = 0
@@ -218,7 +214,6 @@ EOF
 # queue = 256
 # fair-queue-kb = 256
 # hold-limit = 34
-# voice-ports = 4500, 500, 5060
 EOF
   } >"$CONF"
 }

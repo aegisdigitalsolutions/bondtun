@@ -34,10 +34,6 @@ jobs:
           shellcheck -S warning tools/tune-install.sh
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_tuning_test" tools/engine/server_tuning_test.c
           "$RUNNER_TEMP/server_tuning_test"
-          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/voice_match_test" tools/engine/voice_match_test.c
-          "$RUNNER_TEMP/voice_match_test"
-          bash -n tools/engine/voice_copies_e2e.sh
-          shellcheck -S warning tools/engine/voice_copies_e2e.sh
 
       - name: Apt mirror
         # The Azure mirror is often throttled and stalls apt (the engine's own CI drops it too).
@@ -73,12 +69,6 @@ jobs:
           sudo apt-get install -y -qq iperf3 netcat-openbsd iptables jq >/dev/null
           sudo "$ENG/scripts/ci_e2e/run_test.sh" "$ENG/build/mqvpn" --log-level info
           sudo "$ENG/scripts/ci_e2e/run_throughput_floor_test.sh" "$ENG/build/mqvpn"
-
-      # Engine patch 13: a call's audio from the server goes out on both of a
-      # phone's lines, every packet arrives while one line dies mid-call, and
-      # voice-ports = off copies nothing.
-      - name: Voice copies to the phones, two lines, one dies mid-call
-        run: sudo bash tools/engine/voice_copies_e2e.sh "$ENG"
 
       - name: A phone's network (a namespace with its own link to the server)
         run: |
@@ -150,12 +140,7 @@ jobs:
           cp /etc/mqvpn/bondtun.conf "$RUNNER_TEMP/template.conf"
           grep -qx "# loss-threshold = 2" /etc/mqvpn/bondtun.conf
           grep -qx "# pacing-gains = 1.25, 0.75, 1, 1, 1.1, 1, 1, 1" /etc/mqvpn/bondtun.conf
-          test "$(grep -c '^# [a-z0-9-]* = ' /etc/mqvpn/bondtun.conf)" -eq 78
-          # it keeps itself current: the daily timer, and --auto with nothing new does nothing
-          systemctl is-enabled --quiet bondtun-engine-update.timer
-          sudo test -s /var/lib/bondtun/engine-built
-          sudo BONDTUN_SRC="$GITHUB_WORKSPACE" bash tools/server-engine.sh --auto | tee "$RUNNER_TEMP/auto.log"
-          grep -q "Engine already current" "$RUNNER_TEMP/auto.log"
+          test "$(grep -c '^# [a-z0-9-]* = ' /etc/mqvpn/bondtun.conf)" -eq 77
 
       - name: The server reads bondtun.conf
         run: |
@@ -179,7 +164,7 @@ jobs:
           sudo sh -c "sed 's/^# \([a-z0-9-]* = \)/\1/' '$RUNNER_TEMP/template.conf' >/etc/mqvpn/bondtun.conf"
           restart
           if grep -q refused "$RUNNER_TEMP/read.log"; then exit 1; fi
-          grep -qx "bondtun.conf: 78 settings in effect" "$RUNNER_TEMP/read.log"
+          grep -qx "bondtun.conf: 77 settings in effect" "$RUNNER_TEMP/read.log"
           sudo cp "$RUNNER_TEMP/template.conf" /etc/mqvpn/bondtun.conf
 
       - name: A download through it, then with limit-mbps

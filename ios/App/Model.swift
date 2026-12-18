@@ -361,21 +361,17 @@ struct AppConfig: Codable, Equatable {
         exits[i] = e
     }
 
-    /// Wi-Fi carries traffic to the server itself (not off, not lane; auto
-    /// decides per network in the tunnel).
-    var wifiIsLine: Bool { !["off", "lane"].contains(string(K.wifi)) }
-
     /// The [Lines] settings as the Lines screen edits them.
     var lines: LinesConfig {
         get {
-            LinesConfig(wifi: wifiIsLine, cellular: string(K.cellular) != "off",
+            LinesConfig(wifi: string(K.wifi) != "off", cellular: string(K.cellular) != "off",
                         borrow: bool(K.borrow), share: bool(K.share), teamKey: string(K.teamKey),
                         deviceName: string(K.deviceName), peers: list(K.peers))
         }
         set {
             let old = lines
             // switching a line on keeps it as backup if it was one
-            if newValue.wifi != old.wifi { values[K.wifi] = newValue.wifi ? "auto" : "off" }
+            if newValue.wifi != old.wifi { values[K.wifi] = newValue.wifi ? "on" : "off" }
             if newValue.cellular != old.cellular { values[K.cellular] = newValue.cellular ? "on" : "off" }
             if newValue.borrow != old.borrow { values[K.borrow] = newValue.borrow ? "true" : "false" }
             if newValue.share != old.share { values[K.share] = newValue.share ? "true" : "false" }
@@ -384,11 +380,6 @@ struct AppConfig: Codable, Equatable {
             if newValue.peers != old.peers { values[K.peers] = newValue.peers.joined(separator: ", ") }
         }
     }
-
-    /// Ports voice-copies adds: Wi-Fi Calling (IPsec NAT-T 4500, IKE 500) and SIP (5060).
-    /// With the default scheduler every other UDP flow stays on one line, so
-    /// without these a call goes choppy whenever its one line weakens.
-    static let voicePorts: [UInt16] = [4500, 500, 5060]
 
     /// DST-PORT …,BOOST rules that are on.
     var callPorts: [UInt16] {
@@ -454,7 +445,6 @@ struct AppConfig: Codable, Equatable {
         var ports: [UInt16] = (copy == "off" || allUDP) ? [] : ProfileKey.split(copy).compactMap { UInt16($0) }
         for p in callPorts where !ports.contains(p) { ports.append(p) }
         if bool(K.dnsBoost) && !ports.contains(53) { ports.append(53) }
-        if bool(K.voiceCopies) { for p in Self.voicePorts where !ports.contains(p) { ports.append(p) } }
         let redundant = allUDP || !ports.isEmpty
         let copied = allUDP ? [] : Array(ports.prefix(SplitSettings.maxRedundantPorts))
         SplitSettings(scheduler: Scheduler(profileName: string(K.scheduler)) ?? .wlbUdpPin,
@@ -482,7 +472,7 @@ struct AppConfig: Codable, Equatable {
         var backup: Set<TransportKind> = []
         if string(K.wifi) == "backup" { backup.insert(.wifi) }
         if string(K.cellular) == "backup" { backup.insert(.cellular) }
-        PathPolicy(wifi: wifiIsLine, cellular: string(K.cellular) != "off",
+        PathPolicy(wifi: string(K.wifi) != "off", cellular: string(K.cellular) != "off",
                    backup: backup).merged(into: &d)
 
         var bt = BondtunTunnelConfig()
@@ -499,9 +489,6 @@ struct AppConfig: Codable, Equatable {
         bt.dns = dns.isEmpty ? ["1.1.1.1", "1.0.0.1"] : dns
         bt.teamKey = string(K.teamKey)
         bt.borrowLines = bool(K.borrow)
-        bt.borrowCellOnly = string(K.wifi) == "lane"
-        bt.wifiAuto = string(K.wifi) == "auto"
-        bt.cappedGateways = list(K.cappedGateways)
         bt.shareCellular = bool(K.share)
         bt.peers = list(K.peers)
         let name = string(K.deviceName)

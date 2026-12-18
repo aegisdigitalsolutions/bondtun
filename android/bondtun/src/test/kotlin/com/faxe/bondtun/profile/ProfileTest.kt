@@ -1,11 +1,7 @@
 // Profile tests for the S26 (plain JVM: ./gradlew :bondtun:testReleaseUnitTest).
 package com.faxe.bondtun.profile
 
-import com.faxe.bondtun.deviceName
 import com.faxe.bondtun.goDirectAfterSec
-import com.faxe.bondtun.shareWifi
-import com.faxe.bondtun.wifiLane
-import com.faxe.bondtun.wifiLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -59,11 +55,8 @@ class ProfileTest {
     fun templateIsClean() {
         val p = ProfileCodec.parse(ProfileCodec.template())
         assertEquals(emptyList<Diagnostic>(), p.diagnostics)
-        // the Lines settings sit under Advanced: notes in the template, defaults in effect
-        val v = ProfileValues(p.values, p.rules)
-        assertTrue(v.bool(K.share))
-        assertEquals("Android", v.deviceName)
-        assertEquals("auto", v.string(K.wifi))
+        assertEquals("true", p.values[K.share])
+        assertEquals("Android", p.values[K.deviceName])
         // iPhone-only settings are not offered here
         assertFalse(p.values.containsKey("general.on-demand"))
         assertFalse(p.values.containsKey(K.location))
@@ -86,7 +79,7 @@ class ProfileTest {
         assertEquals(listOf(443), e.reorderPorts)
         assertEquals(0, e.reorderMaxWaitMs)
         assertTrue(e.redundantEnabled)
-        assertEquals(listOf(53, 4500, 500, 5060), e.redundantPorts)
+        assertEquals(listOf(53), e.redundantPorts)
         assertFalse(e.tcpLane)
         assertEquals(-1, e.reinjection)
         assertEquals(-1L, e.recvRateLimit)
@@ -155,7 +148,7 @@ class ProfileTest {
         assertEquals("deadline", v.string(K.reinjection))
         assertEquals(listOf("1.1.1.1", "8.8.8.8"), v.list(K.dnsServer))
         // this phone's lines, sharing, name and skip list stay
-        assertEquals("auto", v.string(K.wifi))
+        assertEquals("on", v.string(K.wifi))
         assertTrue(v.bool(K.share))
         assertEquals("S26", v.string(K.deviceName))
         assertEquals("s26teamkey", v.string(K.teamKey))
@@ -169,7 +162,7 @@ class ProfileTest {
         assertEquals(listOf(5060), v.boostPorts)
         assertEquals(listOf("Miami" to "mqvpn://104.64.96.147:10020?key=abc&pin=def"), p.locations)
         val e = EngineSettings.from(v, relayed = false)
-        assertEquals(listOf(5060, 53, 4500, 500), e.redundantPorts)
+        assertEquals(listOf(5060, 53), e.redundantPorts)
         assertEquals(1, e.congestion) // auto with copies: bbr, as on the iPhone
         assertEquals(125_000_000L, e.recvRateLimit)
         assertEquals(1, e.reinjection)
@@ -232,14 +225,11 @@ class ProfileTest {
         val all = engine("copy-to-every-line = all-udp")
         assertTrue(all.redundantEnabled)
         assertEquals(emptyList<Int>(), all.redundantPorts)
-        val none = EngineSettings.from(ProfileValues.of("[General]\ndns-boost = false\n[Engine]\nvoice-copies = false\n"), relayed = false)
+        val none = EngineSettings.from(ProfileValues.of("[General]\ndns-boost = false\n"), relayed = false)
         assertFalse(none.redundantEnabled)
         assertEquals(0, none.congestion) // auto without copies: bbr2
         val ports = engine("copy-to-every-line = 5060, 3478")
-        assertEquals(listOf(5060, 3478, 53, 4500, 500), ports.redundantPorts)
-        val voice = EngineSettings.from(ProfileValues.of("[General]\ndns-boost = false\n"), relayed = false)
-        assertTrue(voice.redundantEnabled)
-        assertEquals(listOf(4500, 500, 5060), voice.redundantPorts)
+        assertEquals(listOf(5060, 3478, 53), ports.redundantPorts)
         val capped = engine("download-limit-mbps = 100")
         assertEquals(12_500_000L, capped.recvRateLimit)
         val relayedLane = EngineSettings.from(ProfileValues.of("[Engine]\ntcp-lane = true\n"), relayed = true)
@@ -247,71 +237,6 @@ class ProfileTest {
         assertEquals(-1L, relayedLane.recvRateLimit)
         val backup = EngineSettings.from(ProfileValues.of("[Lines]\ncellular = backup\nwifi = off\n"), relayed = false)
         assertTrue(backup.cellular && backup.cellularBackup && !backup.wifi)
-        // lane: Wi-Fi only links devices, so it is not a line of the tunnel
-        val lane = EngineSettings.from(ProfileValues.of("[Lines]\nwifi = lane\n"), relayed = false)
-        assertTrue(lane.cellular && !lane.wifi && !lane.wifiBackup)
-        // ...but it still carries call copies, as a voice-only line
-        assertTrue(lane.wifiVoice)
-        assertFalse(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = lane\n[Engine]\nvoice-copies = false\n"), relayed = false).wifiVoice)
-        assertFalse(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = on\n"), relayed = false).wifiVoice)
-    }
-
-    @Test
-    fun laneNeverLendsWifi() {
-        val lane = ProfileValues.of("[Lines]\nwifi = lane\nshare-wifi = true\n")
-        assertTrue(lane.wifiLane)
-        assertFalse(lane.wifiLine)
-        assertFalse(lane.shareWifi)
-        val on = ProfileValues.of("[Lines]\nwifi = on\nshare-wifi = true\n")
-        assertTrue(on.wifiLine && on.shareWifi && !on.wifiLane)
-    }
-
-    @Test
-    fun dnsBytesTellWhoseInternetAWifiIs() {
-        val q = DnsWire.query(0x1234, "myip.opendns.com", DnsWire.TYPE_A)
-        assertEquals(12 + 18 + 4, q.size)
-        val r = q.copyOf().also { it[2] = 0x81.toByte(); it[3] = 0x80.toByte(); it[7] = 1 } +
-            byteArrayOf(0xC0.toByte(), 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 64, 177.toByte(), 49, 68)
-        assertEquals(listOf("64.177.49.68"), DnsWire.answers(r, 0x1234, DnsWire.TYPE_A).mapNotNull { DnsWire.ipv4(it) })
-        assertTrue(DnsWire.answers(r, 0x9999, DnsWire.TYPE_A).isEmpty())
-        assertEquals("68.49.177.64.origin.asn.cymru.com", DnsWire.asnName("64.177.49.68"))
-        val txt = byteArrayOf(30) + "7018 | 12.0.0.0/9 | US | arin ".toByteArray()
-        assertEquals(7018, DnsWire.asn(DnsWire.txt(txt)))
-        assertTrue(7018 in DnsWire.cappedAsns && 21928 !in DnsWire.cappedAsns)
-    }
-
-    @Test
-    fun oldDefaultsMoveToTheNewOnes() {
-        val up = ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = on\nshare = false\ncellular = backup\n"))
-        assertEquals("auto", up.string(K.wifi))
-        assertTrue(up.bool(K.share))
-        assertEquals("backup", up.string(K.cellular))
-        assertEquals("lane", ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = lane\n")).string(K.wifi))
-    }
-
-    @Test
-    fun autoIsALaneOnlyOnACappedWifi() {
-        val list = ProfileValues.of("").list(K.cappedGateways)
-        assertEquals(listOf("192.168.1.254"), list)
-        assertTrue(WifiCap.matches(listOf("192.168.1.254"), null, list))
-        assertTrue(WifiCap.matches(listOf("192.168.1.1"), "attlocal.net", list))
-        assertFalse(WifiCap.matches(listOf("192.168.1.1"), "lan", list))
-        assertFalse(WifiCap.matches(emptyList(), null, list))
-        val auto = ProfileValues.of("[Lines]\nshare-wifi = true\n")
-        assertEquals("auto", auto.string(K.wifi))
-        assertTrue(EngineSettings.from(auto, relayed = false).wifi)
-        assertFalse(EngineSettings.from(auto, relayed = false, cappedWifi = true).wifi)
-        assertTrue(EngineSettings.from(auto, relayed = false, cappedWifi = true).wifiVoice)
-        assertFalse(EngineSettings.from(auto, relayed = false).wifiVoice)
-        assertTrue(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = on\n"), relayed = false, cappedWifi = true).wifi)
-        try {
-            assertTrue(WifiCap.update(WifiCap.Look(true, "192.168.1.254")))
-            assertFalse(WifiCap.update(WifiCap.Look(true, "192.168.1.254")))
-            assertTrue(auto.wifiLane && !auto.wifiLine && !auto.shareWifi)
-        } finally {
-            WifiCap.update(WifiCap.Look())
-        }
-        assertTrue(auto.wifiLine && auto.shareWifi && !auto.wifiLane)
     }
 
     @Test
@@ -570,14 +495,14 @@ class ProfileTest {
             "general.disconnect-on-sleep", "general.auto-reconnect", "general.reconnect-interval", "general.on-demand",
             "general.pause-on-wifi", "general.pause-on-cellular", "general.log-level",
             "engine.mode", "engine.faxe-mtu", "engine.scheduler", "engine.server-scheduler", "engine.congestion", "engine.bbr2-fast-convergence",
-            "engine.bbr2-rttvar-compensation", "engine.copy-to-every-line", "engine.voice-copies", "engine.reorder", "engine.reorder-ports",
+            "engine.bbr2-rttvar-compensation", "engine.copy-to-every-line", "engine.reorder", "engine.reorder-ports",
             "engine.reorder-profile", "engine.reorder-max-wait-ms", "engine.tcp-lane", "engine.tcp-lane-mode",
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
             "engine.download-limit-mbps", "engine.multipath", "engine.path-mtu", "engine.pmtud", "engine.tun-mtu",
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.capped-gateways", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",

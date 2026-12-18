@@ -225,7 +225,6 @@ object K {
     const val bbr2FastConvergence = "engine.bbr2-fast-convergence"
     const val bbr2RttvarCompensation = "engine.bbr2-rttvar-compensation"
     const val copyToEveryLine = "engine.copy-to-every-line"
-    const val voiceCopies = "engine.voice-copies"
     const val reorder = "engine.reorder"
     const val reorderPorts = "engine.reorder-ports"
     const val reorderProfile = "engine.reorder-profile"
@@ -254,7 +253,6 @@ object K {
     const val threadPriority = "engine.thread-priority"
 
     const val wifi = "lines.wifi"
-    const val cappedGateways = "lines.capped-gateways"
     const val cellular = "lines.cellular"
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
@@ -364,8 +362,6 @@ object ProfileKeys {
             "BBRv2 leaves extra room for lines whose delay jumps around. Unset: the engine's default (on).", advanced = true),
         ProfileKey("Engine", "copy-to-every-line", Kind.CopyPorts, "off",
             "Copy outgoing UDP packets onto every line; the first copy to arrive wins. off, all-udp, or ports (5060, 3478). BOOST rules and dns-boost add their ports. At most 16 ports in all."),
-        ProfileKey("Engine", "voice-copies", Kind.Bool, "true",
-            "Copy Wi-Fi Calling and SIP packets (UDP 4500, 500, 5060) onto every line, so a call never rides one weak line; the first copy to arrive wins. A call is about 0.1 Mbit/s, so this costs almost no data. They count toward the 16 copied ports."),
         ProfileKey("Engine", "reorder", Kind.Bool, "true",
             "Hold packets that arrive out of order for a moment on reorder-ports, so video and web don't stutter."),
         ProfileKey("Engine", "reorder-ports", Kind.Ports, "443",
@@ -414,45 +410,42 @@ object ProfileKeys {
             platform = A),
 
         // Lines
-        ProfileKey("Lines", "wifi", Kind.Choice(listOf("auto", "on", "off", "backup", "lane")), "auto",
-            "Use this phone's Wi-Fi as a line. auto: on, except on a capped Wi-Fi (capped-gateways, or Low Data Mode on that network), where it is a lane. lane: Wi-Fi only links your devices (borrowing and lending cellular); no traffic goes out through the Wi-Fi's own internet. It is still the last resort when the server is down and go-direct-after kicks in. backup: with scheduler failover or backup-fec, it waits until the others fail.",
-            androidNote = "Use this phone's Wi-Fi as a line. auto: on, except on a capped Wi-Fi (capped-gateways, or an AT&T router), where it is a lane. lane: Wi-Fi only links your devices (lending cellular); no traffic goes out through the Wi-Fi's own internet and share-wifi is ignored. It is still the last resort when the server is down and go-direct-after kicks in. backup: with scheduler failover or backup-fec, it waits until the others fail.", advanced = true),
-        ProfileKey("Lines", "capped-gateways", Kind.Names, "192.168.1.254",
-            "Wi-Fi networks with a data cap, by their router's address (the AT&T box is 192.168.1.254). With wifi = auto, these are lanes only. The log shows each Wi-Fi's router address.", advanced = true),
+        ProfileKey("Lines", "wifi", Kind.Choice(listOf("on", "off", "backup")), "on",
+            "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
         ProfileKey("Lines", "cellular", Kind.Choice(listOf("on", "off", "backup")), "on",
             "Use this phone's cellular as a line. backup: as for wifi.",
-            androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active.", advanced = true),
+            androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),
         ProfileKey("Lines", "borrow", Kind.Bool, "true",
-            "Use lines your other devices share (same team key, same Wi-Fi).", platform = P, advanced = true),
+            "Use lines your other devices share (same team key, same Wi-Fi).", platform = P),
         ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",
-            "backup: borrowed lines only carry traffic when this phone's own lines fail.", platform = P, advanced = true),
+            "backup: borrowed lines only carry traffic when this phone's own lines fail.", platform = P),
         ProfileKey("Lines", "borrowed-lag-limit-ms", Kind.Num(200..10000, zero = true), "1000",
-            "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench.", platform = P, advanced = true),
+            "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench.", platform = P),
         ProfileKey("Lines", "share", Kind.Bool, "false",
             "Lend this phone's cellular to your other devices on the same Wi-Fi.",
             androidDefault = "true",
-            androidNote = "Lend this phone's lines to your other devices (same team key, on this phone's hotspot or Wi-Fi). Cellular is always lent; share-wifi lends Wi-Fi too.", advanced = true),
+            androidNote = "Lend this phone's lines to your other devices (same team key, on this phone's hotspot or Wi-Fi). Cellular is always lent; share-wifi lends Wi-Fi too."),
         ProfileKey("Lines", "share-wifi", Kind.Bool, "false",
             "Lend this phone's Wi-Fi as well as its cellular. Only helps devices that aren't on the same Wi-Fi.",
-            platform = A, advanced = true),
+            platform = A),
         ProfileKey("Lines", "pause-on-calls", Kind.Bool, "true",
             "While this phone rings or is on a call (a regular call or an app call), it stops lending its lines, and starts again 5 seconds after the call ends: the call gets the radio to itself.",
-            platform = A, advanced = true),
+            platform = A),
         ProfileKey("Lines", "keep-screen-on", Kind.Bool, "true",
             "While Bondtun is on and open, the screen stays on (no timeout) and dims after a minute untouched; a touch brings it back. Android only keeps Wi-Fi fully awake for an app open on screen, and the lines this phone lends stall when its Wi-Fi naps.",
-            platform = A, advanced = true),
+            platform = A),
         ProfileKey("Lines", "both-sims", Kind.Bool, "false",
             "Does nothing: Android gives apps internet on the data SIM only, so a second SIM can't be its own line. To bond a second SIM, put it in a hotspot and join its Wi-Fi; Bondtun bonds that Wi-Fi with the phone's own cellular.",
-            platform = A, advanced = true),
+            platform = A),
         ProfileKey("Lines", "team-key", Kind.Text, "",
             "The same key on every device and in Bondtun on the S26; it keeps strangers off your lines.",
             androidNote = "The same key as Lines → Team key on the iPhones and iPad. It lets them use this phone's lines; anyone with it can, so treat it like a password."),
         ProfileKey("Lines", "device-name", Kind.Text, "iPhone",
             "The name your other devices see for this one.",
             androidDefault = "Android",
-            androidNote = "The name your other devices see for this phone (as “name cell”). Keep it short: 12 letters at most.", advanced = true),
+            androidNote = "The name your other devices see for this phone (as “name cell”). Keep it short: 12 letters at most."),
         ProfileKey("Lines", "peers", Kind.Ips, "",
-            "Extra addresses to look for sharing devices at, besides the Wi-Fi scan.", platform = P, advanced = true),
+            "Extra addresses to look for sharing devices at, besides the Wi-Fi scan.", platform = P),
 
         // BBR2: how this phone sends while congestion is bbr2. Nothing is preset:
         // a number left unset keeps the protocol's own (protocolValue, shown only).

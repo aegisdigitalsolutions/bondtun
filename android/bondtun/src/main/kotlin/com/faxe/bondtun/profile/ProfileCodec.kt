@@ -196,19 +196,6 @@ object ProfileCodec {
         return doc.text
     }
 
-    /**
-     * Old defaults written into a profile, moved to the new ones: wifi on ->
-     * auto (a lane only on the capped AT&T Wi-Fi) and share false -> true.
-     * Run once; other values stay.
-     */
-    fun upgradeDefaults(text: String): String {
-        val v = parse(text).values
-        var t = text
-        if (v[K.wifi]?.lowercase() == "on") t = set(t, K.wifi, "auto")
-        if (v[K.share]?.lowercase() == "false") t = set(t, K.share, "true")
-        return t
-    }
-
     /** Sets one setting (null: back to its default) and returns the new text. */
     fun set(text: String, id: String, value: String?): String {
         val key = ProfileKeys.byId[id] ?: return text
@@ -444,8 +431,6 @@ data class EngineSettings(
     val tunOnEngineThread: Boolean = true,
     /** The engine thread's priority as Linux nice, -20 to 19; null: as Android starts it. */
     val threadPriority: Int? = null,
-    /** The capped Wi-Fi (wifi = lane, or auto on it) still carries calls: a voice-only line. */
-    val wifiVoice: Boolean = false,
 ) {
     companion object {
         /** One held packet: xquic's packet record (608 bytes) and its 1.4 KB buffer, as malloc rounds them up. */
@@ -487,11 +472,8 @@ data class EngineSettings(
 
         private const val MAX_COPY_PORTS = 16
 
-        /** Ports voice-copies adds, as the iPhone does (Model.voicePorts). */
-        val VOICE_PORTS = listOf(4500, 500, 5060)
-
         /** [relayed]: a country location reached through your server (the TCP lane stays off there). */
-        fun from(p: ProfileValues, relayed: Boolean, cappedWifi: Boolean = false): EngineSettings {
+        fun from(p: ProfileValues, relayed: Boolean): EngineSettings {
             // copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost
             val copy = p.string(K.copyToEveryLine).lowercase()
             val allUdp = copy == "all-udp"
@@ -499,8 +481,6 @@ data class EngineSettings(
             if (copy != "off" && !allUdp && copy.isNotEmpty()) ports += ProfileKey.split(copy).mapNotNull { it.toIntOrNull() }
             for (b in p.boostPorts) if (b !in ports) ports += b
             if (p.bool(K.dnsBoost) && 53 !in ports) ports += 53
-            // Wi-Fi Calling (4500, 500) and SIP (5060): every other UDP flow stays on one line
-            if (p.bool(K.voiceCopies)) for (v in VOICE_PORTS) if (v !in ports) ports += v
             val redundant = allUdp || ports.isNotEmpty()
 
             val scheduler = p.string(K.scheduler).lowercase()
@@ -551,7 +531,7 @@ data class EngineSettings(
                 bbr2RttvarCompensation = optBool(K.bbr2RttvarCompensation),
                 uploadQueuePackets = p.int(K.uploadQueue) ?: 0,
                 uploadFairQueueBytes = rate(p.int(K.fairQueueKB) ?: 0, 1024),
-                wifi = wifi != "off" && wifi != "lane" && !(wifi == "auto" && cappedWifi),
+                wifi = wifi != "off",
                 wifiBackup = wifi == "backup",
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",
@@ -571,8 +551,6 @@ data class EngineSettings(
                 tunOnEngineThread = p.string(K.tunReader).lowercase() != "sdk",
                 // as typed: Linux keeps nice within -20 to 19, and the log says if Android refuses it
                 threadPriority = p.int(K.threadPriority),
-                // calls ride the capped Wi-Fi too (copies only); bulk never does
-                wifiVoice = (wifi == "lane" || (wifi == "auto" && cappedWifi)) && p.bool(K.voiceCopies),
             )
         }
     }

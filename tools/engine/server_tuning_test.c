@@ -42,16 +42,6 @@ fake_hold(uint32_t packets)
     g_hold = packets;
 }
 
-static int voice_called, g_nvoice;
-static uint16_t g_voice[16];
-static void
-fake_voice(const uint16_t *ports, int n)
-{
-    voice_called++;
-    g_nvoice = n;
-    for (int i = 0; i < n && i < 16; i++) g_voice[i] = ports[i];
-}
-
 static char logs[64][200];
 static int nlogs;
 static void
@@ -64,7 +54,6 @@ fake_log(const char *m)
 #define BT_SET_LIMITS fake_limits
 #define BT_SET_QUEUE fake_queue
 #define BT_SET_HOLD fake_hold
-#define BT_SET_VOICE fake_voice
 #define BT_LOG fake_log
 #include "server_tuning.c"
 
@@ -75,7 +64,7 @@ static int failures;
 static void
 reset(void)
 {
-    ncalls = nlogs = limits_called = queue_called = hold_called = voice_called = g_nvoice = 0;
+    ncalls = nlogs = limits_called = queue_called = hold_called = 0;
     g_limit = g_start = 0, g_follow = g_window = g_burst = g_queue = g_hold = 0, g_fq = 0;
 }
 
@@ -175,29 +164,7 @@ main(void)
     CHECK(g_window == 0 && g_burst == 0 && g_follow == 0 && g_queue == 0 && g_fq == 0 && g_hold == 0,
           "refused and left out are the engine's own");
     CHECK(n == 2, "2 settings applied: %d", n);
-    CHECK(voice_called == 0, "voice ports left out: the built-in ones stay");
     remove(path2);
-
-    /* 4. voice-ports: a list replaces the built-in Wi-Fi Calling and SIP ports; off
-     * copies none; a bad list is refused and changes nothing. */
-    reset();
-    char path3[] = "/tmp/bt_tuning_XXXXXX";
-    CHECK(write_conf(path3, "[Send]\nvoice-ports = 4500, 500, 5060, 10000\n") == 0, "test file 3");
-    n = bondtun_server_tuning(path3);
-    CHECK(n == 1 && voice_called == 1 && g_nvoice == 4 && g_voice[3] == 10000, "a voice port list: %d %d", n, g_nvoice);
-    remove(path3);
-    reset();
-    char path4[] = "/tmp/bt_tuning_XXXXXX";
-    CHECK(write_conf(path4, "[Send]\nvoice-ports = off\n") == 0, "test file 4");
-    n = bondtun_server_tuning(path4);
-    CHECK(n == 1 && voice_called == 1 && g_nvoice == 0, "off: no voice copies");
-    remove(path4);
-    reset();
-    char path5[] = "/tmp/bt_tuning_XXXXXX";
-    CHECK(write_conf(path5, "[Send]\nvoice-ports = 4500, 70000\n") == 0, "test file 5");
-    n = bondtun_server_tuning(path5);
-    CHECK(n == 0 && voice_called == 0 && logged("send.voice-ports = 4500, 70000 refused"), "a bad port is refused");
-    remove(path5);
 
     printf(failures ? "server_tuning tests: %d failed\n" : "server_tuning tests: all passed\n", failures);
     return failures != 0;
