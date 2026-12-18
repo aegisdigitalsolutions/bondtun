@@ -177,7 +177,6 @@ enum K {
     static let bbr2FastConvergence = "engine.bbr2-fast-convergence"
     static let bbr2RttvarCompensation = "engine.bbr2-rttvar-compensation"
     static let copyToEveryLine = "engine.copy-to-every-line"
-    static let voiceCopies = "engine.voice-copies"
     static let reorder = "engine.reorder"
     static let reorderPorts = "engine.reorder-ports"
     static let reorderProfile = "engine.reorder-profile"
@@ -204,7 +203,6 @@ enum K {
     static let memoryGuard = "engine.memory-guard"
 
     static let wifi = "lines.wifi"
-    static let cappedGateways = "lines.capped-gateways"
     static let cellular = "lines.cellular"
     static let borrow = "lines.borrow"
     static let borrowedLines = "lines.borrowed-lines"
@@ -298,8 +296,6 @@ enum ProfileKeys {
                    note: "BBRv2 leaves extra room for lines whose delay jumps around. Unset: the engine's default (on).", advanced: true),
         ProfileKey(section: "Engine", name: "copy-to-every-line", kind: .copyPorts, defaultValue: "off",
                    note: "Copy outgoing UDP packets onto every line; the first copy to arrive wins. off, all-udp, or ports (5060, 3478). BOOST rules and dns-boost add their ports. At most 16 ports in all."),
-        ProfileKey(section: "Engine", name: "voice-copies", kind: .bool, defaultValue: "true",
-                   note: "Copy Wi-Fi Calling and SIP packets (UDP 4500, 500, 5060) onto every line, so a call never rides one weak line; the first copy to arrive wins. A call is about 0.1 Mbit/s, so this costs almost no data. They count toward the 16 copied ports."),
         ProfileKey(section: "Engine", name: "reorder", kind: .bool, defaultValue: "true",
                    note: "Hold packets that arrive out of order for a moment on reorder-ports, so video and web don't stutter."),
         ProfileKey(section: "Engine", name: "reorder-ports", kind: .ports, defaultValue: "443",
@@ -485,26 +481,24 @@ enum ProfileKeys {
                    note: "How much room delay compensation adds, × the delay swing. Protocol: 1.", protocolValue: "1"),
 
         // MARK: Lines
-        ProfileKey(section: "Lines", name: "wifi", kind: .choice(["auto", "on", "off", "backup", "lane"]), defaultValue: "auto",
-                   note: "Use this phone's Wi-Fi as a line. auto: on, except on a capped Wi-Fi (capped-gateways, or Low Data Mode on that network), where it is a lane. lane: Wi-Fi only links your devices (borrowing and lending cellular); no traffic goes out through the Wi-Fi's own internet. It is still the last resort when the server is down and go-direct-after kicks in. backup: with scheduler failover or backup-fec, it waits until the others fail.", advanced: true),
-        ProfileKey(section: "Lines", name: "capped-gateways", kind: .names, defaultValue: "192.168.1.254",
-                   note: "Wi-Fi networks with a data cap, by their router's address (the AT&T box is 192.168.1.254). With wifi = auto, these are lanes only. The log shows each Wi-Fi's router address.", advanced: true),
+        ProfileKey(section: "Lines", name: "wifi", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
+                   note: "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
         ProfileKey(section: "Lines", name: "cellular", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
-                   note: "Use this phone's cellular as a line. backup: as for wifi.", advanced: true),
+                   note: "Use this phone's cellular as a line. backup: as for wifi."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",
-                   note: "Use lines your other devices share (same team key, same Wi-Fi).", advanced: true),
+                   note: "Use lines your other devices share (same team key, same Wi-Fi)."),
         ProfileKey(section: "Lines", name: "borrowed-lines", kind: .choice(["on", "backup"]), defaultValue: "on",
-                   note: "backup: borrowed lines only carry traffic when this phone's own lines fail.", advanced: true),
+                   note: "backup: borrowed lines only carry traffic when this phone's own lines fail."),
         ProfileKey(section: "Lines", name: "borrowed-lag-limit-ms", kind: .int(200...10000, zero: true), defaultValue: "1000",
-                   note: "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench.", advanced: true),
-        ProfileKey(section: "Lines", name: "share", kind: .bool, defaultValue: "true",
-                   note: "Lend this phone's cellular to your other devices on the same Wi-Fi.", advanced: true),
+                   note: "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench."),
+        ProfileKey(section: "Lines", name: "share", kind: .bool, defaultValue: "false",
+                   note: "Lend this phone's cellular to your other devices on the same Wi-Fi."),
         ProfileKey(section: "Lines", name: "team-key", kind: .text, defaultValue: "",
                    note: "The same key on every device and in Bondtun on the S26; it keeps strangers off your lines."),
         ProfileKey(section: "Lines", name: "device-name", kind: .text, defaultValue: "iPhone",
-                   note: "The name your other devices see for this one.", advanced: true),
+                   note: "The name your other devices see for this one."),
         ProfileKey(section: "Lines", name: "peers", kind: .ips, defaultValue: "",
-                   note: "Extra addresses to look for sharing devices at, besides the Wi-Fi scan.", advanced: true),
+                   note: "Extra addresses to look for sharing devices at, besides the Wi-Fi scan."),
     ]
 
     static let byID: [String: ProfileKey] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })

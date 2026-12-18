@@ -70,12 +70,8 @@ final class RelayManager {
     private var lenderFD: Int32 = -1
     private var lenderCellIndex: Int32 = 0
 
-    /// wifi = auto: while on a capped Wi-Fi, borrow cellular only.
-    private let cappedWifi: CappedWifi?
-
-    init(engine: MqvpnEngine, config: BondtunTunnelConfig, borrowedAsBackup: Bool, cappedWifi: CappedWifi? = nil) {
+    init(engine: MqvpnEngine, config: BondtunTunnelConfig, borrowedAsBackup: Bool) {
         self.engine = engine
-        self.cappedWifi = config.wifiAuto ? cappedWifi : nil
         self.config = config
         self.token = config.relayToken
         self.backup = borrowedAsBackup || config.borrowedAsBackup
@@ -120,10 +116,6 @@ final class RelayManager {
             if config.shareCellular { refreshLending() }
         }
         guard config.borrowLines, engine.canAddPaths else { return }
-        // joined a capped Wi-Fi (wifi = auto): a lender's Wi-Fi uplink is that same cap
-        if cappedWifi?.isCapped == true {
-            for key in slots.keys where key.uplink == UInt8(BT_UPLINK_WIFI) { dropSlot(key, why: "capped Wi-Fi, cellular only") }
-        }
         // probe: every 2 s for the first 20 s, then every 10 s
         let every: UInt64 = (now - started < 20_000) ? 2000 : 10_000
         if now - lastProbe >= every, probeFD >= 0 {
@@ -310,12 +302,10 @@ final class RelayManager {
             let shown = String(cString: name)
             var l = lenders[addr] ?? Lender(name: shown, address: addr, mask: mask, lastSeen: 0, refusedKey: false)
             l.name = shown.isEmpty ? Self.ipString(addr) : shown
-            // lane mode: a lender's Wi-Fi uplink is the capped box we share
-            let cellOnly = config.borrowCellOnly || cappedWifi?.isCapped == true
-            l.mask = cellOnly ? mask & ~(1 << UInt8(BT_UPLINK_WIFI)) : mask
+            l.mask = mask
             l.lastSeen = Self.nowMs()
             lenders[addr] = l
-            for u in 0..<UInt8(BT_UPLINKS) where l.mask & (1 << u) != 0 { ensureSlot(addr, uplink: u, name: l.name) }
+            for u in 0..<UInt8(BT_UPLINKS) where mask & (1 << u) != 0 { ensureSlot(addr, uplink: u, name: l.name) }
         }
     }
 
@@ -323,10 +313,8 @@ final class RelayManager {
         let key = Key(address: addr, uplink: uplink)
         guard slots[key] == nil, let lan, let token, engine.canAddPaths else { return }
         if let until = cooldown[key], Self.nowMs() < until { return }
-        let label = Self.pathLabel(name, uplink)
-        // the same lender answering at a second address is the same line: one path, not two
-        if slots.values.contains(where: { $0.label == label }) { return }
         guard let fd = Self.lanSocket(index: lan.index, port: 0) else { return }
+        let label = Self.pathLabel(name, uplink)
         var desc = mqvpn_path_desc_t()
         desc.struct_size = UInt32(MemoryLayout<mqvpn_path_desc_t>.size)
         withUnsafeMutableBytes(of: &desc.iface) { dst in
