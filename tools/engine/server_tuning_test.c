@@ -143,7 +143,7 @@ main(void)
     CHECK(n == 9, "9 settings applied (the 8 gains are one): %d", n);
     remove(path);
 
-    /* 3. [Send] values outside what each takes are refused and said; the rest
+    /* 3. [Send] values the engine can't take are refused and said; the rest
      * stay the engine's own, not the last file's. */
     reset();
     char path2[] = "/tmp/bt_tuning_XXXXXX";
@@ -156,14 +156,16 @@ main(void)
                             "limit-mbps = 2.5\n"
                             "hold-limit = 0\n") == 0, "test file 2");
     n = bondtun_server_tuning(path2);
-    CHECK(logged("send.follow-window-ms = 50 refused") && logged("send.queue = 4 refused")
-              && logged("send.burst-kb = 1.5 refused") && logged("send.fair-queue-kb = -1 refused")
+    CHECK(!logged("send.follow-window-ms = 50 refused") && !logged("send.queue = 4 refused"),
+          "past the usual range is taken");
+    CHECK(logged("send.burst-kb = 1.5 refused") && logged("send.fair-queue-kb = -1 refused")
               && logged("send.follow-percent = lots refused"),
-          "out of range, not whole, negative and not a number are refused");
+          "not whole, negative and not a number are refused");
     CHECK(g_limit == 2500000, "a part of a Mbit/s is fine: %llu", (unsigned long long)g_limit);
-    CHECK(g_window == 0 && g_burst == 0 && g_follow == 0 && g_queue == 0 && g_fq == 0 && g_hold == 0,
+    CHECK(g_window == 50 && g_queue == 4, "taken: window %u queue %u", g_window, g_queue);
+    CHECK(g_burst == 0 && g_follow == 0 && g_fq == 0 && g_hold == 0,
           "refused and left out are the engine's own");
-    CHECK(n == 2, "2 settings applied: %d", n);
+    CHECK(n == 4, "4 settings applied: %d", n);
     remove(path2);
 
     printf(failures ? "server_tuning tests: %d failed\n" : "server_tuning tests: all passed\n", failures);
