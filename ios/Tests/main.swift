@@ -503,12 +503,14 @@ _ = held.handle(.closed(reason: -10))
 check(held.handle(.fallbackDue) == [] && !held.direct, "kill switch or no go-direct-after: never direct")
 // A dead first line (joined to a hotspot whose phone lost its data) must not
 // fail the start: the core moves the handshake to the next line, so the
-// start waits for it, a few tries at most. Not for a refusal (-6, -4, -5),
+// start waits for it, however long. Not for a refusal (-6, -4, -5),
 // and never when the session doesn't reconnect.
 var st = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
 check(st.handle(.closed(reason: -10)) == [] && st.phase == .starting, "first line dead: keep starting on the next")
 check(st.handle(.closed(reason: -10)) == [] && st.handle(.closed(reason: -10)) == [], "and the next")
-check(st.handle(.closed(reason: -10)) == [.failStart(.core(-10))], "every line tried: the start fails")
+check(st.handle(.closed(reason: -10)) == [] && st.phase == .starting, "every line tried: keeps going round them")
+for _ in 0..<20 { _ = st.handle(.closed(reason: -10)) }
+check(st.phase == .starting && st.startCloses == 24, "never gives up on a line that doesn't answer")
 var st2 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: false)
 _ = st2.handle(.closed(reason: -10))
 check(st2.handle(.configReady(1)) == [.applySettings(1)], "the next line connects: its settings")
