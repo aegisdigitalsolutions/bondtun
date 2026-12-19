@@ -319,10 +319,30 @@ UNITFILE
   echo "Keeps itself current: bondtun-engine-update.timer (daily, 09:30 UTC)"
 }
 
+# The big socket buffers tools/exit-server.sh sets (UDP drops when they're
+# small), saved so they come back after a reboot. A server set up before that
+# step had them live only, or not at all. Never lowers a value already larger.
+keep_buffers() {
+  local f=${BONDTUN_SYSCTL_FILE:-/etc/sysctl.d/99-bondtun-wide-open.conf} k want have out=""
+  [ -f "$f" ] && return 0
+  for kv in net.core.rmem_max=67108864 net.core.wmem_max=67108864 \
+            net.core.rmem_default=16777216 net.core.wmem_default=16777216 \
+            net.core.netdev_max_backlog=30000; do
+    k=${kv%%=*}; want=${kv#*=}
+    have=$(cat "/proc/sys/${k//.//}" 2>/dev/null || echo 0)
+    [ "$have" -gt "$want" ] 2>/dev/null && want=$have
+    out+="$k = $want"$'\n'
+  done
+  printf '# Bondtun (tools/exit-server.sh): wide open\n%s' "$out" >"$f"
+  sysctl -q -p "$f" </dev/null >/dev/null 2>&1 || true
+  echo "Socket buffers saved for reboots: $f"
+}
+
 # --auto: rebuild and swap only when the engine's inputs changed on main.
 auto() {
   { [ -x "$PREFIX/bin/mqvpn" ] && grep -q "bondtun.conf" "$PREFIX/bin/mqvpn"; } ||
     die "This server isn't on Bondtun's engine; --auto only keeps it current."
+  keep_buffers
   fetch_src
   local want
   want=$(engine_inputs)
