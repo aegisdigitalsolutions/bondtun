@@ -338,12 +338,25 @@ keep_buffers() {
   echo "Socket buffers saved for reboots: $f"
 }
 
+# The recorder (bondtun-watch), where it is installed, kept to main's copy:
+# only the recorder restarts, never the engine. Its log stays.
+keep_recorder() {
+  local bin=${BONDTUN_WATCH_BIN:-/usr/local/bin/bondtun-watch} new=$SRC/tools/bondtun-watch.py
+  [ -f "$bin" ] && [ -f "$new" ] || return 0
+  cmp -s "$bin" "$new" && return 0
+  python3 -m py_compile "$new" 2>/dev/null || { echo "Recorder on main doesn't compile; keeping this one."; return 0; }
+  install -m 755 "$new" "$bin"
+  systemctl try-restart bondtun-watch </dev/null >/dev/null 2>&1 || true
+  echo "Recorder updated to main's copy: $bin"
+}
+
 # --auto: rebuild and swap only when the engine's inputs changed on main.
 auto() {
   { [ -x "$PREFIX/bin/mqvpn" ] && grep -q "bondtun.conf" "$PREFIX/bin/mqvpn"; } ||
     die "This server isn't on Bondtun's engine; --auto only keeps it current."
   keep_buffers
   fetch_src
+  keep_recorder
   local want
   want=$(engine_inputs)
   if [ -f "$BUILT" ] && [ "$(cat "$BUILT")" = "$want" ]; then
