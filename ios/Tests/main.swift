@@ -746,6 +746,8 @@ do {
 do {
     var w = LossWindow()
     w.add(time: 0, sent: 0, lost: 0)
+    check(w.recentPct == nil, "one reading: nothing yet")
+    w.add(time: 1, sent: 0, lost: 0)
     check(w.recentPct == 0, "nothing sent: 0")
     w.add(time: 5, sent: 1000, lost: 500)          // a bad stretch
     check(w.recentPct == 50, "bad stretch shows")
