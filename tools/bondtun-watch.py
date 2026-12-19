@@ -133,6 +133,17 @@ def engine_pid():
         return 0
 
 
+def who(c):
+    """Which phone this is. Every phone that logs in with the server's shared
+    key is named "(global)", so the name alone folds them all into one (and
+    turns them taking turns in the list into fake reconnects and line
+    changes); the tunnel address the server gave it tells them apart."""
+    user = c.get("user")
+    if user in (None, "", "(global)") and c.get("vpn_ip"):
+        return "phone-" + c["vpn_ip"]
+    return user
+
+
 def path_rows(prev, cur, dt):
     """One row per (phone, line) from two get_status answers dt seconds apart.
 
@@ -142,12 +153,12 @@ def path_rows(prev, cur, dt):
     old = {}
     for c in (prev or {}).get("clients", []):
         for p in c.get("paths", []):
-            old[(c.get("user"), c.get("endpoint"), p.get("path_id"))] = p
+            old[(who(c), p.get("path_id"))] = p
     rows = []
     for c in cur.get("clients", []):
         for p in c.get("paths", []):
-            key = (c.get("user"), c.get("endpoint"), p.get("path_id"))
-            row = {"user": c.get("user"), "path": p.get("path_id"),
+            key = (who(c), p.get("path_id"))
+            row = {"user": who(c), "path": p.get("path_id"),
                    "state": p.get("state_label"), "srtt": p.get("srtt_ms"),
                    "min_rtt": p.get("min_rtt_ms"), "cwnd": p.get("cwnd"),
                    "in_flight": p.get("in_flight")}
@@ -170,8 +181,8 @@ def events(prev, cur, prev_pid, pid):
         ev.append("engine restarted")
     if prev is None:
         return ev
-    was = {c.get("user"): c for c in prev.get("clients", [])}
-    now = {c.get("user"): c for c in cur.get("clients", [])}
+    was = {who(c): c for c in prev.get("clients", [])}
+    now = {who(c): c for c in cur.get("clients", [])}
     for u in sorted(set(was) - set(now), key=str):
         ev.append(f"{u}: disconnected")
     for u in sorted(set(now) - set(was), key=str):
@@ -404,6 +415,10 @@ def report(argv):
         print(f"(only the last 120 of {len(shown)} shown)")
     print()
     print(verdict(mins))
+    if any(k[0] == "(global)" for m in mins for k in m["lines"]):
+        print("\nNote: minutes recorded before Dec 20 lump every phone on the shared key together as"
+              " (global), so their RECONNECT and LINE-CHANGE counts are not real. Newer minutes"
+              " name each phone (phone-<tunnel address>).")
 
 
 def main():

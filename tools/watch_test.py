@@ -52,6 +52,29 @@ def test_events():
         ["engine restarted", "iphone: reconnected"]
 
 
+def gstatus(*clients):
+    """Phones on the server's shared key: all named (global), told apart by vpn_ip."""
+    return {"ok": True, "clients": [{"user": "(global)", "vpn_ip": ip, "endpoint": "1.2.3.4:5",
+                                     "connected_sec": sec, "paths": ps} for ip, sec, ps in clients]}
+
+
+def test_shared_key_phones_are_told_apart():
+    iphone = lambda sec, ps: ("10.0.0.2", sec, ps)
+    s26 = lambda sec, ps: ("10.0.0.3", sec, ps)
+    a = gstatus(iphone(100, [path(0, 1000, 0, 0, 0)]), s26(500, [path(0, 1000, 0, 0, 0), path(1, 1, 0, 0, 0)]))
+    # Same phones, same lines, listed the other way round: nothing happened.
+    b = gstatus(s26(510, [path(0, 2000, 0, 0, 0), path(1, 1, 0, 0, 0)]), iphone(110, [path(0, 1500, 30, 0, 0)]))
+    assert w.events(a, b, 10, 10) == [], w.events(a, b, 10, 10)
+    rows = {(r["user"], r["path"]): r for r in w.path_rows(a, b, 10)}
+    assert rows[("phone-10.0.0.2", 0)]["lost"] == 30 and rows[("phone-10.0.0.2", 0)]["sent"] == 500
+    assert rows[("phone-10.0.0.3", 0)]["lost"] == 0 and rows[("phone-10.0.0.3", 0)]["sent"] == 1000
+    # A real reconnect is still one.
+    c = gstatus(s26(520, [path(0, 2000, 0, 0, 0), path(1, 1, 0, 0, 0)]), iphone(2, []))
+    assert w.events(b, c, 10, 10) == ["phone-10.0.0.2: reconnected"], w.events(b, c, 10, 10)
+    # A named user keeps its name.
+    assert w.who({"user": "buddy", "vpn_ip": "10.0.0.9"}) == "buddy"
+
+
 def rec(t, paths, **kw):
     r = {"t": t, "cpu": 5, "steal": 0, "udp_drops": 0, "kernel_drops": 0, "ping": 2.0, "paths": paths}
     r.update(kw)
