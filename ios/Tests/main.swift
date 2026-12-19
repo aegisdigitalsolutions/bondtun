@@ -742,5 +742,23 @@ do {
     check(CcStatus.refused("used=0;refused=all:not-allowed")["all"] == "not-allowed", "server not allowing")
 }
 
+// Home loss: the last 10 s, not the total since start (which only adds up).
+do {
+    var w = LossWindow()
+    w.add(time: 0, sent: 0, lost: 0)
+    check(w.recentPct == nil, "one reading: nothing yet")
+    w.add(time: 1, sent: 0, lost: 0)
+    check(w.recentPct == 0, "nothing sent: 0")
+    w.add(time: 5, sent: 1000, lost: 500)          // a bad stretch
+    check(w.recentPct == 50, "bad stretch shows")
+    for i in 1...10 { w.add(time: 5 + Double(i) * 2, sent: 1000 + UInt64(i) * 1000, lost: 500) }
+    check(w.recentPct == 0, "clean again within 10 s: \(String(describing: w.recentPct))")
+    check((w.totalPct ?? 0) > 4, "the since-start total still remembers it")
+    w.add(time: 40, sent: 100, lost: 0)            // a new tunnel: totals restart
+    check(w.recentPct == nil && w.totalPct == 0, "new tunnel starts over")
+    w.add(time: 41, sent: 200, lost: 50)
+    check(w.recentPct == 50, "after restart")
+}
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
