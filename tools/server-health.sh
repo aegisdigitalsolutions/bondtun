@@ -64,7 +64,10 @@ if [ "$(sysctl -n net.ipv4.ip_forward)" = 1 ]; then
   elif [ $FIX = 1 ]; then echo 'net.ipv4.ip_forward = 1' >/etc/sysctl.d/90-bondtun-forward.conf; fixed "IP forwarding saved for the next boot"
   else warn "IP forwarding is on now but NOT saved for the next boot"; fi
 else fail "IP forwarding is OFF: phones connect but get no internet"; fi
-grep -qs 'bondtun' /etc/sysctl.d/99-bondtun-wide-open.conf && ok "big network buffers saved for boot" || warn "big network buffer settings file missing (/etc/sysctl.d/99-bondtun-wide-open.conf)"
+rmem=$(sysctl -n net.core.rmem_max)
+if grep -qs 'bondtun' /etc/sysctl.d/99-bondtun-wide-open.conf; then ok "big network buffers saved for boot (live now: $((rmem/1048576)) MB)"
+elif [ "$rmem" -ge 67108864 ]; then warn "big network buffers live now ($((rmem/1048576)) MB) but not saved for boot; the daily engine update saves them"
+else warn "network buffers small ($((rmem/1024)) KB) and not saved; the daily engine update sets and saves them"; fi
 if iptables -t nat -S POSTROUTING 2>/dev/null | grep -q MASQUERADE || nft list ruleset 2>/dev/null | grep -q masquerade; then
   ok "NAT (phones' traffic out to the internet) in place"
   systemctl cat $U 2>/dev/null | grep -q 'nat' && ok "NAT is put back by the engine service at every start"
