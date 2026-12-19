@@ -26,6 +26,9 @@ final class TunnelService: ObservableObject {
     @Published private(set) var lines: [LineRate] = []
     @Published private(set) var totalDownMbps = 0.0
     @Published private(set) var totalUpMbps = 0.0
+    /// Packets lost in the last 10 s, and since the tunnel started (percent).
+    @Published private(set) var recentLossPct: Double?
+    @Published private(set) var totalLossPct: Double?
     @Published private(set) var lastError: String?
     @Published private(set) var busy = false
     /// The configuration the running tunnel was started with.
@@ -49,6 +52,7 @@ final class TunnelService: ObservableObject {
     private var observer: NSObjectProtocol?
     private var poller: Task<Void, Never>?
     private var previous: (time: Double, counts: [String: LineCount])?
+    private var loss = LossWindow()
 
     var isRunning: Bool { status == .connected || status == .connecting || status == .reasserting }
     var isConnected: Bool { status == .connected }
@@ -305,6 +309,9 @@ final class TunnelService: ObservableObject {
         poller?.cancel()
         poller = nil
         previous = nil
+        loss.reset()
+        recentLossPct = nil
+        totalLossPct = nil
     }
 
     /// Test mode: tries `value` for `id` on the running tunnel, with whatever
@@ -353,6 +360,11 @@ final class TunnelService: ObservableObject {
         guard let data, let snap = try? ProviderMessage.decode(data) else { return }
         snapshot = snap
         let now = snap.timestamp
+        if let st = snap.stats {
+            loss.add(time: now, sent: st.dgramSent, lost: st.dgramLost)
+            recentLossPct = loss.recentPct
+            totalLossPct = loss.totalPct
+        }
         let current = snap.extras?.lines ?? []
         var rates: [LineRate] = []
         var down = 0.0, up = 0.0

@@ -207,8 +207,14 @@ private struct LiveFooter: View {
         var parts: [String] = []
         if let s = tunnel.snapshot?.stats {
             parts.append(String(format: "Delay %.0f ms", s.srttMs))
-            if s.dgramSent > 0 {
-                parts.append(String(format: "loss %.1f%%", 100 * Double(s.dgramLost) / Double(s.dgramSent)))
+            // Last 10 s, like the S26 app; the since-start total next to it
+            // (the engine's own count, which only ever adds up).
+            if let recent = tunnel.recentLossPct {
+                var text = String(format: "loss %.1f%% now", recent)
+                if let total = tunnel.totalLossPct { text += String(format: " (%.1f%% since start)", total) }
+                parts.append(text)
+            } else if s.dgramSent > 0 {
+                parts.append(String(format: "loss %.1f%% since start", 100 * Double(s.dgramLost) / Double(s.dgramSent)))
             }
         }
         if let x, x.directRoutes > 0 { parts.append("\(x.directRoutes) direct routes") }
