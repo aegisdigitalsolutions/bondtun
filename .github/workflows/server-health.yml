@@ -1,0 +1,28 @@
+name: Server health check script
+
+# tools/server-health.sh: static checks, then a real run (--check-only, so it
+# changes nothing) on a systemd box with no Bondtun server on it. That box
+# must come out with FAILs, and the script must still run to the end.
+on:
+  push:
+    paths: ['tools/server-health.sh', '.github/workflows/server-health.yml']
+  pull_request:
+    paths: ['tools/server-health.sh', '.github/workflows/server-health.yml']
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Static checks
+        run: |
+          bash -n tools/server-health.sh
+          shellcheck -S warning tools/server-health.sh
+      - name: Runs end to end on a box with no server
+        run: |
+          sudo bash tools/server-health.sh --check-only | tee "$RUNNER_TEMP/out.txt"
+          grep -q '^== RESULT: ' "$RUNNER_TEMP/out.txt"
+          grep -q '^FAIL  NOT running' "$RUNNER_TEMP/out.txt"
+          ! grep -q '^FIXED' "$RUNNER_TEMP/out.txt"
