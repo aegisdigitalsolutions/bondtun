@@ -53,23 +53,19 @@ final class ConfigStore: ObservableObject {
             write(first, to: "Default")
             reloadList()
         }
-        upgradeDefaultsOnce()
+        dropCappedWifi()
         let wanted = UserDefaults.standard.string(forKey: Self.activeKey) ?? "Default"
         open(profiles.contains { $0.name == wanted } ? wanted : (profiles.first?.name ?? "Default"))
     }
 
-    /// Each profile gets wifi on -> auto once (ProfileCodec.upgradeDefaults).
-    private func upgradeDefaultsOnce() {
-        let key = "bondtun.profile.wifi-auto-v3"
-        var done = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
-        for p in profiles where !done.contains(p.name) {
+    /// Profiles from the capped-Wi-Fi builds go back to wifi = on (ProfileCodec.dropCappedWifi).
+    private func dropCappedWifi() {
+        for p in profiles {
             if let t = read(p.name) {
-                let up = ProfileCodec.upgradeDefaults(t)
-                if up != t { write(up, to: p.name) }
+                let plain = ProfileCodec.dropCappedWifi(t)
+                if plain != t { write(plain, to: p.name) }
             }
-            done.insert(p.name)
         }
-        UserDefaults.standard.set(Array(done), forKey: key)
     }
 
     // MARK: files

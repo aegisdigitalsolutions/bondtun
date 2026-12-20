@@ -197,13 +197,36 @@ object ProfileCodec {
     }
 
     /**
-     * A profile made before wifi = auto has wifi = on written in, which sends
-     * bulk out the capped AT&T Wi-Fi. Run once: wifi on -> auto. Other values stay.
+     * Profiles saved by the capped-Wi-Fi builds (PR 82, now removed) say
+     * wifi = auto or lane and have a capped-gateways line. Back to plain
+     * wifi = on with no capped-gateways; every other line stays as it is.
      */
-    fun upgradeDefaults(text: String): String {
-        val v = parse(text).values
-        return if (v[K.wifi]?.lowercase() == "on") set(text, K.wifi, "auto") else text
+    fun dropCappedWifi(text: String): String {
+        var section = ""
+        val out = mutableListOf<String>()
+        for (l in text.split("\n")) {
+            ProfileDocument.headerName(l)?.let { section = it.lowercase() }
+            if (section == "lines") {
+                val t = l.trim()
+                val kv = ProfileDocument.keyValue(l)
+                if (kv != null && kv.first.lowercase() == "capped-gateways") continue
+                if (t.startsWith("# Wi-Fi networks with a data cap")) continue
+                if (t.startsWith("# Use this phone's Wi-Fi as a line. auto:")) {
+                    out += l.substring(0, l.indexOf('#')) + "# " + WIFI_NOTE
+                    continue
+                }
+                if (kv != null && kv.first.lowercase() == "wifi" && kv.second.trim().lowercase() in setOf("auto", "lane")) {
+                    out += l.substring(0, l.indexOf(kv.first, ignoreCase = true).coerceAtLeast(0)) + "wifi = on"
+                    continue
+                }
+            }
+            out += l
+        }
+        return out.joinToString("\n")
     }
+
+    private const val WIFI_NOTE =
+        "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."
 
     /** Sets one setting (null: back to its default) and returns the new text. */
     fun set(text: String, id: String, value: String?): String {
@@ -482,7 +505,7 @@ data class EngineSettings(
         private const val MAX_COPY_PORTS = 16
 
         /** [relayed]: a country location reached through your server (the TCP lane stays off there). */
-        fun from(p: ProfileValues, relayed: Boolean, cappedWifi: Boolean = false): EngineSettings {
+        fun from(p: ProfileValues, relayed: Boolean): EngineSettings {
             // copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost
             val copy = p.string(K.copyToEveryLine).lowercase()
             val allUdp = copy == "all-udp"
@@ -540,7 +563,7 @@ data class EngineSettings(
                 bbr2RttvarCompensation = optBool(K.bbr2RttvarCompensation),
                 uploadQueuePackets = p.int(K.uploadQueue) ?: 0,
                 uploadFairQueueBytes = rate(p.int(K.fairQueueKB) ?: 0, 1024),
-                wifi = wifi != "off" && wifi != "lane" && !(wifi == "auto" && cappedWifi),
+                wifi = wifi != "off",
                 wifiBackup = wifi == "backup",
                 cellular = cellular != "off",
                 cellularBackup = cellular == "backup",
