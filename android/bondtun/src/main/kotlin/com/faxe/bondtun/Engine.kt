@@ -109,9 +109,9 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         },
         logLevel = when (e.logLevel) {
             0 -> MqvpnConfig.LogLevel.DEBUG
-            2 -> MqvpnConfig.LogLevel.WARN
+            1 -> MqvpnConfig.LogLevel.INFO
             3 -> MqvpnConfig.LogLevel.ERROR
-            else -> MqvpnConfig.LogLevel.INFO
+            else -> MqvpnConfig.LogLevel.WARN // only errors and problems unless asked
         },
         reconnect = e.reconnect,
         reconnectIntervalSec = e.reconnectIntervalSec,
