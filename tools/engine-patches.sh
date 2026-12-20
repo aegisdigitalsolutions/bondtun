@@ -765,11 +765,16 @@ patch("third_party/xquic/src/tls/xqc_tls.c",
 # 11. Dead connection (profile: dead-after). Stock, a connection whose server
 # or every line went silent is given up only after xquic's 120 s idle
 # timeout; until then the phone looks connected and nothing moves. The app
-# sets the seconds of silence before connecting: the connection then
-# advertises that idle timeout (QUIC takes the smaller of both sides', so the
-# server uses it too) and sends a keepalive PING every 15 s (xquic's
-# ping_on), so a quiet but live connection is never taken for dead. The
-# apps allow 20 to 120 s. 0 keeps stock (the server never sets it).
+# sets the seconds of silence before the phone gives up (20 to 120 s; 0 keeps
+# stock) and a keepalive PING goes out every 15 s (xquic's ping_on), so a
+# quiet but live connection is never taken for dead.
+# The phone keeps that rule itself (tools/engine/keep_session.c), and both
+# sides advertise a long idle timeout instead (QUIC uses the smaller of the
+# two): the server holds a phone's session for 30 minutes of silence, so an
+# iPhone that sleeps (iOS stops its keepalives while asleep) finds its session
+# still there on wake instead of reconnecting from scratch. Back from sleep,
+# the phone PINGs at once and reconnects within 3 s if nothing answers. A
+# phone or client that doesn't set dead-after keeps stock's 120 s.
 patch("src/mqvpn_conn_settings.c",
       "uint32_t mqvpn_bondtun_hold_packets = 0;\n",
       "uint32_t mqvpn_bondtun_hold_packets = 0;\n"
@@ -784,11 +789,60 @@ patch("src/mqvpn_conn_settings.c",
       "dead-after: setting")
 patch("src/mqvpn_conn_settings.c",
       "    out->idle_time_out = 120000;\n",
-      "    out->idle_time_out = mqvpn_bondtun_dead_after_ms ? mqvpn_bondtun_dead_after_ms : 120000;\n"
-      "    /* Bondtun (engine-patches.sh 11): keepalives every 15 s, under the\n"
-      "     * shortest dead-after (20 s), so a quiet connection stays alive */\n"
-      "    if (mqvpn_bondtun_dead_after_ms) out->ping_on = 1;\n",
-      "dead-after: the idle timeout and keepalives")
+      "    /* Bondtun (engine-patches.sh 11): the server holds a session through a\n"
+      "     * phone's sleep (30 min); a phone with dead-after set advertises the\n"
+      "     * same and judges the connection itself (keep_session.c), with a\n"
+      "     * keepalive every 15 s, under the shortest dead-after (20 s). */\n"
+      "    out->idle_time_out = (in->is_server || mqvpn_bondtun_dead_after_ms) ? 1800000 : 120000;\n"
+      "    if (!in->is_server && mqvpn_bondtun_dead_after_ms) out->ping_on = 1;\n",
+      "dead-after: the server holds sleeping phones, keepalives")
+patch("src/mqvpn_client.c",
+      "/* ─── Tick ─── */\n",
+      "/* Bondtun (engine-patches.sh 11): the phone's own dead-after and wake\n"
+      " * check (tools/engine/keep_session.c). */\n"
+      + open(f"{TOOLS}/engine/keep_session.c").read().replace("#include <stdint.h>\n", "") +
+      "\nextern uint32_t mqvpn_bondtun_dead_after_ms;\n"
+      "static bt_keep_t bt_keep;\n"
+      "static uint64_t bt_keep_look_us;\n"
+      "\n"
+      "static void\n"
+      "tick_bondtun_keep(mqvpn_client_t *c)\n"
+      "{\n"
+      "    if (!mqvpn_bondtun_dead_after_ms || c->shutting_down || !c->engine || !c->conn ||\n"
+      "        c->state != MQVPN_STATE_ESTABLISHED) {\n"
+      "        bt_keep.conn = NULL;\n"
+      "        return;\n"
+      "    }\n"
+      "    uint64_t now = client_now_us(c);\n"
+      "    if (bt_keep.conn == c->conn && now >= bt_keep_look_us && now - bt_keep_look_us < 250000)\n"
+      "        return; /* four looks a second are plenty */\n"
+      "    bt_keep_look_us = now;\n"
+      "    xqc_conn_stats_t st = xqc_conn_get_stats(c->engine, &c->conn->cid);\n"
+      "    free(st.paths_info);\n"
+      "    uint64_t dead_us = (uint64_t)mqvpn_bondtun_dead_after_ms * 1000;\n"
+      "    switch (bt_keep_tick(&bt_keep, c->conn, now, st.recv_count, dead_us, 3000000)) {\n"
+      "    case BT_KEEP_PING:\n"
+      "        LOG_I(c, \"back from sleep: asking the server if the session is still there\");\n"
+      "        xqc_conn_send_ping(c->engine, &c->conn->cid, NULL);\n"
+      "        break;\n"
+      "    case BT_KEEP_CLOSE:\n"
+      "        LOG_W(c, \"nothing from the server for %u s awake (or after sleep): reconnecting\",\n"
+      "              mqvpn_bondtun_dead_after_ms / 1000);\n"
+      "        bt_keep.conn = NULL;\n"
+      "        xqc_h3_conn_close(c->engine, &c->conn->cid);\n"
+      "        break;\n"
+      "    default:\n"
+      "        break;\n"
+      "    }\n"
+      "}\n"
+      "\n"
+      "/* ─── Tick ─── */\n",
+      "dead-after: the phone's own check, and the wake probe")
+patch("src/mqvpn_client.c",
+      "    tick_reconnect(c);\n",
+      "    tick_reconnect(c);\n"
+      "    tick_bondtun_keep(c);\n",
+      "dead-after: checked every tick")
 
 # 12. The server's BBR2 / BBR numbers, live (tools/engine/control_cc.c): two
 # control-API commands, bondtun_get_cc and bondtun_set_cc, so
