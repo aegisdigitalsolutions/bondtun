@@ -253,7 +253,6 @@ object K {
     const val threadPriority = "engine.thread-priority"
 
     const val wifi = "lines.wifi"
-    const val cappedGateways = "lines.capped-gateways"
     const val cellular = "lines.cellular"
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
@@ -413,11 +412,8 @@ object ProfileKeys {
             platform = A),
 
         // Lines
-        ProfileKey("Lines", "wifi", Kind.Choice(listOf("auto", "on", "off", "backup", "lane")), "auto",
-            "Use this phone's Wi-Fi as a line. auto: on, except on a capped Wi-Fi (capped-gateways, or Low Data Mode on that network), where it is a lane. lane: Wi-Fi only links your devices (borrowing and lending cellular); no traffic goes out through the Wi-Fi's own internet. It is still the last resort when the server is down and go-direct-after kicks in. backup: with scheduler failover or backup-fec, it waits until the others fail.",
-            androidNote = "Use this phone's Wi-Fi as a line. auto: on, except on a capped Wi-Fi (capped-gateways, or an AT&T router), where it is a lane. lane: Wi-Fi only links your devices (lending cellular); no traffic goes out through the Wi-Fi's own internet and share-wifi is ignored. It is still the last resort when the server is down and go-direct-after kicks in. backup: with scheduler failover or backup-fec, it waits until the others fail."),
-        ProfileKey("Lines", "capped-gateways", Kind.Names, "192.168.1.254",
-            "Wi-Fi networks with a data cap, by their router's address (the AT&T box is 192.168.1.254). With wifi = auto, these are lanes only. The log shows each Wi-Fi's router address."),
+        ProfileKey("Lines", "wifi", Kind.Choice(listOf("on", "off", "backup")), "on",
+            "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
         ProfileKey("Lines", "cellular", Kind.Choice(listOf("on", "off", "backup")), "on",
             "Use this phone's cellular as a line. backup: as for wifi.",
             androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),

@@ -9,7 +9,6 @@ import com.faxe.bondtun.profile.Diagnostic
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.profile.ProfileCodec
 import com.faxe.bondtun.profile.ProfileValues
-import com.faxe.bondtun.profile.WifiCap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,14 +37,10 @@ object ProfileStore {
         prefs = context.getSharedPreferences("bondtun", Context.MODE_PRIVATE)
         changes = prefs?.getInt(CHANGES, 0) ?: 0
         var text = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull() ?: firstProfile()
-        if (prefs?.getBoolean(WIFI_AUTO, false) != true) {
-            val up = ProfileCodec.upgradeDefaults(text)
-            if (up != text) {
-                writeFile(up)
-                text = up
-                EventLog.add("Profile: Wi-Fi on -> auto (AT&T Wi-Fi only links devices)")
-            }
-            prefs?.edit()?.putBoolean(WIFI_AUTO, true)?.apply()
+        val plain = ProfileCodec.dropCappedWifi(text)
+        if (plain != text) {
+            writeFile(plain)
+            text = plain
         }
         state.value = make(text)
     }
@@ -125,7 +120,6 @@ object ProfileStore {
     }
 
     private const val APPLIED = "profile.shared.version"
-    private const val WIFI_AUTO = "profile.wifi-auto-v3"
     private const val CHANGES = "profile.shared.changes"
 
     private fun make(text: String): State {
@@ -151,14 +145,7 @@ val ProfileValues.teamKey: String get() = string(K.teamKey)
 /** The name the other devices see (as “name cell”). */
 val ProfileValues.deviceName: String get() = string(K.deviceName).ifEmpty { "Android" }
 
-/** Lend Wi-Fi too; never in lane mode, where Wi-Fi is the capped box everyone shares. */
-val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi) && !wifiLane
-
-/** [Lines] wifi = lane: Wi-Fi only links the devices, no traffic out through it. */
-val ProfileValues.wifiLane: Boolean
-    get() = string(K.wifi).lowercase().let { it == "lane" || (it == "auto" && WifiCap.capped) }
-
-val ProfileValues.cappedGateways: List<String> get() = list(K.cappedGateways)
+val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi)
 /** Seconds reconnecting before traffic goes direct; 0: never. */
 val ProfileValues.goDirectAfterSec: Int get() = int(K.goDirectAfter)?.coerceAtLeast(0) ?: 0
 val ProfileValues.bothSims: Boolean get() = bool(K.bothSims)
@@ -170,6 +157,6 @@ val ProfileValues.canShare: Boolean get() = bool(K.share) && teamKey.isNotBlank(
 
 val ProfileValues.skipApps: List<String> get() = list(K.skipApps)
 
-val ProfileValues.wifiLine: Boolean get() = string(K.wifi).lowercase() != "off" && !wifiLane
+val ProfileValues.wifiLine: Boolean get() = string(K.wifi).lowercase() != "off"
 
 val ProfileValues.cellularLine: Boolean get() = string(K.cellular).lowercase() != "off"

@@ -1,11 +1,7 @@
 // Profile tests for the S26 (plain JVM: ./gradlew :bondtun:testReleaseUnitTest).
 package com.faxe.bondtun.profile
 
-import com.faxe.bondtun.cellularLine
 import com.faxe.bondtun.goDirectAfterSec
-import com.faxe.bondtun.shareWifi
-import com.faxe.bondtun.wifiLane
-import com.faxe.bondtun.wifiLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -152,7 +148,7 @@ class ProfileTest {
         assertEquals("deadline", v.string(K.reinjection))
         assertEquals(listOf("1.1.1.1", "8.8.8.8"), v.list(K.dnsServer))
         // this phone's lines, sharing, name and skip list stay
-        assertEquals("auto", v.string(K.wifi))
+        assertEquals("on", v.string(K.wifi))
         assertTrue(v.bool(K.share))
         assertEquals("S26", v.string(K.deviceName))
         assertEquals("s26teamkey", v.string(K.teamKey))
@@ -241,112 +237,33 @@ class ProfileTest {
         assertEquals(-1L, relayedLane.recvRateLimit)
         val backup = EngineSettings.from(ProfileValues.of("[Lines]\ncellular = backup\nwifi = off\n"), relayed = false)
         assertTrue(backup.cellular && backup.cellularBackup && !backup.wifi)
-        // lane: Wi-Fi only links devices, so it is not a line of the tunnel
-        val lane = EngineSettings.from(ProfileValues.of("[Lines]\nwifi = lane\n"), relayed = false)
-        assertTrue(lane.cellular && !lane.wifi && !lane.wifiBackup)
     }
 
+    /** A profile saved by the capped-Wi-Fi builds goes back to plain wifi = on, nothing else changes. */
     @Test
-    fun laneNeverLendsWifi() {
-        val lane = ProfileValues.of("[Lines]\nwifi = lane\nshare-wifi = true\n")
-        assertTrue(lane.wifiLane)
-        assertFalse(lane.wifiLine)
-        assertFalse(lane.shareWifi)
-        val on = ProfileValues.of("[Lines]\nwifi = on\nshare-wifi = true\n")
-        assertTrue(on.wifiLine && on.shareWifi && !on.wifiLane)
-    }
-
-    @Test
-    fun dnsBytesTellWhoseInternetAWifiIs() {
-        val q = DnsWire.query(0x1234, "myip.opendns.com", DnsWire.TYPE_A)
-        assertEquals(12 + 18 + 4, q.size)
-        val r = q.copyOf().also { it[2] = 0x81.toByte(); it[3] = 0x80.toByte(); it[7] = 1 } +
-            byteArrayOf(0xC0.toByte(), 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 64, 177.toByte(), 49, 68)
-        assertEquals(listOf("64.177.49.68"), DnsWire.answers(r, 0x1234, DnsWire.TYPE_A).mapNotNull { DnsWire.ipv4(it) })
-        assertTrue(DnsWire.answers(r, 0x9999, DnsWire.TYPE_A).isEmpty())
-        assertEquals("68.49.177.64.origin.asn.cymru.com", DnsWire.asnName("64.177.49.68"))
-        val txt = byteArrayOf(30) + "7018 | 12.0.0.0/9 | US | arin ".toByteArray()
-        assertEquals(7018, DnsWire.asn(DnsWire.txt(txt)))
-        assertTrue(7018 in DnsWire.cappedAsns && 21928 !in DnsWire.cappedAsns)
-    }
-
-    @Test
-    fun oldDefaultsMoveToTheNewOnes() {
-        val up = ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = on\nshare = false\ncellular = backup\n"))
-        assertEquals("auto", up.string(K.wifi))
-        assertFalse(up.bool(K.share))
-        assertEquals("backup", up.string(K.cellular))
-        assertEquals("lane", ProfileValues.of(ProfileCodec.upgradeDefaults("[Lines]\nwifi = lane\n")).string(K.wifi))
-    }
-
-    /**
-     * Jeff's standing rule: bulk never goes out an AT&T Wi-Fi (the box or the
-     * hotspot, 100 GB caps). There Wi-Fi only links the devices; the phone's
-     * own cellular stays a line and nothing lends the Wi-Fi. Any other Wi-Fi
-     * is still a line, so the tunnel works on any network.
-     */
-    @Test
-    fun rule_bulkNeverLeavesThroughAnAttWifi() {
-        var dir: java.io.File? = java.io.File("").absoluteFile
-        while (dir != null && !java.io.File(dir, "profiles/Bondtun.conf").exists()) dir = dir.parentFile
-        val published = java.io.File(dir ?: error("profiles/Bondtun.conf is missing"), "profiles/Bondtun.conf").readText()
-        val profiles = mapOf(
-            "new install" to ProfileCodec.template(),
-            "published profile" to published,
-            "old profile with wifi = on" to ProfileCodec.upgradeDefaults("[Lines]\nwifi = on\nshare-wifi = true\n"),
-            "auto, share-wifi on" to "[Lines]\nwifi = auto\nshare-wifi = true\n",
-        )
-        val list = ProfileValues.of("").list(K.cappedGateways)
-        val attAsn = DnsWire.cappedAsns
-        assertTrue("AT&T box and hotspot owners", 7018 in attAsn && 20057 in attAsn)
-        val att = mapOf(
-            "AT&T box by router" to WifiCap.decide(null, listOf("192.168.1.254"), null, list),
-            "AT&T router by LAN name" to WifiCap.decide(null, listOf("192.168.1.1"), "attlocal.net", list),
-            "AT&T hotspot by owner" to WifiCap.decide(20057 in attAsn, listOf("192.168.0.1"), null, list),
-            "AT&T box by owner" to WifiCap.decide(7018 in attAsn, listOf("10.0.0.1"), null, list),
-        )
-        for ((how, capped) in att) assertTrue("$how is capped", capped)
-        assertFalse("other Wi-Fi is a line", WifiCap.decide(21928 in attAsn, listOf("192.168.1.1"), "lan", list))
-        assertFalse("owner not known yet, other router: a line", WifiCap.decide(null, listOf("192.168.0.1"), null, list))
-        for ((name, text) in profiles) {
-            val p = ProfileValues.of(text)
-            assertEquals("$name: wifi", "auto", p.string(K.wifi))
-            assertTrue("$name: Wi-Fi is a line elsewhere", EngineSettings.from(p, relayed = false).wifi)
-            assertFalse("$name: no Wi-Fi line on AT&T", EngineSettings.from(p, relayed = false, cappedWifi = true).wifi)
-            assertTrue("$name: own cellular stays", EngineSettings.from(p, relayed = false, cappedWifi = true).cellular)
-            try {
-                WifiCap.update(WifiCap.Look(true, "192.168.1.254"))
-                assertTrue("$name: lane", p.wifiLane)
-                assertFalse("$name: no Wi-Fi line", p.wifiLine)
-                assertFalse("$name: Wi-Fi never lent", p.shareWifi)
-                assertTrue("$name: cellular line", p.cellularLine)
-            } finally {
-                WifiCap.update(WifiCap.Look())
-            }
+    fun cappedWifiProfilesGoBackToPlainWifi() {
+        val old = "[BBR2]\ninitial-cwnd = 77\n\n[Lines]\n" +
+            "# Use this phone's Wi-Fi as a line. auto: on, except on a capped Wi-Fi (capped-gateways, ...).\n" +
+            "wifi = auto\n" +
+            "# Wi-Fi networks with a data cap, by their router's address (the AT&T box is 192.168.1.254).\n" +
+            "capped-gateways = 192.168.1.254\n" +
+            "cellular = backup\nshare-wifi = true\n"
+        val plain = ProfileCodec.dropCappedWifi(old)
+        assertFalse(plain.contains("capped") || plain.contains("auto"))
+        val p = ProfileCodec.parse(plain)
+        assertTrue(p.diagnostics.isEmpty())
+        assertEquals("on", p.values[K.wifi])
+        assertEquals("backup", p.values[K.cellular])
+        assertEquals("true", p.values[K.shareWifi])
+        assertEquals("77", p.values["bbr2.initial-cwnd"])
+        assertTrue(plain.startsWith("[BBR2]\ninitial-cwnd = 77\n"))
+        assertEquals("on", ProfileCodec.parse(ProfileCodec.dropCappedWifi("[Lines]\nwifi = lane\n")).values[K.wifi])
+        // anything else is left alone
+        for (t in listOf(ProfileCodec.template(), "[Lines]\nwifi = off\n", "[Lines]\nwifi = backup\n")) {
+            assertEquals(t, ProfileCodec.dropCappedWifi(t))
         }
-    }
-
-    @Test
-    fun autoIsALaneOnlyOnACappedWifi() {
-        val list = ProfileValues.of("").list(K.cappedGateways)
-        assertEquals(listOf("192.168.1.254"), list)
-        assertTrue(WifiCap.matches(listOf("192.168.1.254"), null, list))
-        assertTrue(WifiCap.matches(listOf("192.168.1.1"), "attlocal.net", list))
-        assertFalse(WifiCap.matches(listOf("192.168.1.1"), "lan", list))
-        assertFalse(WifiCap.matches(emptyList(), null, list))
-        val auto = ProfileValues.of("[Lines]\nshare-wifi = true\n")
-        assertEquals("auto", auto.string(K.wifi))
-        assertTrue(EngineSettings.from(auto, relayed = false).wifi)
-        assertFalse(EngineSettings.from(auto, relayed = false, cappedWifi = true).wifi)
-        assertTrue(EngineSettings.from(ProfileValues.of("[Lines]\nwifi = on\n"), relayed = false, cappedWifi = true).wifi)
-        try {
-            assertTrue(WifiCap.update(WifiCap.Look(true, "192.168.1.254")))
-            assertFalse(WifiCap.update(WifiCap.Look(true, "192.168.1.254")))
-            assertTrue(auto.wifiLane && !auto.wifiLine && !auto.shareWifi)
-        } finally {
-            WifiCap.update(WifiCap.Look())
-        }
-        assertTrue(auto.wifiLine && auto.shareWifi && !auto.wifiLane)
+        val e = EngineSettings.from(ProfileValues.of(plain), relayed = false)
+        assertTrue(e.wifi && e.cellular)
     }
 
     @Test
@@ -612,7 +529,7 @@ class ProfileTest {
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.capped-gateways", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",

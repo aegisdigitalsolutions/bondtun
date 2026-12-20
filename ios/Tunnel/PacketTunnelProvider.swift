@@ -165,12 +165,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             // (2) Locals, not properties (D6 rule 4): nothing below reads
             // self.engine & co. until the publish in (3).
             let engine = MqvpnEngine()
-            let binder = PathBinder(engine: engine, policy: policy, usesBackupPaths: split.usesBackupPaths,
-                                    wifiAuto: bt.wifiAuto, cappedGateways: bt.cappedGateways)
+            let binder = PathBinder(engine: engine, policy: policy, usesBackupPaths: split.usesBackupPaths)
             let metrics = GateMetrics(engine: engine, binder: binder)
             let snapshot = SnapshotCache(engine: engine, binder: binder)
-            let relays = RelayManager(engine: engine, config: bt, borrowedAsBackup: split.usesBackupPaths,
-                                      cappedWifi: binder.cappedWifi)
+            let relays = RelayManager(engine: engine, config: bt, borrowedAsBackup: split.usesBackupPaths)
             snapshot.relays = relays
             snapshot.directRoutes = directCount
             snapshot.resolveNote = resolveNote

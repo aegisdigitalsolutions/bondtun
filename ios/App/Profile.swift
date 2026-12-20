@@ -348,16 +348,36 @@ enum ProfileCodec {
         return doc.text
     }
 
-    // MARK: Wi-Fi auto
+    // MARK: Capped Wi-Fi, removed
 
-    /// A profile made before wifi = auto has wifi = on written in, which sends
-    /// bulk out the capped AT&T Wi-Fi. Run once per profile: wifi on -> auto.
-    static func upgradeDefaults(_ text: String) -> String {
-        let v = parse(text).config.values
-        guard v[K.wifi]?.lowercased() == "on" else { return text }
-        var doc = ProfileDocument(text)
-        doc.set(section: "Lines", key: "wifi", value: "auto")
-        return doc.text
+    /// Profiles saved by the capped-Wi-Fi builds (PR 82, now removed) say
+    /// wifi = auto or lane and have a capped-gateways line. Back to plain
+    /// wifi = on with no capped-gateways; every other line stays as it is.
+    static func dropCappedWifi(_ text: String) -> String {
+        let note = "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."
+        var section = ""
+        var out: [String] = []
+        for l in text.components(separatedBy: "\n") {
+            if let h = ProfileDocument.headerName(l) { section = h.lowercased() }
+            if section == "lines" {
+                let t = ProfileDocument.trimmed(l)
+                let kv = ProfileDocument.keyValue(l)
+                if let kv, kv.key.lowercased() == "capped-gateways" { continue }
+                if t.hasPrefix("# Wi-Fi networks with a data cap") { continue }
+                if t.hasPrefix("# Use this phone's Wi-Fi as a line. auto:"), let hash = l.firstIndex(of: "#") {
+                    out.append(String(l[..<hash]) + "# " + note)
+                    continue
+                }
+                if let kv, kv.key.lowercased() == "wifi",
+                   ["auto", "lane"].contains(ProfileDocument.trimmed(kv.value).lowercased()),
+                   let at = l.range(of: kv.key, options: .caseInsensitive) {
+                    out.append(String(l[..<at.lowerBound]) + "wifi = on")
+                    continue
+                }
+            }
+            out.append(l)
+        }
+        return out.joined(separator: "\n")
     }
 
     // MARK: Profiles from a link
