@@ -74,7 +74,7 @@ class ProfileTest {
         assertEquals("wlb-udp-pin", e.scheduler)
         assertTrue(e.requestServerScheduler)
         assertEquals(0, e.congestion) // bbr2
-        assertNull(e.logLevel)
+        assertEquals(2, e.logLevel) // warn: errors and problems only
         assertTrue(e.reconnect)
         assertEquals(3, e.reconnectIntervalSec)
         assertEquals(listOf("1.1.1.1", "8.8.8.8", "1.0.0.1", "8.8.4.4"), e.dns)
