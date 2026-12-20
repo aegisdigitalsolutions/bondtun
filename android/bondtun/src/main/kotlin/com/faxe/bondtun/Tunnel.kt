@@ -281,6 +281,9 @@ object Tunnel {
                 "thread-priority ${cfg.enginePriority ?: "Android's"}, " +
                 "${profile.skipApps.size} apps skip",
         )
+        // [Lines] both-sims: the network watcher also bonds the other SIM's
+        // restricted line (SimLines; tools/android-patches.sh section 8)
+        com.mqvpn.sdk.network.NetworkMonitor.restrictedCellular = profile.bothSims
         try {
             manager.connect(cfg, BondtunVpnService::class.java)
             appliedState.value = settingsKey(before, profile)
