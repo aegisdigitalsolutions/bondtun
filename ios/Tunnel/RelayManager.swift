@@ -70,6 +70,9 @@ final class RelayManager {
     private var lenderFD: Int32 = -1
     private var lenderCellIndex: Int32 = 0
 
+    /// The Wi-Fi's router (PathBinder.wifiGateway), set by the provider. Tick thread.
+    var wifiGateway: (() -> UInt32?)?
+
     init(engine: MqvpnEngine, config: BondtunTunnelConfig, borrowedAsBackup: Bool) {
         self.engine = engine
         self.config = config
@@ -142,6 +145,10 @@ final class RelayManager {
                 // The phone refuses every send to the sharing device: the
                 // engine keeps this line's waiting data on it until it's gone.
                 dropSlot(key, why: "sends refused")
+            } else if key.address == wifiGateway?() {
+                // On this lender's own hotspot the Wi-Fi rides the very same
+                // cellular: no other line to move to without hotspot data.
+                lagBench[key] = nil
             } else if let d = Self.delays(of: slot.handle, in: infos) {
                 let (srtt, best) = d
                 var bench = lagBench[key] ?? LagBench(limitMs: config.borrowedLagLimitMs)
@@ -182,6 +189,18 @@ final class RelayManager {
             if name == "en0" { return Int(p.srtt_ms) }
         }
         return nil
+    }
+
+    /// PathBinder asks (tick thread): is the Wi-Fi whose router is `gateway`
+    /// a lender's hotspot, with that lender's cellular line answering?
+    func holdsWifi(gateway: UInt32) -> Bool {
+        let now = Self.nowMs()
+        let borrowed: [LenderHotspot.Borrowed] = slots.compactMap { key, slot in
+            guard let st = engine.relayStatus(slot.handle) else { return nil }
+            return LenderHotspot.Borrowed(address: key.address, cellular: key.uplink == UInt8(BT_UPLINK_CELL),
+                                          ackedMs: st.acked_ms)
+        }
+        return LenderHotspot.holdsWifi(gateway: gateway, borrowed: borrowed, now: now)
     }
 
     private func dropSlot(_ key: Key, why: String) {

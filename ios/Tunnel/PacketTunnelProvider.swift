@@ -170,6 +170,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let snapshot = SnapshotCache(engine: engine, binder: binder)
             let relays = RelayManager(engine: engine, config: bt, borrowedAsBackup: split.usesBackupPaths)
             snapshot.relays = relays
+            // On a lender's hotspot (the S26's), traffic rides the borrowed
+            // line, not the Wi-Fi: no carrier-counted hotspot data.
+            binder.holdsWifi = { [weak relays] gw in relays?.holdsWifi(gateway: gw) ?? false }
+            relays.wifiGateway = { [weak binder] in binder?.wifiGateway }
             snapshot.directRoutes = directCount
             snapshot.resolveNote = resolveNote
             snapshot.blockedPackets = { filter.dropped }

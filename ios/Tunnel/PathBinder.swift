@@ -40,6 +40,15 @@ final class PathBinder {
     /// the session uses backup paths (SplitSettings.usesBackupPaths).
     private let backupTypes: Set<NWInterface.InterfaceType>
 
+    /// The Wi-Fi's router (host order), from the last Wi-Fi look; nil when
+    /// there is no Wi-Fi. Tick thread. RelayManager reads it.
+    private(set) var wifiGateway: UInt32?
+    /// Set by the provider: true while the Wi-Fi is a lender's hotspot whose
+    /// borrowed line works (LenderHotspot). Then the Wi-Fi gets no line of its
+    /// own, so nothing goes out as carrier-counted hotspot data. Tick thread.
+    var holdsWifi: ((UInt32) -> Bool)?
+    private var wifiHeld = false
+
     init(engine: MqvpnEngine, policy: PathPolicy = PathPolicy(), usesBackupPaths: Bool) {
         self.engine = engine
         monitoredTypes = policy.enabledKinds.map(\.interfaceType)
@@ -149,8 +158,22 @@ final class PathBinder {
             // not release the stored Swift closure that keeps `p` alive.
             p.pathUpdateHandler = nil
             guard let self else { return }
-            let up = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
+            let seen = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
+            let gateway: UInt32? = type == .wifi ? path.gateways.lazy.compactMap { g -> UInt32? in
+                guard case let .hostPort(host, _) = g, case let .ipv4(a) = host, a.rawValue.count == 4 else { return nil }
+                return a.rawValue.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            }.first : nil
             self.engine.perform {   // hop to tick thread
+                var held = false
+                if type == .wifi {
+                    self.wifiGateway = seen.isEmpty ? nil : gateway
+                    held = self.wifiGateway.map { self.holdsWifi?($0) ?? false } ?? false
+                    if held != self.wifiHeld {
+                        self.wifiHeld = held
+                        log.notice("wifi: \(held ? "a lender's hotspot, its borrowed line works: no Wi-Fi line (no hotspot data)" : "Wi-Fi line allowed", privacy: .public)")
+                    }
+                }
+                let up = held ? [] : seen
                 switch LineBinding.step(bound: self.slots[type]?.ifname, available: up.map(\.name)) {
                 case .keep:
                     break
