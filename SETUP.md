@@ -131,6 +131,12 @@ prints is the modem: `MaxActiveDataSubscriptions=2` means both SIMs' data can
 run at once; `=1` means one at a time, and both-sims can't help. To undo:
 `settings delete global uids_allowed_on_restricted_networks`.
 
+If the Event log says the other SIM's data isn't up, run this while Bondtun is
+connected with both-sims on (Bondtun keeps asking, so the dump shows why
+Android holds it back); it writes `bondtun-phone.txt` to Downloads:
+
+    dumpsys activity service com.android.phone > /sdcard/Download/bondtun-phone.txt; grep -o -i -m2 'mMaxDataAttachModemCount=[0-9]*' /sdcard/Download/bondtun-phone.txt; ls -l /sdcard/Download/bondtun-phone.txt
+
 ## Countries (VPN provider)
 Location → Countries → Sign in to a VPN provider (connected, on your direct
 location): the provider's OpenVPN login and its `.ovpn` files (or the

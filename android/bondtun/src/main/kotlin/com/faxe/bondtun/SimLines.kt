@@ -40,8 +40,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 object SimLines {
-    /** How long Android has to bring the other SIM's data up before we stop asking. */
-    private const val ANSWER_MS = 45_000
+    /** After this long without the other SIM's line, the log says so (the request stays). */
+    private const val ANSWER_MS = 45_000L
     private const val CHECK_MS = 3_000L
     /** The data SIM's own line may blink while the other comes up; this long gone is a loss. */
     private const val MAIN_GONE_MS = 9_000L
@@ -113,8 +113,6 @@ object SimLines {
                     synchronized(this@SimLines) { otherUp -= network }
                     EventLog.add("Both SIMs: SIM $sub's data line went away")
                 }
-                override fun onUnavailable() =
-                    EventLog.add("Both SIMs: Android took the request, but the S26 didn't bring SIM $sub's data up next to SIM $dataSub's in ${ANSWER_MS / 1000} s. Likely its modem runs one SIM's data at a time (the Shizuku paste prints maxActiveData: 1 means that)")
             }
             val request = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
@@ -124,7 +122,10 @@ object SimLines {
                 .setNetworkSpecifier(TelephonyNetworkSpecifier.Builder().setSubscriptionId(sub).build())
                 .build()
             try {
-                cm.requestNetwork(request, cb, ANSWER_MS)
+                // no timeout: the request stays for the whole connection, so a
+                // line that comes up late is still taken, and the phone's
+                // telephony dump shows what is holding it back
+                cm.requestNetwork(request, cb)
                 holds += cb
             } catch (e: SecurityException) {
                 EventLog.add("Both SIMs: Android won't let Bondtun ask for SIM $sub's data yet. Run this once in Shizuku, then reconnect: $SHIZUKU_PASTE")
@@ -136,6 +137,8 @@ object SimLines {
         EventLog.add("Both SIMs: asking for SIM ${others.joinToString()}'s data next to SIM $dataSub's (experimental)")
         watch = scope.launch {
             var mainGoneSince = 0L
+            val askedAt = System.currentTimeMillis()
+            var saidSlow = false
             while (isActive) {
                 delay(CHECK_MS)
                 val now = SubscriptionManager.getDefaultDataSubscriptionId()
@@ -144,6 +147,10 @@ object SimLines {
                     break
                 }
                 val (mainUp, otherOn) = synchronized(this@SimLines) { mainLines.isNotEmpty() to otherUp.isNotEmpty() }
+                if (!saidSlow && !otherOn && System.currentTimeMillis() - askedAt >= ANSWER_MS) {
+                    saidSlow = true
+                    EventLog.add("Both SIMs: Android took the request, but SIM ${others.joinToString()}'s data isn't up after ${ANSWER_MS / 1000} s. Still asking; the reason is in the phone's telephony dump (SETUP.md, \"Both SIMs\", the dump line)")
+                }
                 if (mainUp || !otherOn) { mainGoneSince = 0L; continue }
                 if (mainGoneSince == 0L) mainGoneSince = System.currentTimeMillis()
                 if (System.currentTimeMillis() - mainGoneSince >= MAIN_GONE_MS) {
