@@ -701,5 +701,30 @@ do {
     check(w.recentPct == 50, "after restart")
 }
 
+// On the S26's hotspot, the Wi-Fi line stays off while the S26's borrowed
+// cellular line answers (no carrier-counted hotspot data), and comes back
+// the moment it stops (the tunnel still connects on any network).
+do {
+    let s26 = LenderHotspot.ipv4("192.168.43.1")!
+    check(s26 == 0xC0A8_2B01, "ipv4 parse")
+    check(LenderHotspot.ipv4("1.2.3") == nil && LenderHotspot.ipv4("1.2.3.256") == nil, "bad ipv4")
+    let cell = LenderHotspot.Borrowed(address: s26, cellular: true, ackedMs: 10_000)
+    check(LenderHotspot.holdsWifi(gateway: s26, borrowed: [cell], now: 12_000),
+          "S26 hotspot, its cellular line answering: no Wi-Fi line")
+    check(!LenderHotspot.holdsWifi(gateway: s26, borrowed: [cell], now: 16_000),
+          "borrowed line silent 6 s: Wi-Fi line back")
+    check(!LenderHotspot.holdsWifi(gateway: s26, borrowed: [], now: 12_000), "no borrowed line: Wi-Fi line")
+    var never = cell; never.ackedMs = 0
+    check(!LenderHotspot.holdsWifi(gateway: s26, borrowed: [never], now: 12_000), "never answered: Wi-Fi line")
+    var wifiUplink = cell; wifiUplink.cellular = false
+    check(!LenderHotspot.holdsWifi(gateway: s26, borrowed: [wifiUplink], now: 12_000),
+          "only the lender's Wi-Fi uplink: Wi-Fi line")
+    let home = LenderHotspot.ipv4("192.168.1.1")!
+    let onHome = LenderHotspot.Borrowed(address: LenderHotspot.ipv4("192.168.1.50")!, cellular: true, ackedMs: 10_000)
+    check(!LenderHotspot.holdsWifi(gateway: home, borrowed: [onHome], now: 12_000),
+          "both phones on a home Wi-Fi: the Wi-Fi is a real line of its own")
+    check(!LenderHotspot.holdsWifi(gateway: nil, borrowed: [cell], now: 12_000), "no Wi-Fi: nothing to hold")
+}
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
