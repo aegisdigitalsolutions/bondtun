@@ -687,4 +687,31 @@ patch(SESSION,
       "            ccServer = t.ccEcho().ifEmpty { null },\n"
       "            ccRefusedHere = MqvpnTunnel.ccRefusedHere,\n",
       "Session: the numbers and the server's answer reach the app")
+
+# 8. [Lines] both-sims (the app's SimLines.kt): the other SIM's line is a
+# RESTRICTED cellular network, the only kind Android serves on the non-data
+# SIM, and the watcher's request matches unrestricted networks only. With the
+# switch on it matches restricted ones too, cellular only: Wi-Fi and the rest
+# stay as they were. Off (the default), nothing changes.
+MONITOR = "android/sdk-network/src/main/kotlin/com/mqvpn/sdk/network/NetworkMonitor.kt"
+patch(MONITOR,
+      "            .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)\n"
+      "            .build()\n",
+      "            .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)\n"
+      "            .apply { if (restrictedCellular) removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) }\n"
+      "            .build()\n",
+      "NetworkMonitor: both-sims also watches restricted networks")
+patch(MONITOR,
+      "                val type = classifyTransport(capabilities)\n",
+      "                // Bondtun both-sims: a restricted network counts only if it is cellular\n"
+      "                if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) &&\n"
+      "                    !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return\n"
+      "                val type = classifyTransport(capabilities)\n",
+      "NetworkMonitor: restricted networks only when cellular")
+patch(MONITOR,
+      "        private const val TAG = \"NetworkMonitor\"\n",
+      "        private const val TAG = \"NetworkMonitor\"\n\n"
+      "        /** Bondtun [Lines] both-sims: also bond restricted cellular networks (read at start). */\n"
+      "        @JvmStatic @Volatile var restrictedCellular: Boolean = false\n",
+      "NetworkMonitor: the both-sims switch")
 PY

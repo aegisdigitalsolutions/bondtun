@@ -441,7 +441,7 @@ object ProfileKeys {
             "While Bondtun is on and open, the screen stays on (no timeout) and dims after a minute untouched; a touch brings it back. Android only keeps Wi-Fi fully awake for an app open on screen, and the lines this phone lends stall when its Wi-Fi naps.",
             platform = A),
         ProfileKey("Lines", "both-sims", Kind.Bool, "false",
-            "Does nothing: Android gives apps internet on the data SIM only, so a second SIM can't be its own line. To bond a second SIM, put it in a hotspot and join its Wi-Fi; Bondtun bonds that Wi-Fi with the phone's own cellular.",
+            "Experimental: the other SIM's data as one more line, next to the data SIM's. Needs the one-time \"Both SIMs\" paste in Shizuku (SETUP.md) and a modem that runs both SIMs' data at once. If the data SIM loses its line because of it, Bondtun lets the other SIM go for that connection. The other SIM carries bulk like any line, so don't use it with a capped SIM.",
             platform = A),
         ProfileKey("Lines", "team-key", Kind.Text, "",
             "The same key on every device and in Bondtun on the S26; it keeps strangers off your lines.",

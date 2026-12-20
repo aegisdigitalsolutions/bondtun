@@ -100,8 +100,9 @@ S26 (Samsung settings):
 - Data saver off (or Bondtun allowed with it on).
 - The CA: Settings → Security and privacy → More security settings → Install
   from device storage → CA certificate → `bondtun-ca.crt`.
-- Two SIMs: Android gives apps data on the data SIM only, so the second SIM
-  can't be its own line. Put it in a hotspot and join that hotspot's Wi-Fi.
+- Two SIMs (experimental): profile `[Lines] both-sims = true`, plus the
+  "Both SIMs" paste below once. If the S26's modem can't run both SIMs' data
+  at once, it won't work; a hotspot for the second SIM always does.
 
 S26 one-time shell (Developer options → Wireless debugging, then an on-phone
 shell such as aShell with Shizuku, or `adb shell` in front of each line from
@@ -117,6 +118,18 @@ commands and the Samsung "Never sleeping apps" entry cover all of it:
 
 (battery whitelist for good, allowed to run in the background, cellular data
 kept up while on Wi-Fi.)
+
+Both SIMs (only for `[Lines] both-sims = true`; one line, paste it whole):
+
+    U=$(cmd package list packages -U com.faxe.bondrelay | sed 's/.*uid://'); pm grant com.faxe.bondrelay android.permission.READ_PHONE_STATE; C=$(settings get global uids_allowed_on_restricted_networks); case ";$C;" in *";$U;"*) ;; ";null;"|";;") settings put global uids_allowed_on_restricted_networks $U ;; *) settings put global uids_allowed_on_restricted_networks "$C;$U" ;; esac; settings get global uids_allowed_on_restricted_networks; dumpsys telephony.registry | grep -o -i 'maxActiveData[a-z]*=[0-9]*' | head -1
+
+It lets Bondtun see your SIMs, and adds Bondtun to Android's list of apps
+allowed on restricted networks (the setting `uids_allowed_on_restricted_networks`,
+which keeps any numbers already there). Android only gives the second SIM's
+data to such apps. It survives reboots and app updates. The last line it
+prints is the modem: `MaxActiveDataSubscriptions=2` means both SIMs' data can
+run at once; `=1` means one at a time, and both-sims can't help. To undo:
+`settings delete global uids_allowed_on_restricted_networks`.
 
 ## Countries (VPN provider)
 Location → Countries → Sign in to a VPN provider (connected, on your direct
