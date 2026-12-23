@@ -48,9 +48,19 @@ final class PathBinder {
     /// own, so nothing goes out as carrier-counted hotspot data. Tick thread.
     var holdsWifi: ((UInt32) -> Bool)?
     private var wifiHeld = false
+    /// What iOS calls Wi-Fi but isn't the phone's own (en0). Tick thread.
+    private var wifiOther: [NWInterface] = []
 
-    init(engine: MqvpnEngine, policy: PathPolicy = PathPolicy(), usesBackupPaths: Bool) {
+    /// Bluetooth internet, only while every other line is dead (StandbyLine);
+    /// nil: never. Its slot is under standbyType, which no own line has.
+    private var standby: StandbyLine?   // tick-thread confined
+    private static let standbyType = NWInterface.InterfaceType.other
+    private var standbyWanted: Bool { standby?.on ?? false }
+
+    init(engine: MqvpnEngine, policy: PathPolicy = PathPolicy(), usesBackupPaths: Bool,
+         bluetoothBackup: Bool = false) {
         self.engine = engine
+        standby = bluetoothBackup ? StandbyLine() : nil
         monitoredTypes = policy.enabledKinds.map(\.interfaceType)
         backupTypes = usesBackupPaths ? Set(policy.backup.map(\.interfaceType)) : []
     }
@@ -94,6 +104,7 @@ final class PathBinder {
         // run loop (same pattern as the metrics collector).
         engine.perform { [weak self] in
             let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                self?.lookAtStandby()
                 self?.reconcile()
             }
             RunLoop.current.add(t, forMode: .default)
@@ -132,10 +143,78 @@ final class PathBinder {
         }
     }
 
+    /// Once a second: are the other lines (this phone's own and borrowed ones)
+    /// dead? Turns the standby on or off; reconcile then adds or removes it.
+    private func lookAtStandby() {
+        guard !isStopped, standby != nil else { return }
+        let mine = slots[Self.standbyType]?.handle
+        let own = slots.values.map(\.handle)
+        // A removed line stays listed as closed for a while: only one that
+        // still has its socket here counts as given up by the engine.
+        let lines = engine.paths().filter {
+            $0.handle != mine && ($0.status != MQVPN_PATH_CLOSED || own.contains($0.handle))
+        }.map {
+            StandbyLine.Line(id: Int64($0.handle), tx: $0.bytes_tx, rx: $0.bytes_rx, closed: $0.status == MQVPN_PATH_CLOSED)
+        }
+        let was = standbyWanted
+        let renew = standby?.look(now: Self.nowMs(), lines: lines) ?? []
+        for id in renew {
+            guard let type = slots.first(where: { Int64($0.value.handle) == id })?.key else { continue }
+            log.notice("standby: opening type=\(String(describing: type), privacy: .public) again")
+            removePath(type: type)   // reconcile adds it on a fresh socket
+        }
+        guard standbyWanted != was else { return }
+        log.notice("standby: \(self.standbyWanted ? "no other line works, Bluetooth may carry the tunnel" : "another line works again, Bluetooth is off", privacy: .public)")
+        if !standbyWanted { removePath(type: Self.standbyType) }
+    }
+
+    /// The standby's turn in reconcile: a fresh look (as probe) at internet
+    /// that is neither Wi-Fi nor cellular. iOS may call Bluetooth internet
+    /// "other", "wired" or even "Wi-Fi", so the interface's name decides.
+    private func probeStandby(_ wifiSeen: [NWInterface]) {
+        guard standbyWanted else { return }
+        let p = NWPathMonitor(prohibitedInterfaceTypes: [.wifi, .cellular, .loopback])
+        var fired = false   // monitorQueue-confined
+        p.pathUpdateHandler = { [weak self] path in
+            guard !fired else { return }
+            fired = true
+            p.cancel()
+            p.pathUpdateHandler = nil
+            let seen = path.status == .satisfied ? path.availableInterfaces : []
+            self?.engine.perform { self?.applyStandby(seen + wifiSeen) }
+        }
+        p.start(queue: monitorQueue)
+        monitorQueue.asyncAfter(deadline: .now() + 3.0) {
+            guard !fired else { return }
+            fired = true
+            p.cancel()
+            p.pathUpdateHandler = nil
+        }
+    }
+
+    private func applyStandby(_ seen: [NWInterface]) {
+        guard !isStopped, standbyWanted else { return }
+        let type = Self.standbyType
+        let up = seen.filter { StandbyLine.usable($0.name) }
+        switch LineBinding.step(bound: slots[type]?.ifname, available: up.map(\.name)) {
+        case .keep:
+            break
+        case .add:
+            log.notice("standby: using \(up[0].name, privacy: .public), which iOS calls \(String(describing: up[0].type), privacy: .public)")
+            addPath(type: type, iface: up[0])
+        case .remove:
+            removePath(type: type)
+        case .move:
+            removePath(type: type)
+            refusedHold[type] = nil
+            addPath(type: type, iface: up[0])
+        }
+    }
+
     private static func nowMs() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000 }
 
     private func probeChain(_ types: ArraySlice<NWInterface.InterfaceType>) {
-        guard let first = types.first else { return }
+        guard let first = types.first else { probeStandby(wifiOther); return }
         probe(first) { [weak self] in self?.probeChain(types.dropFirst()) }
     }
 
@@ -158,14 +237,18 @@ final class PathBinder {
             // not release the stored Swift closure that keeps `p` alive.
             p.pathUpdateHandler = nil
             guard let self else { return }
-            let seen = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
+            let all = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
             let gateway: UInt32? = type == .wifi ? path.gateways.lazy.compactMap { g -> UInt32? in
                 guard case let .hostPort(host, _) = g, case let .ipv4(a) = host, a.rawValue.count == 4 else { return nil }
                 return a.rawValue.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             }.first : nil
             self.engine.perform {   // hop to tick thread
                 var held = false
+                // The iPhone's Wi-Fi is always en0: with the standby on, any
+                // other interface iOS calls Wi-Fi is the standby's to use.
+                let seen = type == .wifi && self.standby != nil ? all.filter { $0.name == "en0" } : all
                 if type == .wifi {
+                    self.wifiOther = all.filter { $0.name != "en0" }
                     self.wifiGateway = seen.isEmpty ? nil : gateway
                     held = self.wifiGateway.map { self.holdsWifi?($0) ?? false } ?? false
                     if held != self.wifiHeld {
@@ -324,6 +407,9 @@ final class PathBinder {
             engine.perform(completion)
         }
     }
+
+    /// The interface the standby is using now (tick thread).
+    var standbyInterface: String? { slots[Self.standbyType]?.ifname }
 
     /// ifname -> transport of every bound path, for the app snapshot (tick thread).
     func pathKinds() -> [String: TransportKind] {

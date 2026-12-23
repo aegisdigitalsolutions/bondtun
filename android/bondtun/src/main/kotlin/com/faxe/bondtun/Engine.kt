@@ -132,6 +132,7 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         wifiPathEnabled = e.wifi,
         cellularPathEnabled = e.cellular,
         ethernetPathEnabled = true,
+        bluetoothPathEnabled = profile.bluetoothBackup, // held back until every other line is dead
         wifiPathBackup = e.wifiBackup,
         cellularPathBackup = e.cellularBackup,
         ethernetPathBackup = false,

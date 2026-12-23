@@ -895,4 +895,27 @@ patch(SESSION,
       "                pathManager?.closeAllFds() // sockets are ours; closed AFTER the destroy\n"
       "                borrowed?.close() // Bondtun: and the borrowed lines'\n",
       "Session: closes the borrowed lines")
+
+# 10. [Lines] bluetooth = backup: Bluetooth internet, only while every other
+# line is dead. Stock, it is either ignored (the app's choice until now) or
+# bonded like any line. The network watcher now announces it, and
+# BluetoothBackup.kt holds it back until StandbyLine.kt says it is needed.
+STANDBY = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/standby"
+os.makedirs(STANDBY, exist_ok=True)
+for f in ("StandbyLine.kt", "BluetoothBackup.kt"):
+    shutil.copy(f"{TOOLS}/android/{f}", f"{STANDBY}/{f}")
+patch("android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/internal/PathManager.kt",
+      "    private val pathFds = mutableMapOf<Long, Int>()           // pathHandle → fd\n",
+      "    private val pathFds = mutableMapOf<Long, Int>()           // pathHandle → fd\n\n"
+      "    /** Bondtun: the line on this network, if it has one. Engine thread. */\n"
+      "    fun handleOf(network: Network): Long? = pathHandles[network]\n",
+      "PathManager: which line a network has")
+patch(SESSION,
+      "            m.start { event -> scope.launch(Dispatchers.IO) { pm.handleEvent(event) } }\n",
+      "            // Bondtun: Bluetooth waits until every other line is dead\n"
+      "            val bluetooth = if (!config.bluetoothPathEnabled) null else\n"
+      "                com.mqvpn.sdk.core.standby.BluetoothBackup(executor, t, m, pm, log = service::onLog)\n"
+      "            m.start { event -> scope.launch(Dispatchers.IO) { bluetooth?.handleEvent(event) ?: pm.handleEvent(event) } }\n"
+      "            bluetooth?.start(scope)\n",
+      "Session: Bluetooth only as a backup")
 PY

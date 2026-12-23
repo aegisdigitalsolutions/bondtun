@@ -28,6 +28,8 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var pathMTU: Int = 0
     /// Borrowed lines only carry traffic when this device's own lines fail.
     var borrowedAsBackup: Bool = false
+    /// Bluetooth internet carries the tunnel while no other line works (StandbyLine).
+    var bluetoothBackup: Bool = true
     /// A borrowed line this slow (ms), and 3× the best other line, is benched
     /// for a while (LagBench). 0 = never.
     var borrowedLagLimitMs: Int = 1000
@@ -41,6 +43,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
         static let killSwitch = "bt.killSwitch", lagLimit = "bt.borrowedLagLimitMs"
+        static let bluetooth = "bt.bluetoothBackup"
     }
 
     init() {}
@@ -61,6 +64,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         deviceName = (d?[Key.name] as? String) ?? "iPhone"
         pathMTU = (d?[Key.mtu] as? NSNumber)?.intValue ?? 0
         borrowedAsBackup = bool(Key.borrowedBackup, false)
+        bluetoothBackup = bool(Key.bluetooth, true)
         killSwitch = bool(Key.killSwitch, false)
         borrowedLagLimitMs = (d?[Key.lagLimit] as? NSNumber)?.intValue ?? 1000
     }
@@ -78,6 +82,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.name] = deviceName
         d[Key.mtu] = NSNumber(value: pathMTU)
         d[Key.borrowedBackup] = NSNumber(value: borrowedAsBackup)
+        d[Key.bluetooth] = NSNumber(value: bluetoothBackup)
         d[Key.killSwitch] = NSNumber(value: killSwitch)
         d[Key.lagLimit] = NSNumber(value: borrowedLagLimitMs)
     }

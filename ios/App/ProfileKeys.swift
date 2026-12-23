@@ -205,6 +205,7 @@ enum K {
     static let wifi = "lines.wifi"
     static let cellular = "lines.cellular"
     static let borrow = "lines.borrow"
+    static let bluetooth = "lines.bluetooth"
     static let borrowedLines = "lines.borrowed-lines"
     static let borrowedLagLimit = "lines.borrowed-lag-limit-ms"
     static let share = "lines.share"
@@ -485,6 +486,8 @@ enum ProfileKeys {
                    note: "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
         ProfileKey(section: "Lines", name: "cellular", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
                    note: "Use this phone's cellular as a line. backup: as for wifi."),
+        ProfileKey(section: "Lines", name: "bluetooth", kind: .choice(["backup", "off"]), defaultValue: "backup",
+                   note: "Internet over Bluetooth. backup: used only while no other line works, and dropped once one is back. off: never used."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",
                    note: "Use lines your other devices share (same team key, same Wi-Fi)."),
         ProfileKey(section: "Lines", name: "borrowed-lines", kind: .choice(["on", "backup"]), defaultValue: "on",

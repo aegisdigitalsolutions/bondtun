@@ -106,6 +106,9 @@ S26 (Samsung settings):
   iPhone's data. Home shows the line by the iPhone's name; when the iPhone
   leaves, the S26 drops it within about 10 seconds and carries on. Two iPhones
   need two different names (Lines → This device's name) to count as two lines.
+- Internet over Bluetooth (S26, iPhone and iPad): used on its own only while
+  no other line works, and dropped about 5 seconds after one is back. Home
+  shows it as Bluetooth meanwhile. `[Lines] bluetooth = off` never uses it.
 - Two SIMs (experimental): profile `[Lines] both-sims = true`, plus the
   "Both SIMs" paste below once. If the S26's modem can't run both SIMs' data
   at once, it won't work; a hotspot for the second SIM always does.

@@ -701,6 +701,84 @@ do {
     check(w.recentPct == 50, "after restart")
 }
 
+// Bluetooth internet: only while every other line is dead (StandbyLine). The
+// S26's StandbyLineTest.kt checks the same.
+do {
+    typealias L = StandbyLine.Line
+    var now: UInt64 = 0
+    var tx: UInt64 = 0, rx: UInt64 = 0
+    var s = StandbyLine()
+    func run(_ s: inout StandbyLine, _ seconds: Int, send: Bool, answer: Bool, closed: Bool = false) -> [Int64] {
+        var renew: [Int64] = []
+        for _ in 0..<seconds {
+            now += 1000
+            if send { tx += 100 }
+            if answer { rx += 100 }
+            renew += s.look(now: now, lines: [L(id: 1, tx: tx, rx: rx, closed: closed)])
+        }
+        return renew
+    }
+    _ = run(&s, 60, send: true, answer: true)
+    check(!s.on, "a working line: no Bluetooth")
+    _ = run(&s, 60, send: false, answer: false)
+    check(!s.on, "a quiet line is not a dead one")
+    _ = run(&s, 4, send: true, answer: false)
+    _ = run(&s, 3, send: true, answer: true)
+    check(!s.on, "4 s without an answer: slow, not dead")
+    _ = run(&s, 5, send: true, answer: false)
+    check(!s.on, "not yet at 5 s")
+    _ = run(&s, 1, send: true, answer: false)
+    check(s.on, "sending for 5 s with no answer: Bluetooth")
+    _ = run(&s, 60, send: true, answer: false)
+    check(s.on, "still dead: Bluetooth stays")
+    _ = run(&s, 5, send: true, answer: true)
+    check(s.on, "back for 4 s: not yet")
+    _ = run(&s, 1, send: true, answer: true)
+    check(!s.on, "back for 5 s: Bluetooth leaves")
+
+    _ = run(&s, 6, send: true, answer: false)
+    check(s.on, "dead again")
+    _ = run(&s, 10, send: true, answer: true)
+    check(s.on, "dead again within a minute: stays twice as long")
+    _ = run(&s, 1, send: true, answer: true)
+    check(!s.on, "and leaves after 10 s")
+
+    _ = run(&s, 3, send: true, answer: false)
+    now += 60_000
+    _ = run(&s, 4, send: true, answer: false)
+    check(!s.on, "asleep for a minute says nothing about the line")
+
+    var two = StandbyLine()
+    for i in 1...20 {
+        let t = UInt64(i)
+        _ = two.look(now: now + t * 1000, lines: [L(id: 1, tx: t * 100, rx: 0), L(id: 2, tx: t, rx: t)])
+    }
+    check(!two.on, "one line dead, the other answers: no Bluetooth")
+
+    var none = StandbyLine()
+    for i in 1...2 { _ = none.look(now: now + UInt64(i) * 1000, lines: []) }
+    check(!none.on, "no line for 1 s: wait")
+    _ = none.look(now: now + 3000, lines: [])
+    check(none.on, "no line for 2 s: Bluetooth")
+
+    var gone = StandbyLine()
+    now += 100_000
+    check(run(&gone, 20, send: true, answer: false).isEmpty && gone.on, "dead line, still tried by the engine")
+    check(run(&gone, 60, send: false, answer: false, closed: true) == [1, 1], "given up: opened again every 30 s")
+    check(gone.on, "and Bluetooth stays meanwhile")
+
+    for i in ["en2", "en5", "bnep0"] { check(StandbyLine.usable(i), "\(i) may be Bluetooth") }
+    for i in ["en0", "pdp_ip0", "pdp_ip1", "utun3", "ipsec0", "lo0", "awdl0", "llw0", "bridge100", "ap1"] {
+        check(!StandbyLine.usable(i), "\(i) is not Bluetooth internet")
+    }
+    var bt = BondtunTunnelConfig()
+    check(bt.bluetoothBackup && BondtunTunnelConfig(providerConfiguration: [:]).bluetoothBackup, "on by default")
+    bt.bluetoothBackup = false
+    var d: [String: Any] = [:]
+    bt.merged(into: &d)
+    check(!BondtunTunnelConfig(providerConfiguration: d).bluetoothBackup, "off survives the trip to the tunnel")
+}
+
 // On the S26's hotspot, the Wi-Fi line stays off while the S26's borrowed
 // cellular line answers (no carrier-counted hotspot data), and comes back
 // the moment it stops (the tunnel still connects on any network).

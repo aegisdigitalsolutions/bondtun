@@ -407,14 +407,16 @@ final class RelayManager {
 
     // MARK: snapshot (tick thread)
 
-    func extras(paths: [mqvpn_path_info_t], kinds: [String: TransportKind]) -> BondtunExtras {
+    func extras(paths: [mqvpn_path_info_t], kinds: [String: TransportKind], standby: String? = nil) -> BondtunExtras {
         var x = BondtunExtras()
         let relayLabels = Set(slots.values.map(\.label))
         for p in paths where p.status != MQVPN_PATH_CLOSED {
             let raw = withUnsafeBytes(of: p.name) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
             let kind: String
             let shown: String
-            if let k = kinds[raw] {
+            if raw == standby {
+                kind = "wifi"; shown = "Bluetooth"
+            } else if let k = kinds[raw] {
                 kind = k == .wifi ? "wifi" : "cellular"
                 shown = k == .wifi ? "Wi-Fi" : "Cellular"
             } else if relayLabels.contains(raw) {
