@@ -257,6 +257,8 @@ object K {
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
     const val bothSims = "lines.both-sims"
+    const val borrowCellular = "lines.borrow-cellular"
+    const val borrowedLagLimit = "lines.borrowed-lag-limit-ms"
     const val keepScreenOn = "lines.keep-screen-on"
     const val pauseOnCalls = "lines.pause-on-calls"
     const val teamKey = "lines.team-key"
@@ -422,13 +424,16 @@ object ProfileKeys {
         ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",
             "backup: borrowed lines only carry traffic when this phone's own lines fail.", platform = P),
         ProfileKey("Lines", "borrowed-lag-limit-ms", Kind.Num(200..10000, zero = true), "1000",
-            "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench.", platform = P),
+            "A borrowed line whose delay stays at least this many ms, and 3× your best other line, for 5 seconds is benched: 30 s the first time, longer if it keeps going bad (up to 5 min). Never while it's your only good line. 0: never bench."),
         ProfileKey("Lines", "share", Kind.Bool, "false",
             "Lend this phone's cellular to your other devices on the same Wi-Fi.",
             androidDefault = "true",
             androidNote = "Lend this phone's lines to your other devices (same team key, on this phone's hotspot or Wi-Fi). Cellular is always lent; share-wifi lends Wi-Fi too."),
         ProfileKey("Lines", "share-wifi", Kind.Bool, "false",
             "Lend this phone's Wi-Fi as well as its cellular. Only helps devices that aren't on the same Wi-Fi.",
+            platform = A),
+        ProfileKey("Lines", "borrow-cellular", Kind.Bool, "false",
+            "Bond an iPhone's or iPad's cellular as one more line for this phone. It uses that device's data. It has to be on this phone's Wi-Fi hotspot (or the same Wi-Fi), with the same team key and Lines → Share this device's cellular on. Two devices need two different names.",
             platform = A),
         ProfileKey("Lines", "pause-on-calls", Kind.Bool, "true",
             "While this phone rings or is on a call (a regular call or an app call), it stops lending its lines, and starts again 5 seconds after the call ends: the call gets the radio to itself.",

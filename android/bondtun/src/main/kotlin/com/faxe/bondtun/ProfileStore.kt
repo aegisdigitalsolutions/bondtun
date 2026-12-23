@@ -149,6 +149,11 @@ val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi)
 /** Seconds reconnecting before traffic goes direct; 0: never. */
 val ProfileValues.goDirectAfterSec: Int get() = int(K.goDirectAfter)?.coerceAtLeast(0) ?: 0
 val ProfileValues.bothSims: Boolean get() = bool(K.bothSims)
+/** This phone bonds an iPhone's cellular too (tools/android/BorrowedLines.kt). */
+val ProfileValues.borrowCellular: Boolean get() = bool(K.borrowCellular)
+/** The team key to borrow with; empty: borrow nothing. */
+val ProfileValues.borrowTeamKey: String get() = if (borrowCellular) teamKey.trim() else ""
+val ProfileValues.borrowedLagLimitMs: Int get() = int(K.borrowedLagLimit)?.coerceAtLeast(0) ?: 0
 val ProfileValues.keepScreenOn: Boolean get() = bool(K.keepScreenOn)
 val ProfileValues.pauseOnCalls: Boolean get() = bool(K.pauseOnCalls)
 

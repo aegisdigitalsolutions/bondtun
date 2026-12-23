@@ -1,6 +1,9 @@
 // Profile tests for the S26 (plain JVM: ./gradlew :bondtun:testReleaseUnitTest).
 package com.faxe.bondtun.profile
 
+import com.faxe.bondtun.borrowCellular
+import com.faxe.bondtun.borrowTeamKey
+import com.faxe.bondtun.borrowedLagLimitMs
 import com.faxe.bondtun.goDirectAfterSec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,6 +101,23 @@ class ProfileTest {
         assertEquals("s26teamkey", v.string(K.teamKey))
         assertEquals("S26", v.string(K.deviceName))
         assertEquals(listOf("com.chase.sig.android"), v.list(K.skipApps))
+    }
+
+    @Test
+    fun borrowingIsOffUntilItsOwnSwitchIsOn() {
+        val fresh = ProfileValues.of(s26)
+        assertFalse(fresh.borrowCellular)
+        assertEquals("", fresh.borrowTeamKey)
+        // the iPhone's own switch (borrow = true, its default) must never start it here: it spends iPhone data
+        val pasted = ProfileValues.of(ProfileCodec.pasteKeepingLocal(iphone, s26))
+        assertFalse(pasted.borrowCellular)
+        val on = ProfileCodec.set(s26, K.borrowCellular, "true")
+        assertEquals("s26teamkey", ProfileValues.of(on).borrowTeamKey)
+        assertEquals(1000, ProfileValues.of(on).borrowedLagLimitMs)
+        // and a pasted profile leaves it on
+        assertTrue(ProfileValues.of(ProfileCodec.pasteKeepingLocal(iphone, on)).borrowCellular)
+        // nothing to borrow with
+        assertEquals("", ProfileValues.of(ProfileCodec.set(on, K.teamKey, null)).borrowTeamKey)
     }
 
     @Test
@@ -550,8 +570,8 @@ class ProfileTest {
             "bbr.rtt-comp-startup", "bbr.rtt-comp", "bbr.rtt-comp-cwnd",
         )
         for (id in iphoneKeys) assertTrue(id, ProfileKeys.byId.containsKey(id))
-        // + skip-apps, share-wifi, both-sims, pause-on-calls, keep-screen-on, tun-reader and thread-priority
-        assertEquals(iphoneKeys.size + 7, ProfileKeys.all.size)
+        // + skip-apps, share-wifi, both-sims, borrow-cellular, pause-on-calls, keep-screen-on, tun-reader and thread-priority
+        assertEquals(iphoneKeys.size + 8, ProfileKeys.all.size)
     }
 
     private fun engine(text: String) = EngineSettings.from(ProfileValues.of(text), relayed = false)

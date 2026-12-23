@@ -77,7 +77,7 @@ class SharedProfileTest {
     @Test fun aSharedProfileFromThisPhoneComesBackTheSame() {
         val back = ProfileValues.of(SharedProfile.onThisPhone(SharedProfile.forServer(s26), s26))
         val before = ProfileValues.of(s26)
-        for (id in listOf(K.congestion, K.scheduler, K.dnsBoost, K.teamKey, K.deviceName, K.share, K.bothSims)) {
+        for (id in listOf(K.congestion, K.scheduler, K.dnsBoost, K.teamKey, K.deviceName, K.share, K.bothSims, K.borrowCellular)) {
             assertEquals(id, before.string(id), back.string(id))
         }
         assertEquals(before.list(K.skipApps), back.list(K.skipApps))

@@ -26,7 +26,8 @@ Setup, server install and device settings are in [SETUP.md](SETUP.md).
   exit server out of a chosen line. A device that borrows adds one engine path
   per borrowed line, pointed at the lender. Only devices with the same team key
   can use each other's lines. Wire format: `relay/bt_relay.h`.
-  - C lender and relay paths: `relay/bt_relay.c` (used by iOS).
+  - C lender and relay paths: `relay/bt_relay.c` (used by iOS; its relay paths
+    also by the S26, `tools/android/BorrowedLines.kt`).
   - Go lender, same wire format: `core/lender.go`, bound for Android through
     gomobile in `mobile/`.
 - **iPhone / iPad** (`ios/`). `App/` is the SwiftUI app (Home, Lines, Rules,
@@ -36,7 +37,8 @@ Setup, server install and device settings are in [SETUP.md](SETUP.md).
   Settings live in Surge-style `.conf` profiles (`profiles/`,
   `ios/App/ProfileKeys.swift`).
 - **Android** (`android/bondtun`). Bonds the S26's own lines, keeps chosen apps
-  out of the VPN, and lends its lines. CI builds it inside the engine's Gradle
+  out of the VPN, lends its lines, and can borrow an iPhone's cellular
+  (`[Lines] borrow-cellular`, off by default). CI builds it inside the engine's Gradle
   project.
 - **Exit server** (`tools/`). `exit-server.sh` installs mqvpn and the Bondtun
   agent (`bondtun-agent.py`: VPN-provider country locations and the device

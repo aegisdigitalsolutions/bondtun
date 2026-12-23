@@ -54,6 +54,8 @@ import com.faxe.bondtun.SuperNetwork
 import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.Tunnel
 import com.faxe.bondtun.TestMode
+import com.faxe.bondtun.borrowCellular
+import com.faxe.bondtun.borrowTeamKey
 import com.faxe.bondtun.canShare
 import com.faxe.bondtun.deviceName
 import com.faxe.bondtun.profile.K
@@ -273,6 +275,17 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                 live.lanes.forEachIndexed { i, lane ->
                     if (i > 0) RowDivider()
                     LaneRow(lane, if (total > 0) ((lane.downBps + lane.upBps) / total).toFloat() else 0f)
+                }
+                if (profile.borrowCellular && live.lanes.none { it.isBorrowed }) {
+                    RowDivider()
+                    if (profile.borrowTeamKey.isEmpty()) {
+                        ActionRow("Borrowing needs the team key", "Profile → Team key", titleColor = Warn, onClick = openProfile)
+                    } else {
+                        ActionRow(
+                            "No iPhone cellular to borrow yet",
+                            "On the iPhone: join this phone's Wi-Fi hotspot, connect Bondtun, and turn on Lines → Share this device's cellular.",
+                        )
+                    }
                 }
             }
         }

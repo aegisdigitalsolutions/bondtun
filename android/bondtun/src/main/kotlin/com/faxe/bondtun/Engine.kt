@@ -158,5 +158,8 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         uploadBurstBytes = e.uploadBurstBytes,
         tunOnEngineThread = e.tunOnEngineThread,
         enginePriority = e.threadPriority,
+        // [Lines] borrow-cellular: an iPhone's cellular as one more line
+        borrowTeamKey = profile.borrowTeamKey,
+        borrowedLagLimitMs = profile.borrowedLagLimitMs,
     )
 }
