@@ -48,9 +48,18 @@ final class PathBinder {
     /// own, so nothing goes out as carrier-counted hotspot data. Tick thread.
     var holdsWifi: ((UInt32) -> Bool)?
     private var wifiHeld = false
+    /// What iOS calls Wi-Fi but isn't the phone's own (en0). Tick thread.
+    private var wifiOther: [NWInterface] = []
 
-    init(engine: MqvpnEngine, policy: PathPolicy = PathPolicy(), usesBackupPaths: Bool) {
+    /// Bluetooth internet as an extra line; nil: never. Its slot is under
+    /// bluetoothType, which no other line of this phone has.
+    private var bluetooth: BluetoothLine?   // tick-thread confined
+    private static let bluetoothType = NWInterface.InterfaceType.other
+
+    init(engine: MqvpnEngine, policy: PathPolicy = PathPolicy(), usesBackupPaths: Bool,
+         bluetooth: Bool = false) {
         self.engine = engine
+        self.bluetooth = bluetooth ? BluetoothLine() : nil
         monitoredTypes = policy.enabledKinds.map(\.interfaceType)
         backupTypes = usesBackupPaths ? Set(policy.backup.map(\.interfaceType)) : []
     }
@@ -94,6 +103,7 @@ final class PathBinder {
         // run loop (same pattern as the metrics collector).
         engine.perform { [weak self] in
             let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                self?.renewClosedLines()
                 self?.reconcile()
             }
             RunLoop.current.add(t, forMode: .default)
@@ -132,10 +142,69 @@ final class PathBinder {
         }
     }
 
+    /// Once a second, while the Bluetooth line is up: opens the lines the
+    /// engine has given up on again (BluetoothLine).
+    private func renewClosedLines() {
+        guard !isStopped, bluetooth != nil else { return }
+        // A removed line stays listed as closed for a while: only one that
+        // still has its socket here was given up on.
+        let closed = slots[Self.bluetoothType] == nil ? [] : engine.paths().filter { p in
+            p.status == MQVPN_PATH_CLOSED && slots.values.contains { $0.handle == p.handle }
+        }.map { Int64($0.handle) }
+        for id in bluetooth?.renew(now: Self.nowMs(), closed: closed) ?? [] {
+            guard let type = slots.first(where: { Int64($0.value.handle) == id })?.key else { continue }
+            log.notice("path type=\(String(describing: type), privacy: .public) was given up on: opening it again")
+            removePath(type: type)   // reconcile adds it on a fresh socket
+        }
+    }
+
+    /// Bluetooth's turn in reconcile: a fresh look (as probe) at internet
+    /// that is neither Wi-Fi nor cellular. iOS may call Bluetooth internet
+    /// "other", "wired" or even "Wi-Fi", so the interface's name decides.
+    private func probeBluetooth(_ wifiSeen: [NWInterface]) {
+        guard bluetooth != nil else { return }
+        let p = NWPathMonitor(prohibitedInterfaceTypes: [.wifi, .cellular, .loopback])
+        var fired = false   // monitorQueue-confined
+        p.pathUpdateHandler = { [weak self] path in
+            guard !fired else { return }
+            fired = true
+            p.cancel()
+            p.pathUpdateHandler = nil
+            let seen = path.status == .satisfied ? path.availableInterfaces : []
+            self?.engine.perform { self?.applyBluetooth(seen + wifiSeen) }
+        }
+        p.start(queue: monitorQueue)
+        monitorQueue.asyncAfter(deadline: .now() + 3.0) {
+            guard !fired else { return }
+            fired = true
+            p.cancel()
+            p.pathUpdateHandler = nil
+        }
+    }
+
+    private func applyBluetooth(_ seen: [NWInterface]) {
+        guard !isStopped else { return }
+        let type = Self.bluetoothType
+        let up = seen.filter { BluetoothLine.usable($0.name) }
+        switch LineBinding.step(bound: slots[type]?.ifname, available: up.map(\.name)) {
+        case .keep:
+            break
+        case .add:
+            log.notice("bluetooth: using \(up[0].name, privacy: .public), which iOS calls \(String(describing: up[0].type), privacy: .public)")
+            addPath(type: type, iface: up[0])
+        case .remove:
+            removePath(type: type)
+        case .move:
+            removePath(type: type)
+            refusedHold[type] = nil
+            addPath(type: type, iface: up[0])
+        }
+    }
+
     private static func nowMs() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000 }
 
     private func probeChain(_ types: ArraySlice<NWInterface.InterfaceType>) {
-        guard let first = types.first else { return }
+        guard let first = types.first else { probeBluetooth(wifiOther); return }
         probe(first) { [weak self] in self?.probeChain(types.dropFirst()) }
     }
 
@@ -158,14 +227,18 @@ final class PathBinder {
             // not release the stored Swift closure that keeps `p` alive.
             p.pathUpdateHandler = nil
             guard let self else { return }
-            let seen = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
+            let all = path.status == .satisfied ? path.availableInterfaces.filter { $0.type == type } : []
             let gateway: UInt32? = type == .wifi ? path.gateways.lazy.compactMap { g -> UInt32? in
                 guard case let .hostPort(host, _) = g, case let .ipv4(a) = host, a.rawValue.count == 4 else { return nil }
                 return a.rawValue.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             }.first : nil
             self.engine.perform {   // hop to tick thread
                 var held = false
+                // The iPhone's Wi-Fi is always en0: any other interface iOS
+                // calls Wi-Fi is left to the Bluetooth line.
+                let seen = type == .wifi && self.bluetooth != nil ? all.filter { $0.name == "en0" } : all
                 if type == .wifi {
+                    self.wifiOther = all.filter { $0.name != "en0" }
                     self.wifiGateway = seen.isEmpty ? nil : gateway
                     held = self.wifiGateway.map { self.holdsWifi?($0) ?? false } ?? false
                     if held != self.wifiHeld {
@@ -259,7 +332,9 @@ final class PathBinder {
         }
         desc.local_addr_len = UInt32(lalen)
         // Failover: a backup carries traffic only while no other path does.
-        if backupTypes.contains(type) {
+        // Under wlb the flag makes it an extra line for uploads: Bluetooth
+        // (tools/engine-patches.sh 15).
+        if backupTypes.contains(type) || type == Self.bluetoothType {
             desc.flags |= 1   // MQVPN_PATH_FLAG_BACKUP
         }
         // 6. register with the engine (we are on the tick thread already):
@@ -324,6 +399,9 @@ final class PathBinder {
             engine.perform(completion)
         }
     }
+
+    /// The interface the Bluetooth line is on now (tick thread).
+    var bluetoothInterface: String? { slots[Self.bluetoothType]?.ifname }
 
     /// ifname -> transport of every bound path, for the app snapshot (tick thread).
     func pathKinds() -> [String: TransportKind] {

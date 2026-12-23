@@ -132,10 +132,11 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         wifiPathEnabled = e.wifi,
         cellularPathEnabled = e.cellular,
         ethernetPathEnabled = true,
+        bluetoothPathEnabled = profile.bluetooth,
         wifiPathBackup = e.wifiBackup,
         cellularPathBackup = e.cellularBackup,
         ethernetPathBackup = false,
-        bluetoothPathBackup = false,
+        bluetoothPathBackup = true, // an extra line for uploads (tools/engine-patches.sh 15)
         // engine settings the stock SDK leaves out (tools/android-patches.sh)
         tunMtu = e.tunMtu,
         bbr2FastConvergence = e.bbr2FastConvergence,

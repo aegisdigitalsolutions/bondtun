@@ -701,6 +701,30 @@ do {
     check(w.recentPct == 50, "after restart")
 }
 
+// A line the engine gave up on is opened again (BluetoothLine). The S26's
+// LineRenewalTest.kt checks the same.
+do {
+    var b = BluetoothLine()
+    let opened = stride(from: UInt64(0), through: 90, by: 5).filter { !b.renew(now: $0 * 1000, closed: [7]).isEmpty }
+    check(opened == [30, 60, 90], "a closed line: opened again every 30 s")
+    var c = BluetoothLine()
+    _ = c.renew(now: 0, closed: [7, 8])
+    _ = c.renew(now: 20_000, closed: [8])
+    check(c.renew(now: 30_000, closed: [7, 8]) == [8], "a line that is back starts over")
+    check(c.renew(now: 59_999, closed: [7, 8]).isEmpty && c.renew(now: 60_000, closed: [7]) == [7], "30 s after it closed again")
+
+    for i in ["en2", "en5", "bnep0"] { check(BluetoothLine.usable(i), "\(i) may be Bluetooth") }
+    for i in ["en0", "pdp_ip0", "pdp_ip1", "utun3", "ipsec0", "lo0", "awdl0", "llw0", "bridge100", "ap1"] {
+        check(!BluetoothLine.usable(i), "\(i) is not Bluetooth internet")
+    }
+    var bt = BondtunTunnelConfig()
+    check(bt.bluetooth && BondtunTunnelConfig(providerConfiguration: [:]).bluetooth, "on by default")
+    bt.bluetooth = false
+    var d: [String: Any] = [:]
+    bt.merged(into: &d)
+    check(!BondtunTunnelConfig(providerConfiguration: d).bluetooth, "off survives the trip to the tunnel")
+}
+
 // On the S26's hotspot, the Wi-Fi line stays off while the S26's borrowed
 // cellular line answers (no carrier-counted hotspot data), and comes back
 // the moment it stops (the tunnel still connects on any network).

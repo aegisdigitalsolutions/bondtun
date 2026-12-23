@@ -1149,4 +1149,134 @@ patch(WLB,
       "                wlb_flow_insert(s, packet_out->po_flow_hash, path->path_id, now_us);\n"
       "            }\n",
       "a returned line: a flow that moved to the last line is kept there")
+
+# 15. The Bluetooth line. It is slow (2 to 3 Mbps), so bonded like any other it
+# takes a share of every download and every call and holds both up. A path the
+# app adds with MQVPN_PATH_FLAG_BACKUP was a plain path under wlb and
+# wlb-udp-pin; now it is an extra line for uploads: next to a line that works
+# it carries only what the phone sends in the TCP lane, which fills whatever
+# line has room. Calls, everything else placed packet by packet or by flow, and
+# all the server sends stay off it. While no other line works it carries
+# everything, both ways. Both ends see the flag (the path's STANDBY status);
+# a server without this section uses the line for downloads too.
+# tools/engine/bluetooth_line_test.c, and bluetooth_keepalive_test.c on a real
+# connection.
+patch("src/mqvpn_client.c",
+      "    if (!mqvpn_sched_secondary_standby(c->config.scheduler)) return 0;\n",
+      "    /* Bondtun (tools/engine-patches.sh 15): wlb's extra line for uploads */\n"
+      "    if (c->config.scheduler == MQVPN_SCHED_WLB ||\n"
+      "        c->config.scheduler == MQVPN_SCHED_WLB_UDP_PIN)\n"
+      "        return (p->flags & MQVPN_PATH_FLAG_BACKUP) != 0;\n"
+      "    if (!mqvpn_sched_secondary_standby(c->config.scheduler)) return 0;\n",
+      "Bluetooth line: the flag counts under wlb")
+patch(WLB,
+      "static xqc_bool_t\n"
+      "wlb_path_schedulable(xqc_path_ctx_t *path)\n"
+      "{\n"
+      "    return wlb_path_transport_ok(path) && !wlb_path_blackholed(path);\n"
+      "}\n",
+      "/* Bondtun (tools/engine-patches.sh 15): a STANDBY path next to one that works\n"
+      " * is an extra line for the client's streams, and nothing else. */\n"
+      "static xqc_bool_t\n"
+      "wlb_path_uploads_only(xqc_path_ctx_t *path)\n"
+      "{\n"
+      "    if (path->app_path_status != XQC_APP_PATH_STATUS_STANDBY) {\n"
+      "        return XQC_FALSE;\n"
+      "    }\n"
+      "    xqc_list_head_t *pos, *next;\n"
+      "    xqc_list_for_each_safe(pos, next, &path->parent_conn->conn_paths_list) {\n"
+      "        xqc_path_ctx_t *other = xqc_list_entry(pos, xqc_path_ctx_t, path_list);\n"
+      "        if (other->app_path_status != XQC_APP_PATH_STATUS_STANDBY\n"
+      "            && wlb_path_transport_ok(other) && !wlb_path_blackholed(other))\n"
+      "        {\n"
+      "            return XQC_TRUE;\n"
+      "        }\n"
+      "    }\n"
+      "    return XQC_FALSE;\n"
+      "}\n\n"
+      "static xqc_bool_t\n"
+      "wlb_path_schedulable(xqc_path_ctx_t *path)\n"
+      "{\n"
+      "    return wlb_path_transport_ok(path) && !wlb_path_blackholed(path)\n"
+      "           && !wlb_path_uploads_only(path);\n"
+      "}\n",
+      "Bluetooth line: no calls, no flows")
+patch(WLB,
+      "static xqc_path_ctx_t *wlb_find_path_ctx(xqc_connection_t *conn, uint64_t path_id);\n",
+      "static xqc_path_ctx_t *wlb_find_path_ctx(xqc_connection_t *conn, uint64_t path_id);\n"
+      "static xqc_bool_t wlb_path_uploads_only(xqc_path_ctx_t *path); /* Bondtun 15 */\n",
+      "Bluetooth line: declared before the sweep")
+patch(WLB,
+      "               >= WLB_PTO_EVICT_THRESH)\n"
+      "        {\n"
+      "            continue;\n"
+      "        }\n"
+      "        active_healthy_paths++;\n",
+      "               >= WLB_PTO_EVICT_THRESH)\n"
+      "        {\n"
+      "            continue;\n"
+      "        }\n"
+      "        if (wlb_path_uploads_only(scan_path)) { /* Bondtun 15 */\n"
+      "            continue;\n"
+      "        }\n"
+      "        active_healthy_paths++;\n",
+      "Bluetooth line: its coming and going moves no flow")
+patch(WLB,
+      "        if (!reached_cwnd_check) {\n"
+      "            reached_cwnd_check = XQC_TRUE;\n",
+      "        /* Bondtun 15: the server's streams are downloads */\n"
+      "        if (conn->conn_type == XQC_CONN_TYPE_SERVER && wlb_path_uploads_only(path)) {\n"
+      "            continue;\n"
+      "        }\n\n"
+      "        if (!reached_cwnd_check) {\n"
+      "            reached_cwnd_check = XQC_TRUE;\n",
+      "Bluetooth line: no downloads")
+# Stock, a STANDBY path gets no keep-alive while another works, so the
+# carrier's NAT would forget it between uploads.
+patch("third_party/xquic/src/transport/xqc_multipath.c",
+      "        && conn->conn_settings.standby_path_probe_timeout == 0\n"
+      "        && xqc_path_has_working_primary(path);\n",
+      "        && conn->conn_settings.standby_path_probe_timeout == 0\n"
+      "        /* Bondtun 15: by function, as a connection has its own copy of the callbacks */\n"
+      "        && conn->scheduler_callback->xqc_scheduler_get_path\n"
+      "           != xqc_wlb_scheduler_cb.xqc_scheduler_get_path\n"
+      "        && xqc_path_has_working_primary(path);\n",
+      "Bluetooth line: kept alive like the others")
+patch("third_party/xquic/src/transport/xqc_multipath.c",
+      '#include "src/transport/xqc_timer.h"\n',
+      '#include "src/transport/xqc_timer.h"\n'
+      '#include "src/transport/scheduler/xqc_scheduler_wlb.h"\n',
+      "Bluetooth line: which scheduler runs")
+# The engine's own test said that the flag does nothing under wlb.
+patch("tests/test_api.c",
+      "TEST(backup_flag_has_no_effect_with_wlb)\n"
+      "{\n"
+      "    mqvpn_client_t *c = make_sched_test_client(MQVPN_SCHED_WLB);\n"
+      "    mqvpn_path_handle_t h0 = add_flagged_path(c, \"eth0\", 0);\n"
+      "    mqvpn_path_handle_t h1 = add_flagged_path(c, \"wwan0\", MQVPN_PATH_FLAG_BACKUP);\n"
+      "    ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h0, 1), 0);\n"
+      "    ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h1, 0), 0);\n"
+      "    mqvpn_client_destroy(c);\n"
+      "}\n",
+      "/* Bondtun (tools/engine-patches.sh 15): the extra line for uploads */\n"
+      "TEST(backup_flag_marks_the_extra_line_with_wlb)\n"
+      "{\n"
+      "    const mqvpn_scheduler_t wlb[] = {MQVPN_SCHED_WLB, MQVPN_SCHED_WLB_UDP_PIN};\n"
+      "    for (int i = 0; i < 2; i++) {\n"
+      "        mqvpn_client_t *c = make_sched_test_client(wlb[i]);\n"
+      "        mqvpn_path_handle_t h0 = add_flagged_path(c, \"eth0\", 0);\n"
+      "        mqvpn_path_handle_t h1 = add_flagged_path(c, \"wwan0\", MQVPN_PATH_FLAG_BACKUP);\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h0, 1), 0);\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h1, 0), 1);\n"
+      "        /* the other way round: the tunnel started on Bluetooth */\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h1, 1), 1);\n"
+      "        ASSERT_EQ(mqvpn_client_test_path_is_backup(c, h0, 0), 0);\n"
+      "        mqvpn_client_destroy(c);\n"
+      "    }\n"
+      "}\n",
+      "Bluetooth line: the engine's test of the flag")
+patch("tests/test_api.c",
+      "    run_backup_flag_has_no_effect_with_wlb();\n",
+      "    run_backup_flag_marks_the_extra_line_with_wlb();\n",
+      "Bluetooth line: and it runs")
 PY

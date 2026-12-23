@@ -133,7 +133,7 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
 
     val subtitle = when (val s = state) {
         is MqvpnState.Connected -> {
-            val up = live.lanes.count { it.status == 1 }
+            val up = live.lanes.count { it.inUse }
             val since = s.tunnelInfo.connectedAtMs
             val time = if (since > 0) " · " + formatDuration(System.currentTimeMillis() - since) else ""
             "Bonding $up ${if (up == 1) "line" else "lines"} through ${exit?.name ?: "your exit"}$time"

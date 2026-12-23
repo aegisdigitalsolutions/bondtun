@@ -256,6 +256,7 @@ object K {
     const val cellular = "lines.cellular"
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
+    const val bluetooth = "lines.bluetooth"
     const val bothSims = "lines.both-sims"
     const val borrowCellular = "lines.borrow-cellular"
     const val borrowedLagLimit = "lines.borrowed-lag-limit-ms"
@@ -419,6 +420,8 @@ object ProfileKeys {
         ProfileKey("Lines", "cellular", Kind.Choice(listOf("on", "off", "backup")), "on",
             "Use this phone's cellular as a line. backup: as for wifi.",
             androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),
+        ProfileKey("Lines", "bluetooth", Kind.Choice(listOf("on", "off")), "on",
+            "Internet over Bluetooth as an extra line, whenever it is connected. It adds to uploads; downloads and calls stay on the faster lines, unless none of them works."),
         ProfileKey("Lines", "borrow", Kind.Bool, "true",
             "Use lines your other devices share (same team key, same Wi-Fi).", platform = P),
         ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",

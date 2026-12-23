@@ -182,7 +182,7 @@ private struct LiveSection: View {
             HStack {
                 Stat(title: "Download", value: String(format: "%.1f", tunnel.totalDownMbps), unit: "Mb/s")
                 Stat(title: "Upload", value: String(format: "%.1f", tunnel.totalUpMbps), unit: "Mb/s")
-                Stat(title: "Lines", value: "\(tunnel.lines.filter { $0.status == 1 }.count)/\(tunnel.lines.count)", unit: "active")
+                Stat(title: "Lines", value: "\(tunnel.lines.filter(\.inUse).count)/\(tunnel.lines.count)", unit: "active")
             }
             .padding(.vertical, 4)
             if tunnel.lines.isEmpty {

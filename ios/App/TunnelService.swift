@@ -17,6 +17,9 @@ struct LineRate: Identifiable, Equatable {
     let upMbps: Double
     let downMB: Double
     let upMB: Double
+    var isBluetooth: Bool { name == "Bluetooth" }
+    /// Bluetooth is a line in use too; its status only says that it is the extra one.
+    var inUse: Bool { status == 1 || (status == 3 && isBluetooth) }
 }
 
 @MainActor

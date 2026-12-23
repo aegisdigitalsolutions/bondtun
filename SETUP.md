@@ -106,6 +106,12 @@ S26 (Samsung settings):
   iPhone's data. Home shows the line by the iPhone's name; when the iPhone
   leaves, the S26 drops it within about 10 seconds and carries on. Two iPhones
   need two different names (Lines → This device's name) to count as two lines.
+- Internet over Bluetooth (S26, iPhone and iPad): an extra line whenever it is
+  connected. It adds about 2 Mbps to uploads; downloads and calls stay on the
+  faster lines, unless none of them works. Home shows it as Bluetooth, Extra.
+  Uploads use it only in the TCP lane (`[Engine] tcp-lane = true`). Being
+  paired is not enough: the other phone has to share its internet over
+  Bluetooth. `[Lines] bluetooth = off` never uses it.
 - Two SIMs (experimental): profile `[Lines] both-sims = true`, plus the
   "Both SIMs" paste below once. If the S26's modem can't run both SIMs' data
   at once, it won't work; a hotspot for the second SIM always does.
