@@ -355,37 +355,69 @@ def fmt_minute(mn, tz_label):
     head = (f"{ts}{tz_label}  cpu {mn['cpu']:>4}%  steal {mn['steal']:>4}%  "
             f"ping {mn['ping'] if mn['ping'] is not None else '-'}ms")
     out = [head]
+    flagged = {t for _, t in mn["flags"]}
+    idle = 0
     for (user, path), a in sorted(mn["lines"].items(), key=lambda kv: str(kv[0])):
+        name = f"{user}/{path}"
+        if a["down"] + a["up"] < 0.1 and not any(name + " " in t for t in flagged):
+            idle += 1  # an idle line, or a session the server is still holding
+            continue
         out.append(f"    {user}/{path:<3} {str(a['state']):<9} down {a['down']:>6} up {a['up']:>5} Mbit/s  "
                    f"delay {a['srtt']:>4}ms (best {a['min_rtt']}, queue +{a['queue']})  loss {a['loss']}%")
+    if idle:
+        out.append(f"    ({idle} idle lines not shown)")
     if mn["flags"]:
         out.append("    >> " + "; ".join(text for _, text in mn["flags"]))
     return "\n".join(out)
 
 
+# Lines coming and going (Wi-Fi on/off, a borrowed line, a handoff) and a
+# phone connecting are what multipath does; they are listed, not counted as
+# trouble. Trouble is what a person feels: loss, queues, a dropped connection,
+# the server itself.
+INFO_KINDS = {"LINE-CHANGE"}
+
+
+def trouble(m):
+    return [(k, t) for k, t in m["flags"] if k not in INFO_KINDS]
+
+
 def verdict(mins):
-    """What the bad minutes had in common, worst first."""
-    bad = [m for m in mins if m["flags"]]
+    """What the bad minutes had in common, worst first, and on which phone."""
     if not mins:
         return "No samples in that window. Is the watcher running?  systemctl status bondtun-watch"
+    bad = [m for m in mins if trouble(m)]
+    changes = sum(1 for m in mins if any(k in INFO_KINDS for k, _ in m["flags"]))
     if not bad:
-        return f"All {len(mins)} minutes clean: no loss, queues, CPU, steal, drops or reconnects."
-    kinds = {}
+        return (f"All {len(mins)} minutes clean: no loss, queues, CPU, steal, drops or reconnects."
+                + (f"\n({changes} minutes had lines coming or going; that alone is not trouble.)" if changes else ""))
+    kinds, phones = {}, {}
     for m in bad:
-        for k in {k for k, _ in m["flags"]}:
+        for k in {k for k, _ in trouble(m)}:
             kinds[k] = kinds.get(k, 0) + 1
+        for k, t in trouble(m):
+            if k in ("LOSS", "QUEUE"):
+                who_ = t.split()[1].rsplit("/", 1)[0]
+                phones.setdefault(who_, set()).add((k, m["t"]))
     lines = [f"{len(bad)} of {len(mins)} minutes had trouble:"]
-    hint = {"QUEUE": "data sat in a buffer on the line: congestion settings too aggressive, or a congested tower",
-            "LOSS": "the line itself dropped packets: weak signal, handoff, or a congested tower",
+    hint = {"QUEUE": "data sat in a buffer on a busy line: sending faster than the line carries, or a congested tower",
+            "LOSS": "a busy line dropped packets: overfilled buffer, weak signal, handoff, or a congested tower",
             "CPU": "the server ran out of CPU", "STEAL": "another customer on the Vultr host took the CPU",
             "DROPS": "the server's kernel dropped packets (socket buffers full)",
             "SERVER-NET": "the server's own internet was slow (Vultr's network)",
             "ENGINE-UNREACHABLE": "the engine didn't answer: hung or restarting",
-            "RECONNECT": "a phone dropped its whole connection and came back",
-            "LINE-CHANGE": "a line was lost, added, or changed state (handoff, Wi-Fi change, bench)",
+            "RECONNECT": "a phone connected, dropped its connection, or came back (includes turning Bondtun on)",
             "ENGINE-RESTART": "the server engine restarted: every phone reconnected"}
     for k, n in sorted(kinds.items(), key=lambda kv: -kv[1]):
         lines.append(f"  {k:<18} {n:>4} min  {hint.get(k, '')}")
+    if phones:
+        lines.append("Loss and queue minutes by phone:")
+        for p_, ev in sorted(phones.items(), key=lambda kv: -len(kv[1])):
+            q = len({t for k, t in ev if k == "QUEUE"})
+            l_ = len({t for k, t in ev if k == "LOSS"})
+            lines.append(f"  {p_:<20} queue {q:>4} min  loss {l_:>4} min")
+    if changes:
+        lines.append(f"({changes} minutes had lines coming or going; that alone is not trouble.)")
     return "\n".join(lines)
 
 
@@ -408,7 +440,7 @@ def report(argv):
         until, show_all = now, a.all
     mins = minutes(load(LOG_DIR, since, until))
     tz = " " + time.strftime("%Z")
-    shown = [m for m in mins if show_all or m["flags"]]
+    shown = [m for m in mins if show_all or trouble(m)]
     for m in shown[-120:]:
         print(fmt_minute(m, tz))
     if len(shown) > 120:
