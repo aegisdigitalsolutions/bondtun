@@ -48,6 +48,7 @@ static void
 two_lines(wlb_test_fixture_t *f)
 {
     wlb_test_setup(f);
+    f->conn.conn_type = XQC_CONN_TYPE_CLIENT;
     wlb_test_add_path(f, 0, 20000, WINDOW, 0);
     wlb_test_add_path(f, 1, 40000, WINDOW, 0);
 }
@@ -97,6 +98,59 @@ moves_once_when_its_line_dies(void)
         CU_ASSERT_EQUAL(talk(&f, 1000, 1, 1), 50);
         wlb_test_teardown(&f);
     }
+}
+
+/* Its line still answers but can barely send (a third lost, or over a second of
+ * delay): the call leaves after 2 s, stays away, and the data may still use
+ * both lines, since the bad one is no place to send it all. The next call
+ * doesn't start there either; one minutes later does. */
+static void
+leaves_a_line_too_bad(void)
+{
+    for (int slow = 0; slow < 2; slow++) {
+        wlb_test_fixture_t f;
+        two_lines(&f);
+        CU_ASSERT_EQUAL(talk(&f, 2000, 1, 1), 100);
+        if (slow) {
+            f.send_ctls[1].ctl_srtt = 1500000;
+        } else {
+            f.send_ctls[1].ctl_recent_send_count[0] = 30;
+            f.send_ctls[1].ctl_recent_lost_count[0] = 10;
+        }
+        CU_ASSERT_EQUAL(talk(&f, 2000, 1, 1), 100);
+        CU_ASSERT(talk(&f, 1000, 1, 0) >= 49);
+        CU_ASSERT(others_on(&f, 1000, 1, 0) > 0);
+        f.send_ctls[1].ctl_srtt = 40000;
+        f.send_ctls[1].ctl_recent_lost_count[0] = 0;
+        CU_ASSERT_EQUAL(talk(&f, 5000, 1, 0), 250);
+        wlb_test_clock_advance(10000000);
+        CU_ASSERT_EQUAL(talk(&f, 1000, 1, 0), 50);
+        wlb_test_clock_advance(400000000);
+        CU_ASSERT_EQUAL(talk(&f, 1000, 1, 1), 50);
+        wlb_test_teardown(&f);
+    }
+}
+
+/* Loss that stock moved a call for (2%), a bad second, or a bad line with no
+ * better one: it stays. */
+static void
+stays_through_a_bad_moment(void)
+{
+    wlb_test_fixture_t f;
+    two_lines(&f);
+    (void)talk(&f, 1000, 1, 1);
+    f.send_ctls[1].ctl_recent_send_count[0] = 100;
+    f.send_ctls[1].ctl_recent_lost_count[0] = 8;
+    CU_ASSERT_EQUAL(talk(&f, 10000, 1, 1), 500);
+    f.send_ctls[1].ctl_recent_lost_count[0] = 40;
+    CU_ASSERT_EQUAL(talk(&f, 1500, 1, 1), 75);
+    f.send_ctls[1].ctl_recent_lost_count[0] = 0;
+    CU_ASSERT_EQUAL(talk(&f, 1500, 1, 1), 75);
+    f.send_ctls[1].ctl_recent_lost_count[0] = 40;
+    f.send_ctls[0].ctl_recent_send_count[0] = 100;
+    f.send_ctls[0].ctl_recent_lost_count[0] = 30;
+    CU_ASSERT_EQUAL(talk(&f, 5000, 1, 1), 250);
+    wlb_test_teardown(&f);
 }
 
 /* While it runs, nothing else is on its line: not flows that ran there, not
@@ -257,6 +311,8 @@ main(void)
     CU_add_test(s, "it stays on its line", stays_on_its_line);
     CU_add_test(s, "no such line: the least delay", falls_back_to_least_delay);
     CU_add_test(s, "it moves once when its line dies", moves_once_when_its_line_dies);
+    CU_add_test(s, "it leaves a line too bad for a call", leaves_a_line_too_bad);
+    CU_add_test(s, "it stays through a bad moment", stays_through_a_bad_moment);
     CU_add_test(s, "other traffic keeps off its line", others_keep_off);
     CU_add_test(s, "data uses the line after the call", data_returns_after);
     CU_add_test(s, "a download returns after the call", heavy_flow_returns);

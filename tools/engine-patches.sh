@@ -1155,7 +1155,8 @@ patch(WLB,
 # waits in the same queues, and moves when that line loses 2% of its packets.
 # Now a call (SIP signalling on UDP 5060/5061, and RTP-shaped audio on any
 # port) has one line, the phone's own cellular unless [Lines] call-line says
-# otherwise. It stays there until that line dies, then moves once and stays.
+# otherwise. It stays there until that line dies (or, for 2 s, loses 15% or
+# takes 800 ms: too bad for any call), then moves once and stays.
 # Its packets go out ahead of queued data, and while audio runs all other
 # traffic uses the other lines, if there are any; afterwards it goes back.
 # The server does the same with what it sends to the phone, on the line the
@@ -1170,6 +1171,9 @@ patch(WLB,
       "    uint32_t    audio_n;    /* audio packets in a row, up to the count that makes a call */\n"
       "    uint64_t    audio_us;   /* the last one */\n"
       "    uint64_t    heard_us;   /* server: the last one from the phone on home */\n"
+      "    uint64_t    bad_us;     /* phone: home has been too bad for a call since */\n"
+      "    uint64_t    left;       /* phone: the line a call left for that, and when */\n"
+      "    uint64_t    left_us;\n"
       "    uint64_t    kept_free;  /* the line the last sweep found reserved */\n"
       "} wlb_bt_call_t;\n"
       "\n"
@@ -1276,19 +1280,28 @@ patch(f"{XQ}/transport/xqc_frame.c",
       "        conn->app_proto_cbs.dgram_cbs.datagram_read_notify(\n",
       "a call's line: where the phone's audio came in")
 # A call's packet doesn't wait for the data queued before it: it is not held
-# up by a full backlog, and goes in the list xquic sends first (its acks and
+# up by a full backlog or a full send buffer (an upload on the TCP lane keeps
+# it full), and goes in the list xquic sends first (its acks and
 # path control), which congestion control doesn't hold back. About 100 kbit/s.
 patch(f"{XQ}/transport/xqc_datagram.c",
       "        conn->conn_flag |= XQC_CONN_FLAG_DGRAM_WAIT_FOR_1RTT;\n"
       "        return -XQC_EAGAIN;\n"
       "    }\n"
       "\n"
-      "    if (xqc_datagram_backlog_full(conn)) {\n",
+      "    if (xqc_datagram_backlog_full(conn)) {\n"
+      "        return -XQC_EAGAIN;\n"
+      "    }\n"
+      "\n"
+      "    if (!xqc_send_queue_can_write(conn->conn_send_queue)) {\n",
       "        conn->conn_flag |= XQC_CONN_FLAG_DGRAM_WAIT_FOR_1RTT;\n"
       "        return -XQC_EAGAIN;\n"
       "    }\n"
       "\n"
-      "    if (!conn->bt_call_send && xqc_datagram_backlog_full(conn)) { /* Bondtun 15 */\n",
+      "    if (!conn->bt_call_send && xqc_datagram_backlog_full(conn)) { /* Bondtun 15 */\n"
+      "        return -XQC_EAGAIN;\n"
+      "    }\n"
+      "\n"
+      "    if (!conn->bt_call_send && !xqc_send_queue_can_write(conn->conn_send_queue)) {\n",
       "a call's line: not held up by a full backlog")
 patch(f"{XQ}/transport/xqc_packet_out.c",
       "    packet_out->po_flag |= XQC_POF_DGRAM_UNSENT;\n"
