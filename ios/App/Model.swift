@@ -518,6 +518,7 @@ struct AppConfig: Codable, Equatable {
         t.fairQueueBytes = int(K.fairQueueKB).map { EngineTuning.times($0, 1024) }
         t.holdLimitMB = int(K.holdLimit)
         t.deadAfterSec = int(K.deadAfter)
+        t.callLine = ["auto": 0, "cellular": 1, "wifi": 2, "borrowed": 3][string(K.callLine)] ?? 1
         t.memoryGuardMB = int(K.memoryGuard)
         t.uploadLimitBps = int(K.uploadLimit).flatMap { $0 > 0 ? EngineTuning.rate($0, times: 1_000_000) : nil }
         t.followPercent = int(K.followPercent).flatMap { $0 > 0 ? $0 : nil }

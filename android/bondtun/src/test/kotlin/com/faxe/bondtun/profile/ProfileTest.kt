@@ -340,6 +340,15 @@ class ProfileTest {
     }
 
     @Test
+    fun callsRunOnOwnCellularUnlessSet() {
+        assertEquals(1, engine("").callLine)
+        assertEquals(0, engine("[Lines]\ncall-line = auto").callLine)
+        assertEquals(1, engine("[Lines]\ncall-line = cellular").callLine)
+        assertEquals(2, engine("[Lines]\ncall-line = wifi").callLine)
+        assertEquals(3, engine("[Lines]\ncall-line = borrowed").callLine)
+    }
+
+    @Test
     fun deadAfterIs20UnlessSet() {
         fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
         assertEquals("20", ProfileKeys.byId.getValue(K.deadAfter).defaultValue) // not the engine's own 120 s
@@ -549,7 +558,7 @@ class ProfileTest {
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.cellular", "lines.call-line", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",

@@ -204,6 +204,7 @@ enum K {
 
     static let wifi = "lines.wifi"
     static let cellular = "lines.cellular"
+    static let callLine = "lines.call-line"
     static let borrow = "lines.borrow"
     static let borrowedLines = "lines.borrowed-lines"
     static let borrowedLagLimit = "lines.borrowed-lag-limit-ms"
@@ -485,6 +486,8 @@ enum ProfileKeys {
                    note: "Use this phone's Wi-Fi as a line. backup: with scheduler failover or backup-fec, it waits until the others fail."),
         ProfileKey(section: "Lines", name: "cellular", kind: .choice(["on", "off", "backup"]), defaultValue: "on",
                    note: "Use this phone's cellular as a line. backup: as for wifi."),
+        ProfileKey(section: "Lines", name: "call-line", kind: .choice(["cellular", "wifi", "borrowed", "auto"]), defaultValue: "cellular",
+                   note: "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",
                    note: "Use lines your other devices share (same team key, same Wi-Fi)."),
         ProfileKey(section: "Lines", name: "borrowed-lines", kind: .choice(["on", "backup"]), defaultValue: "on",

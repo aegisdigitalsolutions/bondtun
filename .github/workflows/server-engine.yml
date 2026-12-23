@@ -75,20 +75,23 @@ jobs:
           "$RUNNER_TEMP/cc_conn_test"
 
       # A line that comes back (engine-patches.sh 14): running calls and
-      # downloads stay on their line, a dead line's still move; and the
+      # downloads stay on their line, a dead line's still move. A call's home
+      # line (15): the call keeps it, data stays off it while it runs. And the
       # engine's own scheduler tests on this build.
-      - name: Running traffic stays put when a line returns
+      - name: Calls keep their line; running traffic stays put when a line returns
         run: |
           sudo apt-get install -y -qq libcunit1-dev >/dev/null
           X="$ENG/third_party/xquic"
           B=$(sudo find "$X/third_party/boringssl/build" -name libssl.a | head -1)
           C=$(sudo find "$X/third_party/boringssl/build" -name libcrypto.a | head -1)
           build() {
-            sudo cc -std=gnu11 -O1 -I "$X" -I "$X/include" -I "$X/build/include" -I "$X/tests/unittest" \
+            sudo cc -std=gnu11 -O1 -I "$X" -I "$X/include" -I "$X/build/include" -I "$X/tests/unittest" -I tools/engine \
               -o "$@" "$X/build/libxquic-static.a" "$B" "$C" -lcunit -lm -lpthread -ldl -lstdc++
           }
           build "$RUNNER_TEMP/line_return_test" tools/engine/line_return_test.c
           "$RUNNER_TEMP/line_return_test"
+          build "$RUNNER_TEMP/call_line_test" tools/engine/call_line_test.c
+          "$RUNNER_TEMP/call_line_test"
           build "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test_main.c" "$X/tests/unittest/xqc_wlb_test.c"
           "$RUNNER_TEMP/wlb_test"
 
