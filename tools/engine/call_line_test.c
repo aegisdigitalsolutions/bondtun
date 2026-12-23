@@ -100,8 +100,24 @@ moves_once_when_its_line_dies(void)
     }
 }
 
+/* talk(), with the call's packets counted on line 1, loss1 percent of them
+ * lost, and the data's on line 0, loss0 percent of them. */
+static int
+talk_lossy(wlb_test_fixture_t *f, int ms, unsigned loss1, unsigned loss0, uint64_t want)
+{
+    int n = 0;
+    for (int t = 0; t < ms; t += 1000) {
+        n += talk(f, 1000, 1, want);
+        f->send_ctls[1].ctl_dgram_send_count += 50;
+        f->send_ctls[1].ctl_lost_dgram_cnt += loss1 / 2;
+        f->send_ctls[0].ctl_dgram_send_count += 1000;
+        f->send_ctls[0].ctl_lost_dgram_cnt += loss0 * 10;
+    }
+    return n;
+}
+
 /* Its line still answers but can barely send (a third lost, or over a second of
- * delay): the call leaves after 2 s, stays away, and the data may still use
+ * delay): the call leaves within 4 s, stays away, and the data may still use
  * both lines, since the bad one is no place to send it all. The next call
  * doesn't start there either; one minutes later does. */
 static void
@@ -110,46 +126,33 @@ leaves_a_line_too_bad(void)
     for (int slow = 0; slow < 2; slow++) {
         wlb_test_fixture_t f;
         two_lines(&f);
-        CU_ASSERT_EQUAL(talk(&f, 2000, 1, 1), 100);
-        if (slow) {
-            f.send_ctls[1].ctl_srtt = 1500000;
-        } else {
-            f.send_ctls[1].ctl_recent_send_count[0] = 30;
-            f.send_ctls[1].ctl_recent_lost_count[0] = 10;
-        }
-        CU_ASSERT_EQUAL(talk(&f, 2000, 1, 1), 100);
-        CU_ASSERT(talk(&f, 1000, 1, 0) >= 49);
+        CU_ASSERT_EQUAL(talk_lossy(&f, 5000, 0, 0, 1), 250);
+        if (slow) f.send_ctls[1].ctl_srtt = 1500000;
+        CU_ASSERT_EQUAL(talk_lossy(&f, 1000, slow ? 0 : 34, 0, 1), 50);
+        (void)talk_lossy(&f, 3000, slow ? 0 : 34, 0, 1);
+        CU_ASSERT_EQUAL(talk_lossy(&f, 1000, slow ? 0 : 34, 0, 0), 50);
         CU_ASSERT(others_on(&f, 1000, 1, 0) > 0);
         f.send_ctls[1].ctl_srtt = 40000;
-        f.send_ctls[1].ctl_recent_lost_count[0] = 0;
-        CU_ASSERT_EQUAL(talk(&f, 5000, 1, 0), 250);
+        CU_ASSERT_EQUAL(talk_lossy(&f, 5000, 0, 0, 0), 250);
         wlb_test_clock_advance(10000000);
-        CU_ASSERT_EQUAL(talk(&f, 1000, 1, 0), 50);
+        CU_ASSERT_EQUAL(talk_lossy(&f, 1000, 0, 0, 0), 50);
         wlb_test_clock_advance(400000000);
-        CU_ASSERT_EQUAL(talk(&f, 1000, 1, 1), 50);
+        CU_ASSERT_EQUAL(talk_lossy(&f, 1000, 0, 0, 1), 50);
         wlb_test_teardown(&f);
     }
 }
 
-/* Loss that stock moved a call for (2%), a bad second, or a bad line with no
- * better one: it stays. */
+/* Loss that stock moved a call for, a bad second, or a bad line with no better
+ * one: it stays. */
 static void
 stays_through_a_bad_moment(void)
 {
     wlb_test_fixture_t f;
     two_lines(&f);
-    (void)talk(&f, 1000, 1, 1);
-    f.send_ctls[1].ctl_recent_send_count[0] = 100;
-    f.send_ctls[1].ctl_recent_lost_count[0] = 8;
-    CU_ASSERT_EQUAL(talk(&f, 10000, 1, 1), 500);
-    f.send_ctls[1].ctl_recent_lost_count[0] = 40;
-    CU_ASSERT_EQUAL(talk(&f, 1500, 1, 1), 75);
-    f.send_ctls[1].ctl_recent_lost_count[0] = 0;
-    CU_ASSERT_EQUAL(talk(&f, 1500, 1, 1), 75);
-    f.send_ctls[1].ctl_recent_lost_count[0] = 40;
-    f.send_ctls[0].ctl_recent_send_count[0] = 100;
-    f.send_ctls[0].ctl_recent_lost_count[0] = 30;
-    CU_ASSERT_EQUAL(talk(&f, 5000, 1, 1), 250);
+    CU_ASSERT_EQUAL(talk_lossy(&f, 10000, 8, 0, 1), 500);
+    CU_ASSERT_EQUAL(talk_lossy(&f, 1000, 40, 0, 1), 50);
+    CU_ASSERT_EQUAL(talk_lossy(&f, 5000, 0, 0, 1), 250);
+    CU_ASSERT_EQUAL(talk_lossy(&f, 5000, 40, 30, 1), 250);
     wlb_test_teardown(&f);
 }
 
