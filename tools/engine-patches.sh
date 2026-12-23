@@ -1064,4 +1064,175 @@ patch("src/mqvpn_server.c",
       "                            char *report, size_t report_len);\n"
       "static void svr_negotiate_scheduler(mqvpn_server_t *s, svr_conn_t *conn,\n",
       "per-phone numbers: the server's declaration")
+
+# 16. Upload data stuck on a line that can barely send. In the TCP lane each
+# connection is one ordered stream over all lines, and stock fills every line
+# that has room. A cell that downloads fine and can hardly send takes seconds
+# to pass on what it was given, and everything sent after it on the good line
+# waits at the server: a second line made uploads slower than the good one
+# alone. Now a phone sends such data again on the better line, once and before
+# new data, and keeps new upload data off the slow line but for one packet at a
+# time, which shows when it recovers. It judges a line by its answers and by
+# how fast it passes on what it has. The TCP lane's uploads only: calls and
+# other packets are placed as before, and a server's sending is unchanged.
+# With reinjection set in the profile, that does the sending again instead.
+# tools/engine/stuck_upload.c, stuck_upload_test.c.
+append("third_party/xquic/src/transport/xqc_reinjection.c",
+       open(f"{TOOLS}/engine/stuck_upload.c").read(),
+       "stuck uploads: sent again on a better line")
+patch("third_party/xquic/src/transport/xqc_send_ctl.h",
+      "    xqc_usec_t                  ctl_first_rtt_sample_time;",
+      "    /* Bondtun (tools/engine-patches.sh 16): what the line passes on */\n"
+      "    xqc_usec_t                  ctl_bt_look_us;\n"
+      "    uint64_t                    ctl_bt_look_inflight;\n"
+      "    uint64_t                    ctl_bt_look_delivered;\n"
+      "    xqc_usec_t                  ctl_bt_drain_us;\n\n"
+      "    xqc_usec_t                  ctl_first_rtt_sample_time;",
+      "stuck uploads: each line keeps what it passes on")
+patch("third_party/xquic/src/transport/xqc_reinjection.h",
+      "#define XQC_MP_PKT_REINJECTED(po)",
+      "/* Bondtun (tools/engine-patches.sh 16) */\n"
+      "xqc_path_ctx_t *xqc_bt_better_path(xqc_path_ctx_t *best, xqc_path_ctx_t *path);\n"
+      "xqc_bool_t xqc_bt_keep_upload_off(xqc_connection_t *conn, xqc_path_ctx_t *path,\n"
+      "    xqc_path_ctx_t *best);\n"
+      "void xqc_bt_rescue_stuck_upload(xqc_connection_t *conn);\n\n"
+      "#define XQC_MP_PKT_REINJECTED(po)",
+      "stuck uploads: declared")
+patch("third_party/xquic/src/transport/xqc_conn.c",
+      "    /* try to reinject unacked packets if paths still have cwnd */\n",
+      "    xqc_bt_rescue_stuck_upload(conn); /* Bondtun 16: before new data */\n\n"
+      "    /* try to reinject unacked packets if paths still have cwnd */\n",
+      "stuck uploads: looked for before new data goes out")
+patch("third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c",
+      '#include "src/transport/xqc_multipath.h"\n',
+      '#include "src/transport/xqc_multipath.h"\n'
+      '#include "src/transport/xqc_reinjection.h"\n',
+      "stuck uploads: the scheduler can ask")
+patch("third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c",
+      "    xqc_bool_t reached_cwnd_check = XQC_FALSE;\n",
+      "    xqc_bool_t reached_cwnd_check = XQC_FALSE;\n"
+      "    xqc_path_ctx_t *bt_best = NULL; /* Bondtun 16: with room or without */\n",
+      "stuck uploads: the best line for this packet")
+patch("third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c",
+      "        if (!xqc_scheduler_check_path_can_send(path, packet_out, check_cwnd)) {\n"
+      "            continue;\n"
+      "        }\n\n"
+      "        if (cc_blocked) {\n",
+      "        bt_best = xqc_bt_better_path(bt_best, path);\n"
+      "        if (!xqc_scheduler_check_path_can_send(path, packet_out, check_cwnd)) {\n"
+      "            continue;\n"
+      "        }\n\n"
+      "        if (cc_blocked) {\n",
+      "stuck uploads: among the lines it may use")
+patch("third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c",
+      "            best_srtt = srtt;\n"
+      "            best_path = path;\n"
+      "        }\n"
+      "    }\n"
+      "    return best_path;\n",
+      "            best_srtt = srtt;\n"
+      "            best_path = path;\n"
+      "        }\n"
+      "    }\n\n"
+      "    /* Bondtun 16: upload data takes the good line, or waits for it, rather\n"
+      "     * than go on a slow one */\n"
+      "    if (best_path && !reinject && check_cwnd\n"
+      "        && (packet_out->po_frame_types & XQC_FRAME_BIT_STREAM)\n"
+      "        && xqc_bt_keep_upload_off(conn, best_path, bt_best))\n"
+      "    {\n"
+      "        if (xqc_scheduler_check_path_can_send(bt_best, packet_out, check_cwnd)) {\n"
+      "            return bt_best;\n"
+      "        }\n"
+      "        if (cc_blocked) {\n"
+      "            *cc_blocked = XQC_TRUE;\n"
+      "        }\n"
+      "        return NULL;\n"
+      "    }\n"
+      "    return best_path;\n",
+      "stuck uploads: new data keeps off a slow line")
+
+# 14. A line that comes back. Stock, once any line has been lost, a line that
+# returns (or a new one) wipes every flow's place, and for a second each
+# running flow is placed again, on the returned line whenever it can send:
+# calls and downloads that were fine where they were all jump to it, and stay
+# there even if it is the slowest line. Now a flow keeps its line. New flows
+# start on the returned line, and so does heavy traffic (32 KB/s or more) that
+# had lost its own line: without that, a download knocked off a fast line would
+# sit on the slow one until it ends. A call that had to move stays where it
+# is, so it moves once, not twice. A flow whose line died still moves at once.
+# This covers what the scheduler places by flow (UDP, and TCP outside the TCP
+# lane), on the phone and the server; tools/engine/line_return_test.c.
+WLB = "third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c"
+patch(WLB,
+      "    uint64_t    last_ts;    /* last-used timestamp (usec) */\n"
+      "} wlb_flow_entry_t;\n",
+      "    uint64_t    last_ts;    /* last-used timestamp (usec) */\n"
+      "    /* Bondtun (tools/engine-patches.sh 14) */\n"
+      "    uint64_t    bytes;      /* sent on its path since the last sweep */\n"
+      "    xqc_bool_t  displaced;  /* its path was lost; it runs on another */\n"
+      "} wlb_flow_entry_t;\n"
+      "/* Per sweep (a second): a voice call sends about 13 KB. */\n"
+      "#define WLB_BT_HEAVY_BYTES 32000\n",
+      "a returned line: a flow knows its line was lost")
+patch(WLB,
+      "    slot->hash    = hash;\n",
+      "    if (slot->hash != hash) {\n"
+      "        slot->bytes = 0;\n"
+      "        slot->displaced = XQC_FALSE;\n"
+      "    }\n"
+      "    slot->hash    = hash;\n",
+      "a returned line: a new flow starts clean")
+patch(WLB,
+      "        if (has_new_path) {\n"
+      "            /* Re-pin active flows after path recovery so throughput can climb\n"
+      "             * back to the restored path capacity without waiting for idle/loss. */\n"
+      "            e->hash = WLB_FLOW_TOMBSTONE;\n"
+      "            continue;\n"
+      "        }\n",
+      "        /* Bondtun 14: only heavy flows that had lost their path are placed\n"
+      "         * again; every other running flow stays where it is. */\n"
+      "        uint64_t bytes = e->bytes;\n"
+      "        e->bytes = 0;\n"
+      "        if (has_new_path && e->displaced) {\n"
+      "            e->displaced = XQC_FALSE;\n"
+      "            if (bytes >= WLB_BT_HEAVY_BYTES) {\n"
+      "                e->hash = WLB_FLOW_TOMBSTONE;\n"
+      "                continue;\n"
+      "            }\n"
+      "        }\n",
+      "a returned line: running flows keep their line")
+patch(WLB,
+      "            /* Path gone or no longer schedulable (wlb_path_schedulable)\n"
+      "             * \u2192 evict immediately */\n"
+      "            e->hash = WLB_FLOW_TOMBSTONE;\n",
+      "            /* Path gone or no longer schedulable (wlb_path_schedulable):\n"
+      "             * the flow's next packet places it on another (Bondtun 14) */\n"
+      "            e->displaced = XQC_TRUE;\n",
+      "a returned line: the sweep marks flows whose line was lost")
+patch(WLB,
+      "                        packet_out->po_flow_hash, entry->path_id);\n"
+      "                entry->hash = WLB_FLOW_TOMBSTONE;\n",
+      "                        packet_out->po_flow_hash, entry->path_id);\n"
+      "                entry->displaced = XQC_TRUE; /* placed again below (Bondtun 14) */\n",
+      "a returned line: so does the flow's next packet")
+patch(WLB,
+      "    if (pin_flow && !in_recovery_grace) {\n"
+      "        wlb_flow_entry_t *entry",
+      "    if (pin_flow) { /* Bondtun 14: also right after a path returned */\n"
+      "        wlb_flow_entry_t *entry",
+      "a returned line: only flows without a line start on it")
+patch(WLB,
+      "                entry->last_ts = now_us;\n",
+      "                entry->last_ts = now_us;\n"
+      "                entry->bytes += packet_out->po_used_size;\n",
+      "a returned line: count what a flow sends")
+patch(WLB,
+      "             * wipe that would otherwise rescue them). */\n",
+      "             * wipe that would otherwise rescue them).\n"
+      "             * Bondtun 14: once a path has been lost, pin after all, so a\n"
+      "             * flow that moved here stays when the lost path returns. */\n"
+      "            if (pin_flow && s->ever_lost_path) {\n"
+      "                wlb_flow_insert(s, packet_out->po_flow_hash, path->path_id, now_us);\n"
+      "            }\n",
+      "a returned line: a flow that moved to the last line is kept there")
 PY
