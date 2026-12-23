@@ -106,6 +106,20 @@ def test_report_reads_log():
     assert "LOSS s26/3 10.0%" in s and "RECONNECT" in s and "1 of 1 minutes" in s, s
 
 
+def test_line_changes_are_not_trouble_and_idle_lines_hidden():
+    busy = {"user": "phone-10.8.0.43", "path": 0, "state": "active", "srtt": 900, "min_rtt": 40,
+            "down": 20.0, "up": 1.0, "sent": 1000, "lost": 200}
+    held = {"user": "phone-10.8.0.25", "path": 7, "state": "closed", "srtt": 127, "min_rtt": 30,
+            "down": 0.0, "up": 0.0, "sent": 0, "lost": 0}
+    mins = w.minutes([rec(600, [held], events=["phone-10.8.0.44: line 2 added"]),
+                      rec(660, [busy, held])])
+    v = w.verdict(mins)
+    assert v.startswith("1 of 2 minutes had trouble") and "LINE-CHANGE" not in v.split("(")[0], v
+    assert "phone-10.8.0.43" in v and "lines coming or going" in v, v
+    shown = w.fmt_minute(mins[1], "")
+    assert "phone-10.8.0.43/0" in shown and "phone-10.8.0.25/7" not in shown and "1 idle lines" in shown, shown
+
+
 def test_control_endpoint_and_get_status():
     conf = os.path.join(TMP, "server.conf")
     srv = socket.socket()
