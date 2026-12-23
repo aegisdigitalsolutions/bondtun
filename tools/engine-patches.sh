@@ -1159,7 +1159,8 @@ patch(WLB,
 # all the server sends stay off it. While no other line works it carries
 # everything, both ways. Both ends see the flag (the path's STANDBY status);
 # a server without this section uses the line for downloads too.
-# tools/engine/bluetooth_line_test.c.
+# tools/engine/bluetooth_line_test.c, and bluetooth_keepalive_test.c on a real
+# connection.
 patch("src/mqvpn_client.c",
       "    if (!mqvpn_sched_secondary_standby(c->config.scheduler)) return 0;\n",
       "    /* Bondtun (tools/engine-patches.sh 15): wlb's extra line for uploads */\n"
@@ -1236,7 +1237,9 @@ patch("third_party/xquic/src/transport/xqc_multipath.c",
       "        && conn->conn_settings.standby_path_probe_timeout == 0\n"
       "        && xqc_path_has_working_primary(path);\n",
       "        && conn->conn_settings.standby_path_probe_timeout == 0\n"
-      "        && conn->scheduler_callback != &xqc_wlb_scheduler_cb /* Bondtun 15 */\n"
+      "        /* Bondtun 15: by function, as a connection has its own copy of the callbacks */\n"
+      "        && conn->scheduler_callback->xqc_scheduler_get_path\n"
+      "           != xqc_wlb_scheduler_cb.xqc_scheduler_get_path\n"
       "        && xqc_path_has_working_primary(path);\n",
       "Bluetooth line: kept alive like the others")
 patch("third_party/xquic/src/transport/xqc_multipath.c",

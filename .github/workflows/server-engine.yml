@@ -92,6 +92,14 @@ jobs:
           # the Bluetooth line (engine-patches.sh 15): uploads only, no calls
           build "$RUNNER_TEMP/bluetooth_line_test" tools/engine/bluetooth_line_test.c
           "$RUNNER_TEMP/bluetooth_line_test"
+          # and kept alive, on a real connection (45 s)
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout "$RUNNER_TEMP/ka.key" -out "$RUNNER_TEMP/ka.crt" 2>/dev/null
+          mapfile -t L < <(sudo find "$ENG/build" -name libmqvpn.a -o -name liblwip_core.a)
+          sudo cc -std=gnu11 -O1 -I "$ENG/include" -I "$ENG/src" -o "$RUNNER_TEMP/bluetooth_keepalive_test" \
+            tools/engine/bluetooth_keepalive_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
+            "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
+          "$RUNNER_TEMP/bluetooth_keepalive_test" "$RUNNER_TEMP/ka.crt" "$RUNNER_TEMP/ka.key"
           build "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test_main.c" "$X/tests/unittest/xqc_wlb_test.c"
           "$RUNNER_TEMP/wlb_test"
 
