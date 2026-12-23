@@ -896,15 +896,20 @@ patch(SESSION,
       "                borrowed?.close() // Bondtun: and the borrowed lines'\n",
       "Session: closes the borrowed lines")
 
-# 10. [Lines] bluetooth = backup: Bluetooth internet, only while every other
-# line is dead. Stock, it is either ignored (the app's choice until now) or
-# bonded like any line. The network watcher now announces it, and
-# BluetoothBackup.kt holds it back until StandbyLine.kt says it is needed.
-STANDBY = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/standby"
-os.makedirs(STANDBY, exist_ok=True)
-for f in ("StandbyLine.kt", "BluetoothBackup.kt"):
-    shutil.copy(f"{TOOLS}/android/{f}", f"{STANDBY}/{f}")
-patch("android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/internal/PathManager.kt",
+# 10. [Lines] bluetooth: Bluetooth internet as an extra line. The network
+# watcher announces it (bluetoothPathEnabled), and it joins with
+# MQVPN_PATH_FLAG_BACKUP under every scheduler: under wlb that makes it a line
+# for uploads (engine-patches.sh 15). LineRenewal.kt opens lines again that the
+# engine gave up on meanwhile.
+BLUETOOTH = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/bluetooth"
+os.makedirs(BLUETOOTH, exist_ok=True)
+shutil.copy(f"{TOOLS}/android/LineRenewal.kt", f"{BLUETOOTH}/LineRenewal.kt")
+PATHS = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/internal/PathManager.kt"
+patch(PATHS,
+      "    config.scheduler == MqvpnConfig.Scheduler.FAILOVER && when (path.type) {\n",
+      "    (config.scheduler == MqvpnConfig.Scheduler.FAILOVER || path.type == PathType.BLUETOOTH) && when (path.type) {\n",
+      "PathManager: Bluetooth is flagged under every scheduler")
+patch(PATHS,
       "    private val pathFds = mutableMapOf<Long, Int>()           // pathHandle → fd\n",
       "    private val pathFds = mutableMapOf<Long, Int>()           // pathHandle → fd\n\n"
       "    /** Bondtun: the line on this network, if it has one. Engine thread. */\n"
@@ -912,10 +917,10 @@ patch("android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/internal/PathManager.
       "PathManager: which line a network has")
 patch(SESSION,
       "            m.start { event -> scope.launch(Dispatchers.IO) { pm.handleEvent(event) } }\n",
-      "            // Bondtun: Bluetooth waits until every other line is dead\n"
-      "            val bluetooth = if (!config.bluetoothPathEnabled) null else\n"
-      "                com.mqvpn.sdk.core.standby.BluetoothBackup(executor, t, m, pm, log = service::onLog)\n"
-      "            m.start { event -> scope.launch(Dispatchers.IO) { bluetooth?.handleEvent(event) ?: pm.handleEvent(event) } }\n"
-      "            bluetooth?.start(scope)\n",
-      "Session: Bluetooth only as a backup")
+      "            m.start { event -> scope.launch(Dispatchers.IO) { pm.handleEvent(event) } }\n"
+      "            // Bondtun: lines given up on while Bluetooth keeps the tunnel up\n"
+      "            if (config.bluetoothPathEnabled) {\n"
+      "                com.mqvpn.sdk.core.bluetooth.BluetoothCompanion(executor, t, m, pm, log = service::onLog).start(scope)\n"
+      "            }\n",
+      "Session: opens given-up lines again next to Bluetooth")
 PY

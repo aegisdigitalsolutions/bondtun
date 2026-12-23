@@ -37,12 +37,15 @@ data class LaneLive(
     val rxBytes: Long,
     val txBytes: Long,
 ) {
+    val isBluetooth: Boolean get() = name == "Bluetooth"
+    /** Bluetooth is a line in use too; its status only says that it is the extra one. */
+    val inUse: Boolean get() = status == 1 || (status == 3 && isBluetooth)
     val statusText: String
         get() = when (status) {
             0 -> "Starting"
             1 -> "Active"
             2 -> "Weak"
-            3 -> "Standby"
+            3 -> if (isBluetooth) "Extra" else "Standby"
             else -> "Closed"
         }
 }

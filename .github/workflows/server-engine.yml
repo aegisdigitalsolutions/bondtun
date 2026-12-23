@@ -89,6 +89,9 @@ jobs:
           }
           build "$RUNNER_TEMP/line_return_test" tools/engine/line_return_test.c
           "$RUNNER_TEMP/line_return_test"
+          # the Bluetooth line (engine-patches.sh 15): uploads only, no calls
+          build "$RUNNER_TEMP/bluetooth_line_test" tools/engine/bluetooth_line_test.c
+          "$RUNNER_TEMP/bluetooth_line_test"
           build "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test_main.c" "$X/tests/unittest/xqc_wlb_test.c"
           "$RUNNER_TEMP/wlb_test"
 

@@ -48,7 +48,7 @@ struct LineRow: View {
     }
 
     var body: some View {
-        let st = PathStatus.label(line.status)
+        let st = line.isBluetooth && line.status == 3 ? ("Extra", Color.btAccent) : PathStatus.label(line.status)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: icon).foregroundColor(.btAccent).frame(width: 22)

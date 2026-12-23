@@ -111,7 +111,7 @@ final class SnapshotCache {
             gapFilled: reorder?.gapFilled ?? 0, gapTimeout: reorder?.gapTimeout ?? 0,
             ackDemote: reorder?.ackDemote ?? 0,
             residenceBuckets: reorder?.residenceBuckets ?? [])
-        var extras = relays?.extras(paths: engine.paths(), kinds: kinds, standby: binder.standbyInterface) ?? BondtunExtras()
+        var extras = relays?.extras(paths: engine.paths(), kinds: kinds, bluetooth: binder.bluetoothInterface) ?? BondtunExtras()
         extras.directRoutes = directRoutes
         extras.blockedPackets = blockedPackets?() ?? 0
         extras.resolveNote = resolveNote

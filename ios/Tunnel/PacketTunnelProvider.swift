@@ -166,7 +166,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             // self.engine & co. until the publish in (3).
             let engine = MqvpnEngine()
             let binder = PathBinder(engine: engine, policy: policy, usesBackupPaths: split.usesBackupPaths,
-                                    bluetoothBackup: bt.bluetoothBackup)
+                                    bluetooth: bt.bluetooth)
             let metrics = GateMetrics(engine: engine, binder: binder)
             let snapshot = SnapshotCache(engine: engine, binder: binder)
             let relays = RelayManager(engine: engine, config: bt, borrowedAsBackup: split.usesBackupPaths)
