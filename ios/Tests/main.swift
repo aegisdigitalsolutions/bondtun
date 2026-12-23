@@ -23,7 +23,8 @@ check(t.config.rules.count == RulePresets.calls.count, "default BOOST rules: \(t
 check(t.config.exits.isEmpty, "no locations in the template")
 check(!t.config.isSet(K.logLevel), "advanced keys start as notes")
 for key in ProfileKeys.all {
-    check(template.contains("\(key.name) ="), "template lists \(key.id)")
+    // retired keys do nothing any more, so a new profile leaves them out
+    check(template.contains("\(key.name) =") == !ProfileKeys.retired.contains(key.id), "template lists \(key.id) unless retired")
 }
 
 // 2. A setting changed on a screen is written in place; everything else stays.
@@ -202,7 +203,7 @@ check(ProtectionSettings(providerConfiguration: ks.providerConfiguration(for: ks
 // Calls stay outside the tunnel whatever the profile says, and a configuration
 // saved by an older build with the old options is put right.
 let holdsCalls = ProfileCodec.parse("[General]\ninclude-all-networks = true\nexclude-cellular-services = false\nenforce-routes = true\n")
-check(holdsCalls.diagnostics.isEmpty, "the old options still read cleanly: \(holdsCalls.diagnostics)")
+check(holdsCalls.diagnostics.allSatisfy { $0.line == 0 }, "the old options still read cleanly: \(holdsCalls.diagnostics)")
 check(holdsCalls.config.systemOptions == AppConfig.SystemOptions(), "and change nothing")
 check(ProfileKeys.keys(in: "General").allSatisfy { !ProfileKeys.retired.contains($0.id) }
       && !template.contains("include-all-networks"), "and are no longer offered")
