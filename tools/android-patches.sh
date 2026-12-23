@@ -714,4 +714,185 @@ patch(MONITOR,
       "        /** Bondtun [Lines] both-sims: also bond restricted cellular networks (read at start). */\n"
       "        @JvmStatic @Volatile var restrictedCellular: Boolean = false\n",
       "NetworkMonitor: the both-sims switch")
+
+# 9. [Lines] borrow-cellular: the S26 bonds an iPhone's cellular, lent over the
+# local network the two share (its own hotspot, say), as the iPhones have
+# always done with the S26's lines (relay/bt_relay.h, ios RelayManager.swift).
+# The relay transport is the iPhone's own C code; the reactor learns to poll a
+# borrowed line next to the phone's own (tools/android/relay_reactor.c), and
+# BorrowedLines.kt finds the lenders and adds and drops their lines. Off (the
+# default), none of it runs.
+import shutil
+RELAY = f"{TOOLS}/../relay"
+for f in ("bt_relay.c", "bt_relay.h"):
+    shutil.copy(f"{RELAY}/{f}", f"{E}/src/platform/android/{f}")
+patch("CMakeLists.txt",
+      "                   src/platform/android/reactor.c)\n",
+      "                   src/platform/android/reactor.c src/platform/android/bt_relay.c)\n",
+      "the engine's own reactor test builds with it")
+patch(REACTOR_H,
+      "#include \"libmqvpn.h\"\n",
+      "#include \"bt_relay.h\"\n#include \"libmqvpn.h\"\n",
+      "reactor.h: the relay transport")
+patch(REACTOR_H,
+      "int mqvpn_android_reactor_set_tun(mqvpn_android_reactor_t *r, int fd);\n",
+      "int mqvpn_android_reactor_set_tun(mqvpn_android_reactor_t *r, int fd);\n\n"
+      "/* Bondtun (tools/android-patches.sh 9): a line borrowed from the device at\n"
+      " * `lender`, which forwards to `server` (the address the client was given)\n"
+      " * out of its `uplink`. fd as in add_path: non-blocking, borrowed, untouched\n"
+      " * on failure (-1). Leaves through remove_path and path_released. */\n"
+      "mqvpn_path_handle_t mqvpn_android_reactor_add_relay(\n"
+      "    mqvpn_android_reactor_t *r, mqvpn_client_t *client, int fd, const char *name,\n"
+      "    const struct sockaddr *lender, socklen_t lender_len, const struct sockaddr *server,\n"
+      "    socklen_t server_len, uint8_t uplink, const uint8_t token[8], uint32_t path_flags);\n"
+      "/* Its hello (every couple of seconds), and what the lender last answered.\n"
+      " * 0, or -1 when this is no borrowed line in use. */\n"
+      "int mqvpn_android_reactor_relay_hello(mqvpn_android_reactor_t *r, mqvpn_path_handle_t handle);\n"
+      "int mqvpn_android_reactor_relay_status(mqvpn_android_reactor_t *r, mqvpn_path_handle_t handle,\n"
+      "                                       bt_relay_status_t *out);\n",
+      "reactor.h: borrowed lines")
+patch(REACTOR,
+      "    char tag[16];\n} entry_t;\n",
+      "    char tag[16];\n"
+      "    int relay; /* Bondtun: a borrowed line; ctx is a bt_relay path */\n"
+      "    struct sockaddr_storage peer; /* the server, as the client was given it */\n"
+      "    socklen_t peer_len;\n} entry_t;\n",
+      "reactor.c: borrowed lines in the table")
+patch(REACTOR,
+      "read_rx(const entry_t *e, uint64_t *receives, uint64_t *datagrams)\n{\n",
+      "read_rx(const entry_t *e, uint64_t *receives, uint64_t *datagrams)\n{\n"
+      "    if (e->relay) { /* Bondtun: one datagram per receive */\n"
+      "        bt_relay_status_t rs;\n"
+      "        bt_relay_path_status(e->ctx, &rs);\n"
+      "        *receives = *datagrams = rs.rx_datagrams;\n"
+      "        return;\n"
+      "    }\n",
+      "reactor.c: a borrowed line's totals")
+patch(REACTOR,
+      "            (void)mqvpn_bind_posix_path_drain(e->ctx, client, e->handle,\n"
+      "                                              REACTOR_DRAIN_BUDGET);\n",
+      "            if (e->relay) /* Bondtun: borrowed */\n"
+      "                (void)bt_relay_path_drain(e->ctx, client, e->handle,\n"
+      "                                          (const struct sockaddr *)&e->peer,\n"
+      "                                          e->peer_len, REACTOR_DRAIN_BUDGET);\n"
+      "            else\n"
+      "                (void)mqvpn_bind_posix_path_drain(e->ctx, client, e->handle,\n"
+      "                                                  REACTOR_DRAIN_BUDGET);\n",
+      "reactor.c: reads a borrowed line")
+patch(REACTOR,
+      "\nint\nmqvpn_android_reactor_remove_path(",
+      open(f"{TOOLS}/android/relay_reactor.c").read() + "\nint\nmqvpn_android_reactor_remove_path(",
+      "reactor.c: adds a borrowed line")
+patch(JNI,
+      "    int tun_fd;           /* cached for fast write() in tun_output */\n",
+      "    int tun_fd;           /* cached for fast write() in tun_output */\n"
+      "    struct sockaddr_storage server; /* Bondtun: what clientSetServerAddr resolved */\n"
+      "    socklen_t server_len;\n",
+      "JNI: room for the server's address")
+patch(JNI,
+      "    int rc = mqvpn_client_set_server_addr(c, res->ai_addr, (socklen_t)res->ai_addrlen);\n",
+      "    int rc = mqvpn_client_set_server_addr(c, res->ai_addr, (socklen_t)res->ai_addrlen);\n"
+      "    /* Bondtun: a borrowed line's lender is told where to forward to. Engine\n"
+      "     * thread, like relayAddPath, which reads it. */\n"
+      "    jni_ctx_t *ctx = ctx_lookup(c, 0);\n"
+      "    if (rc == MQVPN_OK && ctx && res->ai_addrlen <= sizeof(ctx->server)) {\n"
+      "        memcpy(&ctx->server, res->ai_addr, res->ai_addrlen);\n"
+      "        ctx->server_len = (socklen_t)res->ai_addrlen;\n"
+      "    }\n",
+      "JNI: keeps the server's address")
+patch(JNI,
+      "/* clientTick(client) → int */\n",
+      "/* Bondtun: that address, for relay_jni.c. */\n"
+      "int bt_jni_server_addr(mqvpn_client_t *client, struct sockaddr_storage *out, socklen_t *len);\n"
+      "int\n"
+      "bt_jni_server_addr(mqvpn_client_t *client, struct sockaddr_storage *out, socklen_t *len)\n"
+      "{\n"
+      "    jni_ctx_t *ctx = ctx_lookup(client, 0);\n"
+      "    if (!ctx || !ctx->server_len) return 0;\n"
+      "    *out = ctx->server;\n"
+      "    *len = ctx->server_len;\n"
+      "    return 1;\n"
+      "}\n\n"
+      "/* clientTick(client) → int */\n",
+      "JNI: hands out the server's address")
+shutil.copy(f"{TOOLS}/android/relay_jni.c", f"{E}/android/sdk-native/src/main/jni/relay_jni.c")
+patch("android/sdk-native/src/main/jni/CMakeLists.txt",
+      "    ${MQVPN_ROOT}/src/platform/android/reactor.c)\n",
+      "    relay_jni.c\n"
+      "    ${MQVPN_ROOT}/src/platform/android/bt_relay.c\n"
+      "    ${MQVPN_ROOT}/src/platform/android/reactor.c)\n"
+      "target_include_directories(mqvpn_jni PRIVATE ${MQVPN_ROOT}/src/platform/android)\n",
+      "JNI: borrowed lines built in")
+patch(BRIDGE,
+      "    external fun bondtunResetCcValues()\n",
+      "    external fun bondtunResetCcValues()\n\n"
+      "    /** Borrowed lines (tools/android/relay_jni.c): a socket for one, or for the search; -1: none. Any thread. */\n"
+      "    external fun relaySocket(): Int\n\n"
+      "    /** Asks the device at [ip] (4 bytes) which lines it lends. */\n"
+      "    external fun relayProbe(fd: Int, ip: ByteArray, token: ByteArray): Int\n\n"
+      "    /** The next answer: 4 bytes of address, the lines (1 cellular, 2 Wi-Fi), the name in UTF-8; null: none waiting. */\n"
+      "    external fun relayReadOffer(fd: Int): ByteArray?\n\n"
+      "    /** Bonds the cellular of the device at [ip]: the path handle, or -1 with [fd] untouched. [name]: 1-15 bytes. */\n"
+      "    external fun relayAddPath(reactor: Long, client: Long, fd: Int, name: ByteArray, ip: ByteArray, token: ByteArray, flags: Int): Long\n\n"
+      "    /** Keeps the line open on the lender; -1: no borrowed line in use. */\n"
+      "    external fun relayHello(reactor: Long, handle: Long): Int\n\n"
+      "    /** [the lender's last answer, ms since it said it forwards, ms of refused sends]; null: no borrowed line in use. */\n"
+      "    external fun relayStatus(reactor: Long, client: Long, handle: Long): LongArray?\n",
+      "NativeBridge: borrowed lines")
+patch(TUNNEL,
+      "    /** Orderly removal; the caller closes the fd afterwards, then calls [pathReleased]. */\n",
+      "    /** Bondtun: bonds the cellular of the lender at [ip] (borrow/BorrowedLines.kt). As [addPath]. */\n"
+      "    internal fun addRelayPath(fd: Int, name: String, ip: ByteArray, token: ByteArray, backup: Boolean): Long = live(-1L) {\n"
+      "        NativeBridge.relayAddPath(\n"
+      "            reactorHandle, it, fd, name.toByteArray(), ip, token, if (backup) NativeBridge.PATH_FLAG_BACKUP else 0,\n"
+      "        )\n"
+      "    }\n\n"
+      "    internal fun relayHello(pathHandle: Long): Int =\n"
+      "        live(ERR_INVALID_STATE) { NativeBridge.relayHello(reactorHandle, pathHandle) }\n\n"
+      "    internal fun relayStatus(pathHandle: Long): LongArray? =\n"
+      "        live(null) { NativeBridge.relayStatus(reactorHandle, it, pathHandle) }\n\n"
+      "    /** Orderly removal; the caller closes the fd afterwards, then calls [pathReleased]. */\n",
+      "MqvpnTunnel: borrowed lines")
+patch(CONFIG,
+      "    val enginePriority: Int? = null,\n",
+      "    val enginePriority: Int? = null,\n"
+      "    /** Borrow the cellular of devices with this team key (borrow/BorrowedLines.kt); empty: off. */\n"
+      "    val borrowTeamKey: String = \"\",\n"
+      "    /** A borrowed line this slow (ms) next to a much faster one is benched for a while; 0: never. */\n"
+      "    val borrowedLagLimitMs: Int = 0,\n",
+      "MqvpnConfig: borrowed lines")
+import os
+BORROW = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/borrow"
+os.makedirs(BORROW, exist_ok=True)
+for f in ("BorrowPolicy.kt", "BorrowedLines.kt"):
+    shutil.copy(f"{TOOLS}/android/{f}", f"{BORROW}/{f}")
+patch(SESSION,
+      "    private var bridge: TunnelBridge? = null\n",
+      "    private var borrowed: com.mqvpn.sdk.core.borrow.BorrowedLines? = null // Bondtun: only with borrow-cellular\n"
+      "    private var bridge: TunnelBridge? = null\n",
+      "Session: borrowed lines")
+patch(SESSION,
+      "            pathManager = pm\n",
+      "            pathManager = pm\n"
+      "            // Bondtun: other devices' cellular, once this phone's own lines have the tunnel up\n"
+      "            com.mqvpn.sdk.core.borrow.BorrowPolicy.token(config.borrowTeamKey)?.let { token ->\n"
+      "                borrowed = com.mqvpn.sdk.core.borrow.BorrowedLines(\n"
+      "                    executor, t, token, config.borrowedLagLimitMs,\n"
+      "                    backup = config.scheduler == MqvpnConfig.Scheduler.FAILOVER,\n"
+      "                    protect = { fd -> service.protect(fd) },\n"
+      "                    checkReleased = pm::checkReleased,\n"
+      "                    log = service::onLog,\n"
+      "                ).also { it.start(scope) }\n"
+      "            }\n",
+      "Session: starts borrowing")
+patch(SESSION,
+      "        pathManager?.handleBadFd(handle)\n",
+      "        if (borrowed?.handleBadFd(handle) == true) return // Bondtun\n"
+      "        pathManager?.handleBadFd(handle)\n",
+      "Session: a borrowed line's closed socket")
+patch(SESSION,
+      "                pathManager?.closeAllFds() // sockets are ours; closed AFTER the destroy\n",
+      "                pathManager?.closeAllFds() // sockets are ours; closed AFTER the destroy\n"
+      "                borrowed?.close() // Bondtun: and the borrowed lines'\n",
+      "Session: closes the borrowed lines")
 PY

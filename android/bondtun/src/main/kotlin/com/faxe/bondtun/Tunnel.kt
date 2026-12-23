@@ -7,6 +7,8 @@ import android.os.SystemClock
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.profile.ProfileValues
 import com.mqvpn.sdk.core.MqvpnManager
+import com.mqvpn.sdk.core.borrow.BorrowPolicy
+import com.mqvpn.sdk.core.borrow.Borrowing
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.PathInfo
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,8 @@ data class LaneLive(
     val handle: Long,
     val name: String,
     val isCellular: Boolean,
+    /** Another device's cellular ([Lines] borrow-cellular), under that device's name. */
+    val isBorrowed: Boolean = false,
     val status: Int,
     val rttMs: Long,
     val downBps: Double,
@@ -83,6 +87,7 @@ object Tunnel {
     fun init(context: Context) {
         app = context.applicationContext
         manager = MqvpnManager(app)
+        Borrowing.lookAt(::lenderAddresses)
         scope.launch { sample() }
         scope.launch { ConfigStore.config.collect { applyIfRunning() } }
         scope.launch {
@@ -95,6 +100,17 @@ object Tunnel {
                 lending = now
             }
         }
+    }
+
+    /**
+     * [Lines] borrow-cellular: where devices that share may be. The ones your
+     * server lists as sharing, at their local addresses, and the ones using
+     * this phone's lines right now (they are on its hotspot).
+     */
+    private fun lenderAddresses(): List<String> {
+        val net = SuperNetwork.state.value
+        return net.devices.filter { it.sharing && it.online && it.id != net.me }.flatMap { d -> d.lan.map { it.ip } } +
+            ShareService.state.value.stats.devices
     }
 
     private fun lendingKey(p: ProfileValues): String =
@@ -215,11 +231,12 @@ object Tunnel {
     private val lendingOnly = setOf(K.share, K.shareWifi, K.teamKey, K.deviceName)
 
     /** The parts of the settings the tunnel uses; when they change, a reconnect applies them. */
+    // the team key is the tunnel's too while it borrows with it
     fun settingsKey(c: AppConfig, p: ProfileValues): String =
         ConfigStore.json.encodeToString(
             AppConfig.serializer(),
             AppConfig(on = true, exits = listOfNotNull(c.currentExit?.copy(name = "", flag = ""))),
-        ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts
+        ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts + "|" + p.borrowTeamKey
 
     private var applyJob: Job? = null
 
@@ -265,12 +282,14 @@ object Tunnel {
             }
             val stats = manager.stats.value
             val paths = manager.paths.value
-            val lanes = paths.map { p ->
+            // a borrowed line that left is gone, not a dead line of this phone's
+            val lanes = paths.filterNot { it.status == 4 && BorrowPolicy.isBorrowed(it.iface) }.map { p ->
                 val prev = lastPaths[p.handle]
                 LaneLive(
                     handle = p.handle,
                     name = laneName(p.iface),
-                    isCellular = p.iface.startsWith("cell"),
+                    isCellular = p.iface.startsWith("cell") || BorrowPolicy.isBorrowed(p.iface),
+                    isBorrowed = BorrowPolicy.isBorrowed(p.iface),
                     status = p.status,
                     rttMs = p.srttMs,
                     downBps = if (prev == null) 0.0 else (p.bytesRx - prev.bytesRx).coerceAtLeast(0) * 8 / dt,
@@ -302,8 +321,9 @@ object Tunnel {
         }
     }
 
-    /** "wifi-123" -> "Wi-Fi", "cellular-456" -> "Cellular". */
+    /** "wifi-123" -> "Wi-Fi", "cellular-456" -> "Cellular"; a borrowed line keeps its name ("iPhone cell"). */
     fun laneName(iface: String): String = when {
+        BorrowPolicy.isBorrowed(iface) -> iface
         iface.startsWith("wifi") -> "Wi-Fi"
         iface.startsWith("cell") -> "Cellular"
         iface.startsWith("eth") -> "Ethernet"

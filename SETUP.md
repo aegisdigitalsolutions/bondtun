@@ -100,6 +100,12 @@ S26 (Samsung settings):
 - Data saver off (or Bondtun allowed with it on).
 - The CA: Settings → Security and privacy → More security settings → Install
   from device storage → CA certificate → `bondtun-ca.crt`.
+- An iPhone's cellular as one more line for the S26: Profile → Lines →
+  borrow-cellular on. On the iPhone: join the S26's Wi-Fi hotspot, connect
+  Bondtun, Lines → Share this device's cellular (same team key). It uses the
+  iPhone's data. Home shows the line by the iPhone's name; when the iPhone
+  leaves, the S26 drops it within about 10 seconds and carries on. Two iPhones
+  need two different names (Lines → This device's name) to count as two lines.
 - Two SIMs (experimental): profile `[Lines] both-sims = true`, plus the
   "Both SIMs" paste below once. If the S26's modem can't run both SIMs' data
   at once, it won't work; a hotspot for the second SIM always does.
@@ -145,7 +151,8 @@ through the tunnel with the server key) runs `tools/exit-locations.sh` and the
 countries appear in Location. Free plans: one country at a time. From a
 terminal instead: put the files in `/root/exits` and run `exit-locations.sh`.
 
-The S26 stays one fixed setup: one switch, lends its lines.
+The S26 stays one fixed setup: one switch, lends its lines, and borrows an
+iPhone's cellular when borrow-cellular is on.
 
 ## Getting back in when the tunnel breaks
 Keep the server's plain SSH (port 22 on its public address) open and never
@@ -180,9 +187,12 @@ CI (`.github/workflows/android-apk.yml`) builds the pinned engine for arm64
 (cached), the lender with gomobile, copies `android/bondtun` into the engine's
 `android/` Gradle project as `:bondtun`, and builds the signed APK (artifact
 `bondtun-android-apk`) and runs `go test ./core/`. It runs on changes to
-`android/`, `core/`, `mobile/`, `engine.lock`, the engine and Android patches,
+`android/`, `core/`, `mobile/`, the C relay (`relay/bt_relay.*`, for borrowing),
+`engine.lock`, the engine and Android patches,
 and the workflow itself. The iOS workflow (`ios-ipa.yml`) runs on changes to
 `ios/`, the C relay (`relay/bt_relay.*`, compiled into the tunnel),
 `engine.lock`, the engine patches, and the workflow itself; the Go lender is
 Android only. Every push builds, only `main` goes to TestFlight. Nothing in CI
-runs `relay/test/harness.c` yet: run it by hand after a relay or engine change.
+runs `relay/test/harness.c` or `relay/test/reactor_test.sh` (the S26's side of
+borrowing, lender loss included) yet: run them by hand after a relay or engine
+change.
