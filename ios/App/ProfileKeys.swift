@@ -233,19 +233,19 @@ enum ProfileKeys {
         ProfileKey(section: "General", name: "kill-switch", kind: .bool, defaultValue: "false",
                    note: "Block all internet while the tunnel is reconnecting: traffic waits for the tunnel instead of going around it."),
         ProfileKey(section: "General", name: "go-direct-after", kind: .int(5...600, zero: true), defaultValue: "15",
-                   note: "When your server can't be reached for this many seconds, traffic goes direct (outside the tunnel, so your carrier sees it) until the server is back, then goes back in by itself. 0: off, traffic waits for the tunnel. Never with kill-switch, nor with include-all-networks (iOS sends everything into the tunnel then)."),
+                   note: "When your server can't be reached for this many seconds, traffic goes direct (outside the tunnel, so your carrier sees it) until the server is back, then goes back in by itself. 0: off, traffic waits for the tunnel. Never with kill-switch."),
         ProfileKey(section: "General", name: "include-all-networks", kind: .bool, defaultValue: "false",
-                   note: "Send every app through the tunnel, even apps that try to skip VPNs. Risky on iPhone: after an app update, or if the tunnel stops badly, iOS can leave the phone with no internet at all until you restart it. Can also break AirDrop and some Apple features."),
+                   note: "No longer used: calls stay outside the tunnel, always."),
         ProfileKey(section: "General", name: "exclude-local-networks", kind: .bool, defaultValue: "true",
-                   note: "With include-all-networks: your local network (printers, the S26 hotspot, line sharing) stays outside the tunnel."),
+                   note: "No longer used: calls stay outside the tunnel, always."),
         ProfileKey(section: "General", name: "exclude-apns", kind: .bool, defaultValue: "true",
-                   note: "With include-all-networks: Apple push notifications stay outside the tunnel. iOS 16.4 and later."),
+                   note: "No longer used: calls stay outside the tunnel, always."),
         ProfileKey(section: "General", name: "exclude-cellular-services", kind: .bool, defaultValue: "true",
-                   note: "With include-all-networks: VoLTE and Wi-Fi calling stay outside the tunnel. iOS 16.4 and later."),
+                   note: "No longer used: calls stay outside the tunnel, always."),
         ProfileKey(section: "General", name: "exclude-device-communication", kind: .bool, defaultValue: "true",
-                   note: "With include-all-networks: connections to devices over USB or Wi-Fi (CarPlay, Xcode) stay outside. iOS 17.4 and later."),
+                   note: "No longer used: calls stay outside the tunnel, always."),
         ProfileKey(section: "General", name: "enforce-routes", kind: .bool, defaultValue: "false",
-                   note: "Traffic for the tunnel's addresses goes into the tunnel even when the Wi-Fi claims the same addresses."),
+                   note: "No longer used: calls stay outside the tunnel, always."),
         ProfileKey(section: "General", name: "disconnect-on-sleep", kind: .bool, defaultValue: "false",
                    note: "Disconnect while the phone sleeps."),
         ProfileKey(section: "General", name: "auto-reconnect", kind: .bool, defaultValue: "true",
@@ -503,7 +503,13 @@ enum ProfileKeys {
 
     static let byID: [String: ProfileKey] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
 
+    /// Still read, so older profiles stay clean, but they do nothing: these
+    /// could tie phone calls to the tunnel (CallSafety keeps them safe).
+    static let retired: Set<String> = [K.includeAllNetworks, K.excludeLocalNetworks, K.excludeAPNs,
+                                       K.excludeCellularServices, K.excludeDeviceCommunication, K.enforceRoutes]
+
+    /// The settings a section shows and a new profile lists.
     static func keys(in section: String) -> [ProfileKey] {
-        all.filter { $0.section == section }
+        all.filter { $0.section == section && !retired.contains($0.id) }
     }
 }

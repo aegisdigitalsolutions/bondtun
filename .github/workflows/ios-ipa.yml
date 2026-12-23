@@ -42,7 +42,7 @@ jobs:
       - name: Profile tests
         run: |
           xcrun --sdk macosx swiftc -o "$RUNNER_TEMP/profiletests" \
-            ios/Tests/main.swift ios/App/ProfileKeys.swift ios/App/Profile.swift ios/App/Model.swift \
+            ios/Tests/main.swift ios/App/ProfileKeys.swift ios/App/Profile.swift ios/App/Model.swift ios/App/CallSafety.swift \
             ios/Shared/*.swift
           "$RUNNER_TEMP/profiletests"
 

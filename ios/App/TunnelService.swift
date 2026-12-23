@@ -73,6 +73,15 @@ final class TunnelService: ObservableObject {
         do {
             let all = try await NETunnelProviderManager.loadAllFromPreferences()
             manager = all.first
+            // Saved by an older build with options that can hold calls: fix the
+            // saved copy, so starting it from iOS Settings is safe too. Never
+            // while it runs (connect() rewrites it anyway).
+            if let m = manager, m.connection.status == .disconnected,
+               let p = m.protocolConfiguration, CallSafety.apply(to: p) {
+                m.protocolConfiguration = p
+                try? await m.saveToPreferences()
+                try? await m.loadFromPreferences()
+            }
             watch()
             setStatus(manager?.connection.status ?? .invalid)
             // Reopened while connected: remember what the running tunnel uses,
@@ -235,22 +244,10 @@ final class TunnelService: ObservableObject {
         let oldRef = proto.passwordReference
         let newRef = try PSKStore.add(exit.key)
         proto.passwordReference = newRef
-        // Profile [General]: include-all-networks (kill-switch turns it on) and
-        // what stays outside it. The exclude options only mean something with
-        // it on; otherwise they keep iOS's own defaults.
+        // Calls stay outside the tunnel, whatever the profile says (CallSafety).
         let sys = config.systemOptions
-        proto.includeAllNetworks = sys.includeAllNetworks
-        proto.excludeLocalNetworks = sys.includeAllNetworks && sys.excludeLocalNetworks
-        if sys.includeAllNetworks {
-            if #available(iOS 16.4, *) {
-                proto.excludeAPNs = sys.excludeAPNs
-                proto.excludeCellularServices = sys.excludeCellularServices
-            }
-            if #available(iOS 17.4, *) {
-                proto.excludeDeviceCommunication = sys.excludeDeviceCommunication
-            }
-        }
-        proto.enforceRoutes = sys.enforceRoutes
+        CallSafety.apply(to: proto)
+        proto.excludeLocalNetworks = false   // only means something with the options CallSafety keeps off
         proto.disconnectOnSleep = sys.disconnectOnSleep
         m.protocolConfiguration = proto
         // on-demand (Always on): stay off on the listed Wi-Fi, and on cellular

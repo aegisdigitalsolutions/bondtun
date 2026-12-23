@@ -393,12 +393,6 @@ struct AppConfig: Codable, Equatable {
     /// iOS VPN options that live on the VPN configuration itself rather than
     /// in the tunnel (TunnelService applies them).
     struct SystemOptions: Equatable {
-        var includeAllNetworks = false
-        var excludeLocalNetworks = true
-        var excludeAPNs = true
-        var excludeCellularServices = true
-        var excludeDeviceCommunication = true
-        var enforceRoutes = false
         var disconnectOnSleep = false
         var onDemand = false
         var pauseOnWifi: [String] = []
@@ -406,17 +400,11 @@ struct AppConfig: Codable, Equatable {
     }
 
     var systemOptions: SystemOptions {
-        // kill-switch no longer turns on include-all-networks: with it on, iOS can
-        // leave the phone with no internet until a restart (after an app update,
-        // or a tunnel that stops badly). The kill switch is the tunnel holding
-        // its routes while it reconnects (ProtectionSettings.killSwitch).
-        SystemOptions(includeAllNetworks: bool(K.includeAllNetworks),
-                      excludeLocalNetworks: bool(K.excludeLocalNetworks),
-                      excludeAPNs: bool(K.excludeAPNs),
-                      excludeCellularServices: bool(K.excludeCellularServices),
-                      excludeDeviceCommunication: bool(K.excludeDeviceCommunication),
-                      enforceRoutes: bool(K.enforceRoutes),
-                      disconnectOnSleep: bool(K.disconnectOnSleep),
+        // Nothing here lets the profile send everything through the tunnel
+        // (include-all-networks, enforce-routes): CallSafety keeps those off.
+        // The kill switch is the tunnel holding its routes while it reconnects
+        // (ProtectionSettings.killSwitch).
+        SystemOptions(disconnectOnSleep: bool(K.disconnectOnSleep),
                       onDemand: bool(K.onDemand),
                       pauseOnWifi: list(K.pauseOnWifi),
                       pauseOnCellular: bool(K.pauseOnCellular))

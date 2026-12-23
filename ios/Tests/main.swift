@@ -1,6 +1,7 @@
 // Profile tests: CI compiles this with the app's model files and the shared
 // files for macOS and runs it before building the app (see ios-ipa.yml).
 import Foundation
+import NetworkExtension
 
 var failures = 0
 func check(_ ok: Bool, _ what: String, file: String = #file, line: Int = #line) {
@@ -197,11 +198,22 @@ check(SplitSettings(providerConfiguration: td).usesBackupPaths, "failover uses b
 check(c.systemOptions == AppConfig.SystemOptions(), "default iPhone options")
 var ks = c
 ks.set(K.killSwitch, "true")
-check(!ks.systemOptions.includeAllNetworks, "kill switch leaves include-all-networks off (iOS can strand the phone offline)")
 check(ProtectionSettings(providerConfiguration: ks.providerConfiguration(for: ks.exits[0])).killSwitch, "kill switch still holds the tunnel")
-var ian = c
-ian.set(K.includeAllNetworks, "true")
-check(ian.systemOptions.includeAllNetworks, "include-all-networks on its own")
+// Calls stay outside the tunnel whatever the profile says, and a configuration
+// saved by an older build with the old options is put right.
+let holdsCalls = ProfileCodec.parse("[General]\ninclude-all-networks = true\nexclude-cellular-services = false\nenforce-routes = true\n")
+check(holdsCalls.diagnostics.isEmpty, "the old options still read cleanly: \(holdsCalls.diagnostics)")
+check(holdsCalls.config.systemOptions == AppConfig.SystemOptions(), "and change nothing")
+check(ProfileKeys.keys(in: "General").allSatisfy { !ProfileKeys.retired.contains($0.id) }
+      && !template.contains("include-all-networks"), "and are no longer offered")
+let oldVPN = NETunnelProviderProtocol()
+oldVPN.includeAllNetworks = true
+oldVPN.enforceRoutes = true
+if #available(macOS 13.3, *) { oldVPN.excludeCellularServices = false }
+check(CallSafety.apply(to: oldVPN), "an old configuration needs fixing")
+check(!oldVPN.includeAllNetworks && !oldVPN.enforceRoutes, "calls: nothing is forced into the tunnel")
+if #available(macOS 13.3, *) { check(oldVPN.excludeCellularServices, "calls: carrier services stay outside") }
+check(!CallSafety.apply(to: oldVPN) && !CallSafety.apply(to: NETunnelProviderProtocol()), "a safe one is left alone")
 
 // 7. Settings saved before profiles become the first profile.
 let legacyJSON = """
