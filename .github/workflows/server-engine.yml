@@ -91,6 +91,9 @@ jobs:
           "$RUNNER_TEMP/line_return_test"
           build "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test_main.c" "$X/tests/unittest/xqc_wlb_test.c"
           "$RUNNER_TEMP/wlb_test"
+          # upload data on a line that can barely send (engine-patches.sh 16)
+          build "$RUNNER_TEMP/stuck_upload_test" tools/engine/stuck_upload_test.c
+          "$RUNNER_TEMP/stuck_upload_test"
 
       # The engine's API tests, built with Bondtun's changes (and with
       # Bondtun's own tests that tools/engine-patches.sh adds to them).
