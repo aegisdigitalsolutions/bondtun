@@ -340,6 +340,16 @@ class ProfileTest {
     }
 
     @Test
+    fun callsRunOnOwnCellularUnlessSet() {
+        fun engine(text: String) = EngineSettings.from(ProfileValues.of(text), relayed = false)
+        assertEquals(1, engine("").callLine)
+        assertEquals(0, engine("[Lines]\ncall-line = auto").callLine)
+        assertEquals(1, engine("[Lines]\ncall-line = cellular").callLine)
+        assertEquals(2, engine("[Lines]\ncall-line = wifi").callLine)
+        assertEquals(3, engine("[Lines]\ncall-line = borrowed").callLine)
+    }
+
+    @Test
     fun deadAfterIs20UnlessSet() {
         fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
         assertEquals("20", ProfileKeys.byId.getValue(K.deadAfter).defaultValue) // not the engine's own 120 s
