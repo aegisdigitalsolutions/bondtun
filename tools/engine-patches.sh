@@ -1149,4 +1149,55 @@ patch(WLB,
       "                wlb_flow_insert(s, packet_out->po_flow_hash, path->path_id, now_us);\n"
       "            }\n",
       "a returned line: a flow that moved to the last line is kept there")
+
+# 18. Quiet lines stay awake (profile: keep-warm-ms; tools/engine/keep_warm.c).
+# A phone in use keeps its lines awake by itself; one nobody is using lets
+# them nap, and its next packets wait for the line to wake. A line quiet for
+# keep-warm-ms sends one PING, about 130 bytes with its answer. Phones only,
+# nothing for the server to know. 0 keeps the stock 15 s keepalive alone.
+TIMER = "third_party/xquic/src/transport/xqc_timer.c"
+patch("third_party/xquic/src/transport/xqc_conn.h",
+      "struct xqc_connection_s {\n",
+      "struct xqc_connection_s {\n"
+      "    xqc_usec_t                      bt_ping_due; /* Bondtun 18: the next 15 s keepalive */\n",
+      "keep-warm: when the plain keepalive is due")
+patch(TIMER,
+      "void\nxqc_timer_ping_timeout(xqc_timer_type_t type, xqc_usec_t now, void *user_data)\n{\n"
+      "    xqc_connection_t *conn = (xqc_connection_t *)user_data;\n\n"
+      "    conn->conn_flag |= XQC_CONN_FLAG_PING;\n",
+      open(f"{TOOLS}/engine/keep_warm.c").read() +
+      "\nvoid\nxqc_timer_ping_timeout(xqc_timer_type_t type, xqc_usec_t now, void *user_data)\n{\n"
+      "    xqc_connection_t *conn = (xqc_connection_t *)user_data;\n\n"
+      "    xqc_usec_t bt_next_ms = xqc_bt_ping_timer(conn, now);\n",
+      "keep-warm: quiet lines send a PING")
+patch(TIMER,
+      "        xqc_timer_set(&conn->conn_timer_manager, XQC_TIMER_PING, now, XQC_PING_TIMEOUT * 1000);\n",
+      "        xqc_timer_set(&conn->conn_timer_manager, XQC_TIMER_PING, now, bt_next_ms * 1000);\n",
+      "keep-warm: the next look")
+patch("third_party/xquic/src/transport/xqc_conn.c",
+      "        xqc_timer_set(timer_manager, XQC_TIMER_PING, now, XQC_PING_TIMEOUT * 1000);\n",
+      "        extern uint32_t xqc_bt_keep_warm_ms; /* Bondtun 18 */\n"
+      "        xqc_timer_set(timer_manager, XQC_TIMER_PING, now,\n"
+      "                      (xqc_bt_keep_warm_ms ? xqc_min(xqc_bt_keep_warm_ms, XQC_PING_TIMEOUT)\n"
+      "                                           : XQC_PING_TIMEOUT) * 1000);\n",
+      "keep-warm: from the start")
+patch("src/mqvpn_conn_settings.c",
+      "uint32_t mqvpn_bondtun_dead_after_ms = 0;\n",
+      "/* Bondtun (tools/engine-patches.sh 18), before connecting; 0: off. */\n"
+      "void xqc_bondtun_set_keep_warm(uint32_t ms);\n"
+      "void mqvpn_bondtun_set_keep_warm(uint32_t ms);\n"
+      "\n"
+      "void\n"
+      "mqvpn_bondtun_set_keep_warm(uint32_t ms)\n"
+      "{\n"
+      "    xqc_bondtun_set_keep_warm(ms);\n"
+      "}\n"
+      "\n"
+      "uint32_t mqvpn_bondtun_dead_after_ms = 0;\n",
+      "keep-warm: setting")
+patch("third_party/xquic/scripts/xquic.lds",
+      "        xqc_h3_ext_masque_unframe_udp;\n",
+      "        xqc_h3_ext_masque_unframe_udp;\n"
+      "        xqc_bondtun_set_keep_warm;\n",
+      "keep-warm: exported")
 PY

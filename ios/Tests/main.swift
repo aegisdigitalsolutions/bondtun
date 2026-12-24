@@ -281,6 +281,10 @@ check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 5")).deadAf
 let deadFive = ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics
 check(!deadFive.contains { $0.isError } && deadFive.contains { !$0.isError },
       "dead-after = 5 is flagged as unusual, not refused: \(deadFive)")
+// keep-warm-ms: how long a line may be quiet before it sends one PING.
+check(EngineTuning(providerConfiguration: bondTun).keepWarmMs == 1000, "keep-warm-ms left out: 1000, under the modem's 1.5 s nap")
+check(EngineTuning(providerConfiguration: tunnelConfig("keep-warm-ms = 0")).keepWarmMs == 0, "keep-warm-ms = 0 is off")
+check(EngineTuning(providerConfiguration: tunnelConfig("keep-warm-ms = 500")).keepWarmMs == 500, "keep-warm-ms = 500")
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")

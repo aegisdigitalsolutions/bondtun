@@ -46,6 +46,8 @@ void mqvpn_bondtun_set_faxe_mtu(int mtu);
 void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 /* Added to the engine by tools/engine-patches.sh section 11: dead-after. */
 void mqvpn_bondtun_set_dead_after(uint32_t ms);
+/* Added to the engine by tools/engine-patches.sh section 18: keep-warm. */
+void mqvpn_bondtun_set_keep_warm(uint32_t ms);
 /* Added to the engine by tools/engine-patches.sh: BBR2 / BBR numbers (tools/engine/cc_knobs.tsv). */
 int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
 void mqvpn_bondtun_reset_cc_values(void);
@@ -148,6 +150,14 @@ JNI_FN(bondtunSetDeadAfter)(JNIEnv *env, jobject thiz, jint ms)
     mqvpn_bondtun_set_dead_after(ms > 0 ? (uint32_t)ms : 0);
 }
 
+JNIEXPORT void JNICALL
+JNI_FN(bondtunSetKeepWarm)(JNIEnv *env, jobject thiz, jint ms)
+{
+    (void)env;
+    (void)thiz;
+    mqvpn_bondtun_set_keep_warm(ms > 0 ? (uint32_t)ms : 0);
+}
+
 JNIEXPORT jint JNICALL
 JNI_FN(bondtunSetCcValue)(JNIEnv *env, jobject thiz, jstring algo, jstring name, jdouble value)
 {
@@ -233,6 +243,7 @@ patch(BRIDGE, anchor, anchor + """
 
     /** Silence before the connection counts as dead, ms (engine-patches.sh section 11), process-wide; 0 keeps stock (120 s). */
     external fun bondtunSetDeadAfter(ms: Int)
+    external fun bondtunSetKeepWarm(ms: Int)
 
     /** One BBR2 / BBR number (engine-patches.sh, tools/engine/cc_knobs.tsv): 0 set, -1 unknown, -2 out of range. */
     external fun bondtunSetCcValue(algo: String, name: String, value: Double): Int
@@ -277,6 +288,8 @@ patch(CONFIG, "    val serverPin: String? = null,\n) : Parcelable {\n",
     val holdPackets: Int = 0,
     /** Dead-after (engine-patches.sh section 11): ms of silence before the connection counts as dead; 0 keeps stock. */
     val deadAfterMs: Int = 0,
+    /** Keep-warm (engine-patches.sh section 18): a line quiet this many ms sends one PING; 0: off. */
+    val keepWarmMs: Int = 0,
     /** BBR2 / BBR numbers ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double> = emptyMap(),
     /** Upload limit and follow-% (engine-patches.sh section 6); 0 turns each off. */
@@ -335,6 +348,7 @@ patch(TUNNEL,
             NativeBridge.bondtunSetFaxeMtu(config.faxeMtu)
             NativeBridge.bondtunSetHoldLimit(config.holdPackets)
             NativeBridge.bondtunSetDeadAfter(config.deadAfterMs)
+            NativeBridge.bondtunSetKeepWarm(config.keepWarmMs)
             // BBR2 / BBR numbers: the protocol's first, then the profile's
             NativeBridge.bondtunResetCcValues()
             for ((k, v) in config.ccValues.toSortedMap()) {

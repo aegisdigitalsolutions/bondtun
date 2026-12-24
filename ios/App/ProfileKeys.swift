@@ -200,6 +200,7 @@ enum K {
     static let fairQueueKB = "engine.upload-fair-queue-kb"
     static let holdLimit = "engine.hold-limit"
     static let deadAfter = "engine.dead-after"
+    static let keepWarm = "engine.keep-warm-ms"
     static let memoryGuard = "engine.memory-guard"
 
     static let wifi = "lines.wifi"
@@ -333,6 +334,8 @@ enum ProfileKeys {
                    note: "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. The iPhone's tunnel has 50 MB in all, so keep this well under it; the engine's own limit is about 35."),
         ProfileKey(section: "Engine", name: "dead-after", kind: .int(20...120, zero: false), defaultValue: "20",
                    note: "Seconds without hearing from your server before the connection counts as dead and reconnects. Default 20, so a phone whose carrier changes its address (T-Mobile does) reconnects in seconds instead of sitting dead for 2 minutes. Lower finds a dead server or dead lines sooner; the phone then sends a tiny keepalive every 15 s so a quiet connection isn't taken for dead. 20 to 120."),
+        ProfileKey(section: "Engine", name: "keep-warm-ms", kind: .int(200...5000, zero: true), defaultValue: "1000",
+                   note: "Keeps quiet lines awake: a line that has sent nothing for this long (ms) sends one tiny ping, so the phone's modem and the tower don't let it nap and the next packet doesn't wait for it to wake. Busy lines send none. 1000 costs about 13 MB a day per line, awake. Naps start after about 1.5 s, so keep it under 1500. 0: off."),
         ProfileKey(section: "Engine", name: "memory-guard", kind: .int(16...48, zero: true),
                    defaultValue: String(EngineTuning.iPhoneMemoryGuardMB),
                    note: "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it. Left out: 6 MB under the limit iOS gives the tunnel (50 MB, so 44, unless the tunnel has more). 0: off."),

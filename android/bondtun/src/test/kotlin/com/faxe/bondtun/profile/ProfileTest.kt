@@ -353,6 +353,15 @@ class ProfileTest {
     }
 
     @Test
+    fun keepWarmIs1000UnlessSet() {
+        fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
+        assertEquals(1000, engine("").keepWarmMs) // under the modem's 1.5 s nap
+        assertEquals(500, engine("keep-warm-ms = 500").keepWarmMs)
+        assertEquals(0, engine("keep-warm-ms = 0").keepWarmMs) // off: the 15 s keepalive only
+        assertEquals(0, engine("keep-warm-ms = -3").keepWarmMs)
+    }
+
+    @Test
     fun goDirectAfterIs15UnlessSet() {
         // A dead server must never blackhole the phone: direct after 15 s unless set.
         assertEquals("15", ProfileKeys.byId.getValue(K.goDirectAfter).defaultValue)
@@ -546,7 +555,7 @@ class ProfileTest {
             "engine.reorder-profile", "engine.reorder-max-wait-ms", "engine.tcp-lane", "engine.tcp-lane-mode",
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
             "engine.download-limit-mbps", "engine.multipath", "engine.path-mtu", "engine.pmtud", "engine.tun-mtu",
-            "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
+            "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.keep-warm-ms", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
             "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",

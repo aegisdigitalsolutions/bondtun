@@ -42,6 +42,8 @@ void mqvpn_bondtun_set_faxe_mtu(int mtu);
 void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 /* engine-patches.sh 11: seconds of silence before the connection counts as dead; 0 keeps stock (120 s). */
 void mqvpn_bondtun_set_dead_after(uint32_t ms);
+/* engine-patches.sh 18: a line quiet this long sends one PING to stay awake; 0: off. */
+void mqvpn_bondtun_set_keep_warm(uint32_t ms);
 // BBR2 / BBR numbers (tools/engine-patches.sh, tools/engine/cc_knobs.tsv):
 // algo "bbr2" or "bbr", the profile key, its value. 0 set, -1 unknown, -2 physically
 // impossible (below the lowest, too big for the engine, not a number).
