@@ -449,6 +449,8 @@ data class EngineSettings(
     val holdPackets: Int,
     /** Silence before the connection counts as dead (engine-patches.sh 11), ms; 0: the engine's own 120 s. */
     val deadAfterMs: Int,
+    /** A line quiet this long (ms) sends one PING to stay awake (engine-patches.sh 18); 0: off. */
+    val keepWarmMs: Int,
     /** [BBR2] / [BBR] numbers set in the profile ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double>,
     /** Upload cap, bits a second, every line together (engine-patches.sh section 6); 0 = none. */
@@ -573,6 +575,7 @@ data class EngineSettings(
                     p.int(K.holdLimit) ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
                 ),
                 deadAfterMs = clampInt(rate(p.int(K.deadAfter) ?: 0, 1000)),
+                keepWarmMs = (p.int(K.keepWarm) ?: 0).coerceAtLeast(0),
                 ccValues = ccValues(p),
                 // as typed; 0 or less: off (the engine's own)
                 uploadLimitBps = rate(p.int(K.uploadLimit) ?: 0, 1_000_000),

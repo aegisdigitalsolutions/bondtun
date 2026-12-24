@@ -37,6 +37,8 @@ jobs:
           "$RUNNER_TEMP/server_tuning_test"
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/keep_session_test" tools/engine/keep_session_test.c
           "$RUNNER_TEMP/keep_session_test"
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/keep_warm_test" tools/engine/keep_warm_test.c
+          "$RUNNER_TEMP/keep_warm_test"
 
       - name: Apt mirror
         # The Azure mirror is often throttled and stalls apt (the engine's own CI drops it too).

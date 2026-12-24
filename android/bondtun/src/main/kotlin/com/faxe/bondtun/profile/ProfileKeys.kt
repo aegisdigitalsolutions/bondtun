@@ -248,6 +248,7 @@ object K {
     const val fairQueueKB = "engine.upload-fair-queue-kb"
     const val holdLimit = "engine.hold-limit"
     const val deadAfter = "engine.dead-after"
+    const val keepWarm = "engine.keep-warm-ms"
     const val memoryGuard = "engine.memory-guard"
     const val tunReader = "engine.tun-reader"
     const val threadPriority = "engine.thread-priority"
@@ -403,6 +404,8 @@ object ProfileKeys {
             androidNote = "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. 35 is about the engine's own limit; lower it to keep less waiting."),
         ProfileKey("Engine", "dead-after", Kind.Num(20..120, zero = false), "20",
             "Seconds without hearing from your server before the connection counts as dead and reconnects. Default 20, so a phone whose carrier changes its address (T-Mobile does) reconnects in seconds instead of sitting dead for 2 minutes. Lower finds a dead server or dead lines sooner; the phone then sends a tiny keepalive every 15 s so a quiet connection isn't taken for dead. 20 to 120."),
+        ProfileKey("Engine", "keep-warm-ms", Kind.Num(200..5000, zero = true), "1000",
+            "Keeps quiet lines awake: a line that has sent nothing for this long (ms) sends one tiny ping, so the phone's modem and the tower don't let it nap and the next packet doesn't wait for it to wake. Busy lines send none. 1000 costs about 13 MB a day per line, awake. Naps start after about 1.5 s, so keep it under 1500. 0: off."),
         ProfileKey("Engine", "memory-guard", Kind.Num(16..48, zero = true), "44",
             "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off.",
             platform = P),

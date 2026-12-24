@@ -150,6 +150,7 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         faxeMtu = e.faxeMtu,
         holdPackets = e.holdPackets,
         deadAfterMs = e.deadAfterMs,
+        keepWarmMs = e.keepWarmMs,
         ccValues = e.ccValues,
         uploadLimitBps = e.uploadLimitBps,
         followPercent = e.followPercent,

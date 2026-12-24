@@ -325,6 +325,10 @@ final class MqvpnEngine: NSObject {
         mqvpn_bondtun_set_dead_after(UInt32(clamping: EngineTuning.times(tuning.deadAfterSec ?? 0, 1000)))
         let deadAfter = tuning.deadAfterSec.map { String($0) + " s" } ?? "120 s (the engine's own)"
         log.notice("[bondtun] dead after \(deadAfter, privacy: .public)")
+        // keep-warm-ms (engine-patches.sh 18): 0 is off.
+        let keepWarm = max(tuning.keepWarmMs ?? 0, 0)
+        mqvpn_bondtun_set_keep_warm(UInt32(clamping: keepWarm))
+        log.notice("[bondtun] keep warm \(keepWarm, privacy: .public) ms")
         // [BBR2] / [BBR] numbers and the upload limit and follow-% (engine-patches.sh).
         applyLive(TestModeMessage(tuning))
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
