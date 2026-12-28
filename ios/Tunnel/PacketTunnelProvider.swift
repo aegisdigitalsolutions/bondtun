@@ -54,6 +54,13 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var goDirectAfterSec = 0
     private var lastInfo: mqvpn_tunnel_info_t?
     private var fallbackTask: Task<Void, Never>?
+    /// A start iOS made that failed for good (holdDirect): ends the tunnel
+    /// after a while, so iOS tries again.
+    private var retryTask: Task<Void, Never>?
+
+    /// Why and when the tunnel went down (More → Drops and reconnects).
+    private let tunnelLog = TunnelLogStore()
+    private var aliveTask: Task<Void, Never>?
 
     // Super network: the hello loop runs here (not in the app) so it keeps
     // going while the app is backgrounded. Set at publish / first settings.
@@ -81,6 +88,58 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func startTunnel(options: [String: NSObject]?) async throws {
+        // The app and the widget say so when they start it; everything else is
+        // iOS: Connect On Demand, or the switch in Settings.
+        let byYou = options?[TunnelStart.byYou] != nil
+        tunnelLog.start(byYou: byYou)
+        aliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if Task.isCancelled { return }
+                self?.tunnelLog.alive()
+            }
+        }
+        do {
+            try await bringUp()
+        } catch {
+            aliveTask?.cancel()
+            if error is CancellationError { throw error }   // stopTunnel logs it
+            tunnelLog.end(.failed, error.localizedDescription)
+            guard !byYou, await holdDirect(after: error) else { throw error }
+        }
+    }
+
+    /// A start by iOS that can't work right now (the server refused it, no
+    /// lines turned on, the key still locked after a restart). Failing it
+    /// would have Connect On Demand start it again at once, over and over,
+    /// with every app's traffic held in between. So the tunnel comes up empty
+    /// (traffic goes direct) and tries again in half a minute. Only with
+    /// go-direct-after on; the kill switch keeps traffic blocked.
+    private func holdDirect(after error: Error) async -> Bool {
+        let proto = protocolConfiguration as? NETunnelProviderProtocol
+        guard ProtectionSettings(providerConfiguration: proto?.providerConfiguration).goDirectAfterSec > 0 else { return false }
+        do {
+            try await setTunnelNetworkSettings(Self.makeDirectSettings(from: nil, server: resolvedIP))
+        } catch {
+            return false
+        }
+        log.notice("[fallback] start failed (\(error.localizedDescription, privacy: .public)): traffic goes direct, next try in \(Self.retrySeconds, privacy: .public) s")
+        retryTask = Task { [weak self] in
+            // the start has to be done before iOS takes "reconnecting"
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.reasserting = true
+            try? await Task.sleep(nanoseconds: Self.retrySeconds * 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.tearDown()
+            self.cancelTunnelWithError(error)
+        }
+        return true
+    }
+
+    private static let retrySeconds: UInt64 = 30
+
+    private func bringUp() async throws {
         let proto = self.protocolConfiguration as? NETunnelProviderProtocol
         let providerConfig = proto?.providerConfiguration
         let authKey: String
@@ -178,6 +237,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             snapshot.resolveNote = resolveNote
             snapshot.blockedPackets = { filter.dropped }
             snapshot.memory = brake
+            snapshot.tunnelLog = tunnelLog
 
             engine.onTunOutput = { [weak self] data in
                 // NEPacketTunnelFlow requires a protocol family per packet;
@@ -256,6 +316,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             self.networkBT = bt
             published = true
             lock.unlock()
+            // A server that never answers must not hold the start (and with
+            // it every app's traffic) forever: go-direct-after counts from here.
+            engine.perform { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                let starting = self.coordinator.phase == .starting
+                self.lock.unlock()
+                if starting { self.armFallback(engine: engine, metrics: metrics, snapshot: snapshot) }
+            }
         }
     }
 
@@ -316,38 +385,58 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         case .resumeStart:
             // Tick thread. Only this action arms the read loop and the
             // collectors — exitReasserting must not double-arm (D6 rule 3).
+            fallbackTask?.cancel()
+            fallbackTask = nil
+            tunnelLog.add(.connected)
             takeContinuation()?.resume()
             if let engine { readLoop(engine) }
             #if DEBUG
             metrics?.start()      // 10s cadence os_log dumps for the device gates
             #endif
             snapshot?.start()     // 1s cadence app-facing cache
+        case .startDirect:
+            // Tick thread. The start is done as far as iOS goes; the core
+            // keeps trying, and its first connection puts the routes in.
+            takeContinuation()?.resume()
+            if let engine { readLoop(engine) }
+            snapshot?.start()
+            // iOS takes "reconnecting" only once the start is done. On the
+            // tick thread, like exitReasserting, so the two can't cross.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                engine?.perform {
+                    guard let self else { return }
+                    self.lock.lock()
+                    let waiting = self.coordinator.phase == .reasserting
+                    self.lock.unlock()
+                    if waiting { self.reasserting = true }
+                }
+            }
         case .failStart(let failure):
             takeContinuation()?.resume(throwing: Self.error(from: failure))
         case .enterReasserting:
             reasserting = true
+            tunnelLog.add(.serverLost, linesNow())
             armFallback(engine: engine, metrics: metrics, snapshot: snapshot)
         case .exitReasserting:
             reasserting = false
+            tunnelLog.add(.serverBack)
             fallbackTask?.cancel()
             fallbackTask = nil
         case .applyDirect:
-            guard let info = lastInfo else {
-                engine?.perform { [weak self] in
-                    self?.feed(.directApplied(NSError(domain: "Bondtun", code: 1)), engine: engine,
-                               metrics: metrics, snapshot: snapshot)
-                }
-                return
-            }
             log.notice("[fallback] server unreachable for \(self.goDirectAfterSec, privacy: .public) s: traffic goes direct until it's back")
-            setTunnelNetworkSettings(Self.makeDirectSettings(from: info, server: resolvedIP)) { [weak self] err in
+            setTunnelNetworkSettings(Self.makeDirectSettings(from: lastInfo, server: resolvedIP)) { [weak self] err in
                 if let err { log.error("[fallback] iOS refused the direct settings: \(err.localizedDescription, privacy: .public)") }
                 engine?.perform {
+                    if err == nil { self?.tunnelLog.add(.wentDirect, self?.linesNow() ?? "") }
                     self?.feed(.directApplied(err), engine: engine, metrics: metrics, snapshot: snapshot)
                 }
             }
         case .cancelTunnel(let failure):
-            cancelTunnelWithError(Self.error(from: failure))
+            let error = Self.error(from: failure)
+            aliveTask?.cancel()
+            tunnelLog.end(.failed, error.localizedDescription)
+            cancelTunnelWithError(error)
         }
     }
 
@@ -444,17 +533,19 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// While the server can't be reached (go-direct-after): the tunnel keeps
     /// its address but no routes and no DNS, so traffic goes direct. The
     /// next connection's settings put the routes back.
-    static func makeDirectSettings(from info: mqvpn_tunnel_info_t, server: String) -> NEPacketTunnelNetworkSettings {
-        let s = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: server)
-        let v4 = NEIPv4Settings(addresses: [MqvpnEngine.ip4String(info.assigned_ip)],
-                                subnetMasks: [Self.prefixToMask(info.assigned_prefix)])
+    /// nil: never connected yet, so a documentation address (RFC 5737) that
+    /// nothing uses stands in.
+    static func makeDirectSettings(from info: mqvpn_tunnel_info_t?, server: String) -> NEPacketTunnelNetworkSettings {
+        let s = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: server.isEmpty ? "192.0.2.1" : server)
+        let v4 = NEIPv4Settings(addresses: [info.map { MqvpnEngine.ip4String($0.assigned_ip) } ?? "192.0.2.2"],
+                                subnetMasks: [Self.prefixToMask(info?.assigned_prefix ?? 32)])
         v4.includedRoutes = []
         s.ipv4Settings = v4
-        s.mtu = NSNumber(value: info.mtu)
+        s.mtu = NSNumber(value: info?.mtu ?? 1280)
         return s
     }
 
-    /// Reasserting began: once it has lasted go-direct-after, ask the
+    /// Reasserting (or a start) began: once it has lasted go-direct-after, ask the
     /// coordinator to go direct, and again every 5 s while it can't yet (a
     /// reconnect's settings were being applied) until the tunnel is back.
     private func armFallback(engine: MqvpnEngine?, metrics: GateMetrics?, snapshot: SnapshotCache?) {
@@ -465,7 +556,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             while !Task.isCancelled {
                 guard let self else { return }
                 self.lock.lock()
-                let waiting = self.coordinator.phase == .reasserting && !self.coordinator.direct
+                let phase = self.coordinator.phase
+                let waiting = (phase == .reasserting || phase == .starting) && !self.coordinator.direct
                 self.lock.unlock()
                 if !waiting { break }
                 engine?.perform { [weak self] in
@@ -474,6 +566,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+    }
+
+    /// The device's own networks at this moment: with none, it was its
+    /// signal; with some, the server or the way to it. Tick thread. From the
+    /// binder, not the engine: this also runs inside the engine's callbacks.
+    private func linesNow() -> String {
+        let names = Set((binder?.pathKinds() ?? [:]).values.map { $0 == .wifi ? "Wi-Fi" : "cellular" }).sorted()
+        return names.isEmpty ? "This device had no Wi-Fi or cellular line"
+                             : "This device still had " + names.joined(separator: " and ")
     }
 
     static func prefixToMask(_ prefix: UInt8) -> String {
@@ -505,6 +606,27 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func stopTunnel(with reason: NEProviderStopReason) async {
         log.notice("GATE| STOP_BEGIN")
+        retryTask?.cancel()
+        aliveTask?.cancel()
+        tunnelLog.end(.stopped, Self.why(reason))
+        await tearDown()
+    }
+
+    private static func why(_ reason: NEProviderStopReason) -> String {
+        switch reason {
+        case .userInitiated: return "In Bondtun, its widget or Settings"
+        case .noNetworkAvailable: return "No network"
+        case .unrecoverableNetworkChange: return "The network changed"
+        case .providerDisabled, .configurationDisabled: return "Another VPN was turned on, or Bondtun was switched off in Settings"
+        case .configurationRemoved: return "Bondtun's VPN was removed from Settings"
+        case .superceded: return "Another VPN took over"
+        case .sleep: return "The device went to sleep"
+        case .appUpdate: return "Bondtun was updated"
+        default: return "iOS reason \(reason.rawValue)"
+        }
+    }
+
+    private func tearDown() async {
         stopNetworkLoop()
         fallbackTask?.cancel()
         fallbackTask = nil

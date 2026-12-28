@@ -69,6 +69,7 @@ targets:
           - $(AppIdentifierPrefix)${APP_ID}
     dependencies:
       - target: BondtunTunnel
+      - target: BondtunWidget
       - sdk: NetworkExtension.framework
     scheme: {}
   BondtunTunnel:
@@ -105,3 +106,32 @@ targets:
           - $(AppIdentifierPrefix)${APP_ID}
     dependencies:
       - sdk: NetworkExtension.framework
+  # Home Screen widget: is Bondtun up, and a button that reconnects it. Its own
+  # App ID (…bonding.widget) and profile; without them CI leaves it out.
+  BondtunWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"   # buttons in widgets
+    sources:
+      - Widget
+      - path: Shared/TunnelLog.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${APP_ID}.widget
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Bondtun
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/BondtunWidget.entitlements
+      properties:
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework

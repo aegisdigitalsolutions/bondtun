@@ -13,6 +13,8 @@ base64 -w0 $S/bondtun.p12 | gh secret set P12_B64 -R $R
 gh secret set P12_PASSWORD -R $R -b "bondtun"
 base64 -w0 $S/app.mobileprovision | gh secret set PROFILE_APP_B64 -R $R
 base64 -w0 $S/tunnel.mobileprovision | gh secret set PROFILE_TUNNEL_B64 -R $R
+# optional: the Home Screen widget's profile (App ID com.faxe.bonding.widget, with Network Extensions)
+if [ -f $S/widget.mobileprovision ]; then base64 -w0 $S/widget.mobileprovision | gh secret set PROFILE_WIDGET_B64 -R $R; fi
 read -rp "Apple ID email: " AID
 gh secret set APPLE_ID -R $R -b "$AID"
 echo "Now paste your app-specific password (xxxx-xxxx-xxxx-xxxx) when asked:"

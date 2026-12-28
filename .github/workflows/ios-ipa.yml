@@ -118,6 +118,7 @@ jobs:
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
           PROFILE_APP_B64: ${{ secrets.PROFILE_APP_B64 }}
           PROFILE_TUNNEL_B64: ${{ secrets.PROFILE_TUNNEL_B64 }}
+          PROFILE_WIDGET_B64: ${{ secrets.PROFILE_WIDGET_B64 }}
         run: |
           set -euo pipefail
           W="$RUNNER_TEMP/sign"; mkdir -p "$W"
@@ -154,9 +155,10 @@ jobs:
               'application-identifier': appid,
               'com.apple.developer.team-identifier': team,
               'com.apple.developer.networking.networkextension': ['packet-tunnel-provider'],
-              'keychain-access-groups': [f"{team}.{base}"],
               'get-task-allow': ent.get('get-task-allow', False),
           }
+          if not want.endswith('.widget'):
+              out['keychain-access-groups'] = [f"{team}.{base}"]
           if ent.get('beta-reports-active'):
               out['beta-reports-active'] = True
           # More memory for the tunnel, only when its own App ID has the
@@ -170,7 +172,7 @@ jobs:
               else:
                   print('::warning::Tunnel profile has no Increased Memory Limit: the tunnel keeps 50 MB')
           plistlib.dump(out, open(sys.argv[2], 'wb'))
-          print(want, '->', prof['Name'], '| keychain group', out['keychain-access-groups'][0])
+          print(want, '->', prof['Name'], '| keychain group', out.get('keychain-access-groups', ['none'])[0])
           PYEOF
           }
           mkent "$W/app.mobileprovision" "$W/app.ent" "$APP_ID"
@@ -180,10 +182,25 @@ jobs:
           EXT="$APP/PlugIns/BondtunTunnel.appex"
           cp "$W/tunnel.mobileprovision" "$EXT/embedded.mobileprovision"
           cp "$W/app.mobileprovision" "$APP/embedded.mobileprovision"
+          # The widget needs its own App ID and profile. Without them it is
+          # left out, and the rest ships as before.
+          WID="$APP/PlugIns/BondtunWidget.appex"
+          if [ -n "${PROFILE_WIDGET_B64:-}" ]; then
+            echo "$PROFILE_WIDGET_B64" | base64 -D > "$W/widget.mobileprovision"
+            mkent "$W/widget.mobileprovision" "$W/widget.ent" "$APP_ID.widget"
+            cp "$W/widget.mobileprovision" "$WID/embedded.mobileprovision"
+          else
+            echo "::warning::No PROFILE_WIDGET_B64 secret: this build has no Home Screen widget"
+            rm -rf "$WID"
+          fi
           rm -rf "$EXT/_CodeSignature" "$APP/_CodeSignature"
           find "$APP" \( -name "*.dylib" -o -name "*.framework" \) | while read -r f; do
             codesign -f -s "$IDENT" --keychain "$KC" "$f"; done
           codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/tunnel.ent" "$EXT"
+          if [ -d "$WID" ]; then
+            rm -rf "$WID/_CodeSignature"
+            codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/widget.ent" "$WID"
+          fi
           codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/app.ent" "$APP"
           codesign --verify --deep --strict "$APP"
 

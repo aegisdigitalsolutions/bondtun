@@ -146,6 +146,8 @@ struct BondtunExtras: Codable, Equatable {
     /// server, and this device's own id in that list.
     var network: [NetDevice] = []
     var networkSelfID: String?
+    /// Drops and reconnects, oldest first (TunnelLog).
+    var events: [TunnelEvent] = []
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the

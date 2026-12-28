@@ -539,6 +539,61 @@ check(st5.handle(.settingsApplied(nil)) == [] && st5.phase == .starting, "the de
 check(st5.handle(.configReady(2)) == [.applySettings(2)], "the next connection's do")
 check(st5.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart], "started")
 
+// Connect On Demand holds every app's traffic until a start is done, so a
+// start the server never answers goes direct too, and counts as done.
+var od = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = od.handle(.closed(reason: -10))
+check(od.handle(.fallbackDue) == [.applyDirect], "no answer to a start for go-direct-after: direct")
+check(od.handle(.closed(reason: -10)) == [] && od.phase == .starting, "still no answer meanwhile")
+check(od.handle(.directApplied(nil)) == [.startDirect] && od.direct && od.phase == .reasserting,
+      "direct in place: the start is done, reconnecting")
+check(od.handle(.closed(reason: -10)) == [] && od.handle(.fallbackDue) == [], "keeps trying, once is enough")
+check(od.handle(.configReady(1)) == [.applySettings(1)], "server up: the tunnel's settings")
+check(od.handle(.settingsApplied(nil)) == [.tunActive, .exitReasserting] && !od.direct, "in the tunnel")
+// the server answers while the direct settings go in: a normal start
+var od2 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = od2.handle(.fallbackDue)
+_ = od2.handle(.configReady(1))
+check(od2.handle(.directApplied(nil)) == [.applySettings(1)], "answered during the direct apply: the tunnel's settings")
+check(od2.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart] && !od2.direct, "started normally")
+// iOS refused the direct settings: still starting, and asked again
+var od3 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = od3.handle(.fallbackDue)
+check(od3.handle(.directApplied(NSError(domain: "t", code: 1))) == [] && od3.phase == .starting, "refused: still starting")
+check(od3.handle(.fallbackDue) == [.applyDirect], "asked again")
+var od4 = Co(reconnectEnabled: true, holdOnFailure: true, goDirect: false)
+check(od4.handle(.fallbackDue) == [], "kill switch: a start never goes direct")
+
+// Stay connected (on-demand): on by default. "false" written by an older
+// build was its default, not a choice; one made since stays, also across
+// updates from a link.
+check(ProfileCodec.parse("[General]\n").config.systemOptions.onDemand, "on-demand on by default")
+let oldDefault = "[General]\n# a note\non-demand = false\nipv6 = true\n"
+let freed = ProfileCodec.dropOldOnDemandDefault(oldDefault)
+check(ProfileCodec.parse(freed).config.bool(K.onDemand) && ProfileCodec.parse(freed).config.bool(K.ipv6),
+      "the old default goes, the rest stays: \(freed)")
+check(ProfileCodec.dropOldOnDemandDefault("[General]\non-demand = true\n") == "[General]\non-demand = true\n", "on stays on")
+check(!ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[General]\n", local: "[General]\non-demand = false\n"))
+        .config.bool(K.onDemand), "switched off here: a link update keeps it off")
+
+// The tunnel's own log of drops.
+do {
+    var l = TunnelLog()
+    l.start(byYou: true, at: 1000, boot: 10)
+    l.alive(at: 1030, memoryMB: 47.4)
+    l.start(byYou: false, at: 1100, boot: 11)
+    check(l.events.map(\.kind) == [.started, .killed, .started], "no stop before a start: iOS ended it")
+    check(l.events[1].at == 1030 && l.events[1].detail.contains("47 MB"), "when it was last alive, and its memory: \(l.events[1])")
+    l.start(byYou: false, at: 5000, boot: 4000)
+    check(l.events.suffix(2).map(\.kind) == [.phoneRestarted, .started], "a new boot time: the device restarted")
+    l.end(.stopped, "x", at: 5100)
+    l.alive(at: 5200, memoryMB: 1)
+    l.start(byYou: true, at: 6000, boot: 4000)
+    check(l.events.suffix(2).map(\.kind) == [.stopped, .started], "stopped in order: nothing to explain")
+    for i in 0..<100 { l.add(.serverLost, at: Double(i)) }
+    check(l.events.count == TunnelLog.maxEvents && l.events.last?.at == 99, "keeps the newest")
+}
+
 func protection(_ general: String) -> ProtectionSettings {
     ProtectionSettings(providerConfiguration: ProfileCodec.parse("[General]\n\(general)\n").config
         .providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k")))
