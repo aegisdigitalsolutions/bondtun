@@ -168,10 +168,85 @@ others_keep_off(void)
     (void)talk(&f, 200, 0, 0);
     CU_ASSERT_EQUAL(others_on(&f, 5000, 0, 0), 0);
     CU_ASSERT_EQUAL(others_on(&f, 1000, 0, 1), 50 * 42);
-    f.send_ctls[1].ctl_bytes_in_flight = WINDOW;
+    f.send_ctls[1].ctl_bytes_in_flight = WINDOW; /* full, for a moment */
     CU_ASSERT_EQUAL(others_on(&f, 1000, 0, 0), 0);
     CU_ASSERT_EQUAL(wlb_test_invoke_control(&f), 0);
     f.send_ctls[1].ctl_bytes_in_flight = 0;
+    wlb_test_teardown(&f);
+}
+
+/* The download side (the server sends, the phone's audio comes in on line 0):
+ * line 0 is good for home Mbit/s and line 1 for other. The call runs for ms with
+ * data beside it, line 1 passing on moves Mbit/s, full or not. How much of the
+ * data is on line 0 in the last second. */
+static int
+call_beside(wlb_test_fixture_t *f, int server, int home, int other, int moves, int full, int ms)
+{
+    two_lines(f);
+    f->conn.conn_type = server ? XQC_CONN_TYPE_SERVER : XQC_CONN_TYPE_CLIENT;
+    f->cong_states[0].bandwidth_Bps = (uint32_t)home * 125000;
+    f->cong_states[1].bandwidth_Bps = (uint32_t)other * 125000;
+    f->send_ctls[1].ctl_bytes_in_flight = full ? WINDOW : 0;
+    f->conn.bt_dgram_rx_path = 0;
+    int n = 0;
+    for (int t = 0; t < ms; t += 20) {
+        if (server) xqc_bondtun_call_heard(&f->conn, 1);
+        f->send_ctls[1].ctl_delivered += (uint64_t)moves * 125000 / 50;
+        int on0 = others_on(f, 20, server ? NONE : 0, 0);
+        if (t >= ms - 1000) n += on0;
+    }
+    return n;
+}
+
+/* A call never costs the phone its speed: with only a weak line beside the
+ * call's, the data stays where the call is. */
+static void
+a_weak_line_is_not_enough(void)
+{
+    static const struct { int server, home, other, moves, full; int shares; } want[] = {
+        {1, 200, 150, 150, 1, 0}, /* a good line: the data goes there, busy or not */
+        {1, 200, 150, 5, 0, 0},   /* and little data is no sign of a weak one */
+        {1, 200, 2, 2, 1, 1},     /* known to be weak as the call begins */
+        {1, 200, 150, 2, 1, 1},   /* it looked good and isn't */
+        {1, 1, 1, 2, 1, 1},       /* nothing was going on as the call began */
+        {1, 1, 1, 60, 1, 0},
+        {0, 10, 5, 5, 1, 0},      /* uploads: 2 Mbit/s is enough to keep the audio clear */
+        {0, 10, 1, 1, 1, 1},
+        {0, 10, 5, 0, 1, 1},      /* it stopped passing anything on */
+    };
+    for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        wlb_test_fixture_t f;
+        int n = call_beside(&f, want[i].server, want[i].home, want[i].other, want[i].moves, want[i].full, 6000);
+        printf(" [%d]", n);
+        CU_ASSERT_EQUAL(n > 0, want[i].shares);
+        /* the call itself stays put either way */
+        CU_ASSERT_EQUAL(xqc_bondtun_call_path(&f.conn, 1, want[i].server ? NONE : 0), 0);
+        wlb_test_teardown(&f);
+    }
+}
+
+/* Sharing holds for that call only: the next one is looked at afresh. */
+static void
+each_call_is_judged_afresh(void)
+{
+    wlb_test_fixture_t f;
+    CU_ASSERT(call_beside(&f, 1, 200, 2, 2, 1, 2000) > 0);
+    f.cong_states[1].bandwidth_Bps = 150 * 125000;
+    f.send_ctls[1].ctl_bytes_in_flight = 0;
+    int same = 0, next = 0;
+    for (int t = 0; t < 1000; t += 20) {
+        xqc_bondtun_call_heard(&f.conn, 1);
+        same += others_on(&f, 20, NONE, 0);
+    }
+    CU_ASSERT(same > 0);
+    wlb_test_clock_advance(4000000);
+    (void)others_on(&f, 20, NONE, 0);
+    for (int t = 0; t < 2000; t += 20) {
+        xqc_bondtun_call_heard(&f.conn, 1);
+        int n = others_on(&f, 20, NONE, 0);
+        if (t >= 1000) next += n;
+    }
+    CU_ASSERT_EQUAL(next, 0);
     wlb_test_teardown(&f);
 }
 
@@ -345,6 +420,8 @@ main(void)
     CU_add_test(s, "it leaves a line too bad for a call", leaves_a_line_too_bad);
     CU_add_test(s, "it stays through a bad moment", stays_through_a_bad_moment);
     CU_add_test(s, "other traffic keeps off its line", others_keep_off);
+    CU_add_test(s, "a weak line beside it: the data shares the call's", a_weak_line_is_not_enough);
+    CU_add_test(s, "each call is judged afresh", each_call_is_judged_afresh);
     CU_add_test(s, "data uses the line after the call", data_returns_after);
     CU_add_test(s, "a download returns after the call", heavy_flow_returns);
     CU_add_test(s, "one line is shared", one_line_is_shared);

@@ -71,7 +71,7 @@ final class RelayManager {
     private let lineNames = LockedValue<[String]>([])
     var lastLineNames: [String] { lineNames.value }
     private var slots: [Key: Slot] = [:]
-    private var cooldown: [Key: UInt64] = [:]
+    private var resting = LinkRest<Key>()
     /// Borrowed lines benched for lag (LagBench), by label: a laggy line is
     /// laggy over every link. Kept across drops so a line that keeps going bad
     /// stays out longer each time.
@@ -201,11 +201,12 @@ final class RelayManager {
             for (place, l) in lenders where place != key.place && l.mask & (1 << key.uplink) != 0
                 && Self.pathLabel(l.name, key.uplink) == slot.label {
                 let to = Key(place: place, uplink: key.uplink)
-                guard let other = links[place.link], picks.uses(l.name, other.info.kind), now >= cooldown[to] ?? 0,
+                guard let other = links[place.link], picks.uses(l.name, other.info.kind), resting.allows(to, now: now),
                       LinkChoice.moves(from: inUse, to: .init(rank: other.info.kind.rank, firstMs: l.firstSeen,
                                                               heardMs: l.lastSeen), now: now) else { continue }
                 log.notice("[relay] moving \(slot.label, privacy: .public): \(key.place.link, privacy: .public) -> \(place.link, privacy: .public)")
                 removeSlot(key)
+                if LinkChoice.silent(inUse, now: now) { resting.rest(key, now: now) }
                 ensureSlot(place, uplink: key.uplink, name: l.name)
                 break
             }
@@ -276,7 +277,7 @@ final class RelayManager {
             }
         }
         // the ones switched on: those that answered lately now, the rest once they answer
-        cooldown.removeAll()
+        resting.clear()
         let now = Self.nowMs()
         for (place, l) in lenders where !l.refusedKey && now < l.lastSeen + 12_000 {
             for u in 0..<UInt8(BT_UPLINKS) where l.mask & (1 << u) != 0 { ensureSlot(place, uplink: u, name: l.name) }
@@ -287,7 +288,7 @@ final class RelayManager {
     private func dropSlot(_ key: Key, why: String) {
         log.notice("[relay] removing \(self.slots[key]?.label ?? "?", privacy: .public): \(why, privacy: .public)")
         removeSlot(key)
-        cooldown[key] = Self.nowMs() + 20_000
+        resting.rest(key, now: Self.nowMs())
     }
 
     private func removeSlot(_ key: Key) {
@@ -438,7 +439,7 @@ final class RelayManager {
         let key = Key(place: place, uplink: uplink)
         let role = picks.role(LinkPicks.device(name))
         guard slots[key] == nil, role != .off, let link = links[place.link], picks.uses(name, link.info.kind), let token, engine.canAddPaths else { return }
-        if let until = cooldown[key], Self.nowMs() < until { return }
+        guard resting.allows(key, now: Self.nowMs()) else { return }
         let label = Self.pathLabel(name, uplink)
         if let until = benchedUntil[label], Self.nowMs() < until { return }
         // the same lender answering at a second address, or over a second link, is the same line: one path, not two
@@ -473,7 +474,7 @@ final class RelayManager {
         guard handle >= 0 else {
             log.error("[relay] add_path failed for \(label, privacy: .public)")
             close(fd)
-            cooldown[key] = Self.nowMs() + 20_000
+            resting.rest(key, now: Self.nowMs())
             return
         }
         let source = PathReadSource(

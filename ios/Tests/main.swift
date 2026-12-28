@@ -894,6 +894,29 @@ do {
     let dead = LinkChoice.InUse(rank: 0, answeredMs: 94_000)
     check(LinkChoice.moves(from: dead, to: .init(rank: 1, firstMs: 97_000, heardMs: 97_000), now: 100_000), "Wi-Fi silent: Bluetooth takes over")
     check(!LinkChoice.moves(from: dead, to: .init(rank: 1, firstMs: 0, heardMs: 93_000), now: 100_000), "both silent: stays put")
+
+    // Both links answer questions, but no line over either gets through: ten
+    // minutes of RelayManager's once-a-second look. Without a rest the line
+    // moved over 180 times.
+    var rest = LinkRest<Int>()
+    var on = 1, since: UInt64 = 100_000, moved = 0
+    for now in stride(from: UInt64(101_000), through: 700_000, by: 1000) {
+        let from = LinkChoice.InUse(rank: on, answeredMs: since)
+        let to = LinkChoice.Other(rank: 1 - on, firstMs: 0, heardMs: now)
+        guard rest.allows(1 - on, now: now), LinkChoice.moves(from: from, to: to, now: now) else { continue }
+        if LinkChoice.silent(from, now: now) { rest.rest(on, now: now) }
+        on = 1 - on
+        since = now
+        moved += 1
+    }
+    check(moved > 2 && moved < 40, "a line nobody answers doesn't bounce between two links: \(moved)")
+    var again = LinkRest<String>()
+    again.rest("a", now: 0)
+    check(!again.allows("a", now: 19_999) && again.allows("a", now: 20_000) && again.allows("b", now: 0), "rests 20 s, alone")
+    again.rest("a", now: 21_000)
+    check(!again.allows("a", now: 60_000) && again.allows("a", now: 61_000), "again soon: twice as long")
+    again.rest("a", now: 500_000)
+    check(again.allows("a", now: 520_000), "much later: 20 s again")
 }
 
 // Links switched on and off by hand.

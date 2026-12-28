@@ -186,18 +186,23 @@ off_leaves_uploads_alone(void)
 }
 
 /* A call has the quick line to itself. The other one is all the data has, so
- * data doesn't wait for the quick one, and goes there again after the call. */
+ * data doesn't wait for the quick one, and goes there again after the call.
+ * (The other could carry the data as the call began, or they'd share the quick
+ * one: call_line_test.c.) */
 static void
 a_calls_line_is_not_the_better_one(void)
 {
     wlb_test_fixture_t f;
     phone(&f);
     line(&f, 0, 100, 32000);
-    line(&f, 1, 5000, 32000);
+    xqc_path_ctx_t *weak = line(&f, 1, 100, 32000);
+    f.cong_states[0].bandwidth_Bps = f.cong_states[1].bandwidth_Bps = 1250000;
     for (int i = 0; i < 50; i++) {
         wlb_test_clock_advance(20 * MS);
         CU_ASSERT_EQUAL(xqc_bondtun_call_path(&f.conn, 1, 0), 0);
     }
+    CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 1);
+    weak->path_send_ctl->ctl_srtt = weak->path_send_ctl->ctl_latest_rtt = 5000 * MS;
     CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 1);
     wlb_test_clock_advance(4000 * MS);
     CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 0);
