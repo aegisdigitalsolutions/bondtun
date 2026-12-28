@@ -1,0 +1,210 @@
+<!doctype html>
+<!-- Bondtun's terminal page: xterm.js with a row of the keys a phone keyboard
+     lacks. The iPhone, iPad and Android apps show it in a web view; it loads
+     nothing from anywhere and the bytes come and go through the app.
+     terminal/build.sh makes terminal.html (what the apps ship) from this.
+
+     App → page: bt.view() output only · bt.out(base64) · bt.paste(text) · bt.end(text)
+     Page → app, as JSON text: {t:"size",c,r} {t:"in",d:base64} {t:"ack"} {t:"copy",d:text} {t:"paste"} {t:"keyboard"} -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>/*@xterm.css@*/</style>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1116; overflow: hidden; overscroll-behavior: none; }
+  body { display: flex; flex-direction: column; -webkit-user-select: none; user-select: none; }
+  #term { flex: 1; min-height: 0; padding: 4px 0 0 6px; touch-action: none; }
+  #keys { display: flex; gap: 6px; padding: 6px; overflow-x: auto; background: #161b22; flex: none; scrollbar-width: none; }
+  #keys::-webkit-scrollbar { display: none; }
+  #keys button {
+    flex: none; min-width: 42px; height: 38px; padding: 0 10px; border: 0; border-radius: 8px;
+    background: #2a323d; color: #e6edf3; font: 500 15px -apple-system, system-ui, sans-serif;
+    touch-action: pan-x; -webkit-tap-highlight-color: transparent;
+  }
+  #keys button.on { background: #3ddc97; color: #00210f; }
+  .viewer #keys { display: none; }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<div id="keys"></div>
+<script>/*@xterm.js@*/</script>
+<script>/*@addon-fit.js@*/</script>
+<script>
+(function () {
+  var post = function (m) {
+    var s = JSON.stringify(m);
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bt) window.webkit.messageHandlers.bt.postMessage(s);
+    else if (window.BondtunHost) window.BondtunHost.post(s);
+  };
+  var term = new Terminal({
+    fontSize: 12, scrollback: 5000, cursorBlink: true,
+    fontFamily: 'ui-monospace, Menlo, "Roboto Mono", "Droid Sans Mono", monospace',
+    theme: { background: '#0e1116', foreground: '#e6edf3', cursor: '#3ddc97', selectionBackground: '#3a4a5c' }
+  });
+  var fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  var box = document.getElementById('term');
+  term.open(box);
+  var viewer = false, ended = false, ctrl = false, alt = false;
+
+  function b64(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+  function send(text) { if (!ended && !viewer) post({ t: 'in', d: b64(new TextEncoder().encode(text)) }); }
+
+  // A phone keyboard's "smart" punctuation breaks commands.
+  function plain(s) {
+    return s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\u2014/g, '--')
+      .replace(/\u2013/g, '-').replace(/\u2026/g, '...').replace(/\u00a0/g, ' ');
+  }
+  var pasting = false;
+  term.onData(function (d) {
+    if (pasting) return send(d);
+    d = plain(d);
+    if (ctrl && d.length === 1) {
+      var c = d.toUpperCase().charCodeAt(0);
+      if (c === 32) d = '\x00';
+      else if (c >= 64 && c < 96) d = String.fromCharCode(c & 31);
+    }
+    if (alt && d.length === 1) d = '\x1b' + d;
+    if (ctrl || alt) { ctrl = alt = false; paint(); }
+    send(d);
+  });
+  term.onBinary(function (d) {
+    var a = new Uint8Array(d.length);
+    for (var i = 0; i < d.length; i++) a[i] = d.charCodeAt(i) & 255;
+    if (!ended && !viewer) post({ t: 'in', d: b64(a) });
+  });
+  term.onResize(function (e) { post({ t: 'size', c: e.cols, r: e.rows }); });
+
+  var arrow = function (l) { return function () { term.input((term.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[') + l); }; };
+  var type = function (s) { return function () { term.input(s); }; };
+  var list = [
+    ['Esc', type('\x1b')], ['Tab', type('\t')],
+    ['Ctrl', function () { ctrl = !ctrl; paint(); }], ['Alt', function () { alt = !alt; paint(); }],
+    ['\u2191', arrow('A'), 1], ['\u2193', arrow('B'), 1], ['\u2190', arrow('D'), 1], ['\u2192', arrow('C'), 1],
+    ['^C', type('\x03')], ['Paste', function () { post({ t: 'paste' }); }], ['Copy', copy],
+    ['A\u2212', function () { size(-1); }], ['A+', function () { size(1); }],
+    ['|', type('|')], ['/', type('/')], ['-', type('-')], ['~', type('~')],
+    ['PgUp', type('\x1b[5~'), 1], ['PgDn', type('\x1b[6~'), 1], ['Home', type('\x1b[H')], ['End', type('\x1b[F')]
+  ];
+  var bar = document.getElementById('keys'), buttons = {};
+  list.forEach(function (k) {
+    var b = document.createElement('button');
+    b.textContent = k[0];
+    buttons[k[0]] = b;
+    // the keyboard stays up: the button never takes the focus
+    b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    b.addEventListener('click', function (e) { e.preventDefault(); if (!held) k[1](); held = false; });
+    var timer = 0, held = false;
+    var stop = function () { clearInterval(timer); clearTimeout(timer); timer = 0; };
+    if (k[2]) {
+      b.addEventListener('pointerdown', function () {
+        held = false; stop();
+        timer = setTimeout(function () { held = true; k[1](); timer = setInterval(k[1], 70); }, 400);
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { b.addEventListener(n, stop); });
+    }
+    b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    bar.appendChild(b);
+  });
+  function paint() {
+    buttons.Ctrl.className = ctrl ? 'on' : '';
+    buttons.Alt.className = alt ? 'on' : '';
+  }
+  function size(by) {
+    term.options.fontSize = Math.min(24, Math.max(7, term.options.fontSize + by));
+    refit();
+  }
+
+  // What is selected (long press picks a word), else what is on the screen.
+  function copy() {
+    var s = term.getSelection();
+    if (!s) {
+      var b = term.buffer.active, rows = [];
+      for (var i = 0; i < term.rows; i++) {
+        var l = b.getLine(b.viewportY + i);
+        if (!l) continue;
+        var text = l.translateToString(true);
+        if (l.isWrapped && rows.length) rows[rows.length - 1] += text; else rows.push(text);
+      }
+      s = rows.join('\n').replace(/\n+$/, '');
+    }
+    term.clearSelection();
+    post({ t: 'copy', d: s });
+  }
+
+  // Touch: drag scrolls (in a full-screen program, like vim or less, it sends
+  // arrow keys), tap brings the keyboard up, long press picks a word.
+  var y = 0, moved = 0, rest = 0, press = 0, chose = false;
+  function cell() { return box.querySelector('.xterm-screen').getBoundingClientRect(); }
+  box.addEventListener('touchstart', function (e) {
+    if (e.touches.length !== 1) return;
+    var t = e.touches[0];
+    y = t.clientY; moved = rest = 0; chose = false;
+    clearTimeout(press);
+    press = setTimeout(function () { chose = true; pick(t.clientX, t.clientY); }, 500);
+    e.stopPropagation();
+  }, { capture: true, passive: true });
+  box.addEventListener('touchmove', function (e) {
+    e.stopPropagation(); e.preventDefault();
+    if (e.touches.length !== 1 || chose) return;
+    var h = cell().height / term.rows, d = y - e.touches[0].clientY;
+    y = e.touches[0].clientY; moved += Math.abs(d); rest += d;
+    if (moved > 8) clearTimeout(press);
+    var n = Math.trunc(rest / h);
+    if (!n) return;
+    rest -= n * h;
+    if (term.buffer.active.type === 'alternate') {
+      if (!viewer) for (var i = 0; i < Math.abs(n); i++) arrow(n > 0 ? 'B' : 'A')();
+    } else term.scrollLines(n);
+  }, { capture: true, passive: false });
+  box.addEventListener('touchend', function (e) {
+    clearTimeout(press);
+    e.stopPropagation(); e.preventDefault();
+    if (!chose && moved <= 8) { term.clearSelection(); if (!viewer) { term.focus(); post({ t: 'keyboard' }); } }
+  }, { capture: true, passive: false });
+  box.addEventListener('touchcancel', function () { clearTimeout(press); }, true);
+  function pick(px, py) {
+    var r = cell(), col = Math.floor((px - r.left) / (r.width / term.cols));
+    var row = Math.floor((py - r.top) / (r.height / term.rows)) + term.buffer.active.viewportY;
+    var l = term.buffer.active.getLine(row);
+    if (!l) return;
+    var s = l.translateToString(false), a = col, b = col;
+    if (!s[col] || s[col] === ' ') return;
+    while (a > 0 && s[a - 1] !== ' ') a--;
+    while (b < s.length && s[b] !== ' ' && s[b] !== undefined) b++;
+    term.select(a, row, b - a);
+  }
+
+  function refit() { try { fit.fit(); } catch (e) { /* not on screen yet */ } }
+  new ResizeObserver(refit).observe(box);
+
+  window.bt = {
+    view: function () {
+      viewer = true;
+      document.body.className = 'viewer';
+      term.options.disableStdin = true; term.options.convertEol = true; term.options.cursorBlink = false;
+      term.write('\x1b[?25l');
+      refit();
+    },
+    out: function (d) {
+      var s = atob(d), a = new Uint8Array(s.length);
+      for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+      term.write(a, function () { post({ t: 'ack' }); });
+    },
+    paste: function (s) { pasting = true; try { term.paste(s); } finally { pasting = false; } },
+    copy: copy,
+    end: function (s) { ended = true; term.options.disableStdin = true; term.write('\r\n\x1b[2m' + s + '\x1b[0m\r\n'); }
+  };
+  refit();
+  post({ t: 'size', c: term.cols, r: term.rows });
+})();
+</script>
+</body>
+</html>

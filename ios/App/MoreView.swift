@@ -58,6 +58,9 @@ struct MoreView: View {
 private struct SwitchesSection: View {
     @EnvironmentObject var store: ConfigStore
     @EnvironmentObject var tunnel: TunnelService
+    // on this device only, never in a profile: a profile can't turn them on
+    @AppStorage(ServerSwitch.buttons) private var serverButtons = false
+    @AppStorage(ServerSwitch.terminal) private var serverTerminal = false
 
     var body: some View {
         Section {
@@ -83,11 +86,22 @@ private struct SwitchesSection: View {
                     NavigationLink("Open the Wi-Fi Aware test") { AwareTestView() }
                 }
             }
+            row("Server buttons", "Your server's status, log, restart and update, from here.",
+                on: serverButtons) { serverButtons = $0; lockServerIfOff() }
+            row("Server terminal", "Type anything on your server, like Termius.",
+                on: serverTerminal) { serverTerminal = $0; lockServerIfOff() }
+            if serverButtons || serverTerminal {
+                NavigationLink("Open Server") { ServerControlView() }
+            }
         } header: {
             Text("Switches")
         } footer: {
-            Text("For this device only, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test doesn't). Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.")
+            Text("For this device only, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test and the two server ones don't). Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.")
         }
+    }
+
+    private func lockServerIfOff() {
+        if !serverButtons && !serverTerminal { ServerControl.shared.lock() }
     }
 
     /// Switched off: a test still running ends, in the app and in the tunnel.
@@ -136,6 +150,10 @@ private struct LicensesView: View {
     • xquic (mp0rta fork of alibaba/xquic), Copyright (c) 2022 Alibaba Group Holding Limited, Apache License 2.0
     • lwIP, Copyright (c) 2001-2002 Swedish Institute of Computer Science, BSD-3-Clause
     • BoringSSL, Copyright The BoringSSL Authors, OpenSSL / ISC licenses
+
+    Server control includes:
+    • xterm.js, Copyright (c) 2017-2019 The xterm.js authors, 2014-2016 SourceLair Private Company, 2012-2013 Christopher Jeffrey, MIT License
+    • Go and golang.org/x/crypto, Copyright The Go Authors, BSD-3-Clause
 
     Apache License 2.0: you may not use these files except in compliance with
     the License. You may obtain a copy at
