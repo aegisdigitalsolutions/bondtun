@@ -75,28 +75,13 @@ enum SuperNetwork {
         return netmask == expected ? ones : nil
     }
 
-    /// This device's local networks: Wi-Fi (en0) and its Personal Hotspot
-    /// (bridge100). Not cellular, nor the tunnel: no other device reaches it there.
+    /// This device's local networks (LocalLinks): not cellular, nor the
+    /// tunnel, where no other device reaches it.
     static func localNetworks() -> [NetLan] {
-        var out: [NetLan] = []
-        var ifap: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifap) == 0, let first = ifap else { return [] }
-        defer { freeifaddrs(ifap) }
-        for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let ifa = p.pointee
-            let name = String(cString: ifa.ifa_name)
-            guard name == "en0" || name.hasPrefix("bridge"),
-                  (ifa.ifa_flags & UInt32(IFF_UP)) != 0,
-                  let addr = ifa.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
-                  let mask = ifa.ifa_netmask else { continue }
-            let a = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
-            let m = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
-            var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            var copy = a
-            guard inet_ntop(AF_INET, &copy, &buf, socklen_t(INET_ADDRSTRLEN)) != nil,
-                  let prefix = prefixLength(netmask: UInt32(bigEndian: m)) else { continue }
-            out.append(NetLan(ip: String(cString: buf), prefix: prefix, iface: name))
+        LocalLinks.current().compactMap { l in
+            guard let prefix = prefixLength(netmask: l.mask) else { return nil }
+            let ip = "\(l.ip >> 24).\((l.ip >> 16) & 255).\((l.ip >> 8) & 255).\(l.ip & 255)"
+            return NetLan(ip: ip, prefix: prefix, iface: l.name)
         }
-        return out
     }
 }

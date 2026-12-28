@@ -100,8 +100,16 @@ S26 (Samsung settings):
 - Data saver off (or Bondtun allowed with it on).
 - The CA: Settings → Security and privacy → More security settings → Install
   from device storage → CA certificate → `bondtun-ca.crt`.
+- Several links between your devices at once: every device looks for the others
+  on its Wi-Fi, its own hotspot, Bluetooth and cables, and lends on all of
+  them. Lines shows which link each one is on. A device reached over two links
+  is one line: it uses Wi-Fi or a hotspot first, and Bluetooth or a cable when
+  that stops. For several devices on Bluetooth, let the S26 share: turn its
+  Bluetooth tethering on first, then connect each device. Give every device
+  its own name (Lines → This device's name), or two count as one.
 - An iPhone's cellular as one more line for the S26: Profile → Lines →
-  borrow-cellular on. On the iPhone: join the S26's Wi-Fi hotspot, connect
+  borrow-cellular on. On the iPhone: join the S26's Wi-Fi hotspot (or share its
+  own hotspot or Bluetooth with the S26), connect
   Bondtun, Lines → Share this device's cellular (same team key). It uses the
   iPhone's data. Home shows the line by the iPhone's name; when the iPhone
   leaves, the S26 drops it within about 10 seconds and carries on. Two iPhones

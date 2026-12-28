@@ -130,10 +130,10 @@ private struct FoundDevices: View {
         } else if lenders.isEmpty {
             HStack {
                 ProgressView()
-                Text("Looking for devices on this Wi-Fi…").font(.footnote).foregroundColor(.secondary)
+                Text("Looking for devices on every link…").font(.footnote).foregroundColor(.secondary)
             }
         }
-        ForEach(lenders, id: \.address) { l in
+        ForEach(lenders, id: \.self) { l in
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Image(systemName: "iphone.radiowaves.left.and.right").foregroundColor(.btAccent)
@@ -141,11 +141,13 @@ private struct FoundDevices: View {
                     Spacer()
                     if l.refusedKey {
                         Pill(text: "Different team key", color: .btBad)
+                    } else if l.backup == true {
+                        Pill(text: "Backup", color: .secondary)
                     } else {
                         Pill(text: "\(l.linesInUse) in use", color: l.linesInUse > 0 ? .btGood : .secondary)
                     }
                 }
-                Text("\(l.address) · shares \(l.lines.isEmpty ? "nothing right now" : l.lines.joined(separator: " + "))")
+                Text("\(l.link.map { "Over \($0) · " } ?? "")\(l.address) · shares \(l.lines.isEmpty ? "nothing right now" : l.lines.joined(separator: " + "))")
                     .font(.caption).foregroundColor(.secondary)
             }
         }

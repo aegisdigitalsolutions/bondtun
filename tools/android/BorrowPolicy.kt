@@ -27,6 +27,9 @@ data class LineHealth(
  * after 8 seconds instead of 15, because an iPhone leaves the hotspot more
  * often than the S26 leaves an iPhone.
  *
+ * A lender goes by its [key]: its address, and the link when it is one of its
+ * own (Bluetooth, a cable), since every iPhone's hotspot is 172.20.10.1.
+ *
  * Times are milliseconds on one clock that never goes back. One thread.
  */
 class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
@@ -38,9 +41,11 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
 
     private val lines = HashMap<String, Line>()
     private val cooldown = HashMap<String, Long>()
-    /** Kept after a line is gone, so one that keeps going bad stays out longer each time. */
+    /** By label: a laggy line is laggy over every link. Kept after a line is gone, so one that keeps going bad stays out longer each time. */
     private val benches = HashMap<String, Bench>()
     private var probedMs: Long? = null
+    /** Since when a device borrowed over Bluetooth or a cable has also answered elsewhere, by label. */
+    private val betterSince = HashMap<String, Long>()
 
     /** Ask the sharing devices now? Every 2 s for the first 20 s, then every 10 s. */
     fun probeDue(now: Long): Boolean {
@@ -52,33 +57,55 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
     }
 
     /**
-     * The device at [address] offers its lines ([uplinks]: 1 cellular, 2
+     * The device at [key] offers its lines ([uplinks]: 1 cellular, 2
      * Wi-Fi): the name for a new line to it, or null when there is none to add.
      */
-    fun offer(address: String, name: String, uplinks: Int, now: Long): String? {
-        if (uplinks and CELLULAR == 0 || address in lines) return null
-        if (now < (cooldown[address] ?: 0)) return null
-        val label = label(name, address)
+    fun offer(key: String, name: String, uplinks: Int, now: Long): String? {
+        if (uplinks and CELLULAR == 0 || key in lines) return null
+        if (now < (cooldown[key] ?: 0)) return null
+        val label = label(name, key.substringBefore('%'))
+        if (now < (benches[label]?.untilMs ?: 0)) return null
         // one device answering at two addresses is one line, not two
         return label.takeIf { l -> lines.values.none { it.label == l } }
     }
 
-    fun added(address: String, label: String, now: Long) {
-        lines[address] = Line(label, now)
+    /**
+     * The line to drop first, because its device now also answers at [key], on
+     * this phone's Wi-Fi or hotspot, which beats Bluetooth; or null. It has to
+     * have answered there for 10 seconds, so a line never follows a link that
+     * comes and goes.
+     */
+    fun replaces(key: String, name: String, uplinks: Int, now: Long): String? {
+        if (ownLink(key) || uplinks and CELLULAR == 0 || now < (cooldown[key] ?: 0)) return null
+        val label = label(name, key)
+        val old = lines.entries.firstOrNull { it.value.label == label && ownLink(it.key) }?.key ?: return null
+        val since = betterSince.getOrPut(label) { now }
+        if (now - since > BETTER_GONE_MS) {
+            betterSince[label] = now // that was another time
+            return null
+        }
+        return old.takeIf { now - since >= SETTLED_MS }
     }
 
-    fun removed(address: String) {
-        lines.remove(address)
+    fun added(key: String, label: String, now: Long) {
+        lines[key] = Line(label, now)
+        betterSince.remove(label)
+    }
+
+    /** Asks again at once: the device may still be there on another link. */
+    fun removed(key: String) {
+        lines.remove(key)
+        probedMs = null
     }
 
     /** Leave this device alone for a while (its line could not be added, say). */
-    fun rest(address: String, now: Long) {
-        cooldown[address] = now + REST_MS
+    fun rest(key: String, now: Long) {
+        cooldown[key] = now + REST_MS
     }
 
     /** Once a second per line: why it has to go now (it then rests for a while), or null. */
-    fun check(address: String, now: Long, h: LineHealth): String? {
-        val line = lines[address] ?: return null
+    fun check(key: String, now: Long, h: LineHealth): String? {
+        val line = lines[key] ?: return null
         val age = now - line.addedMs
         val silent = if (h.ackedAgoMs < 0) age else minOf(age, h.ackedAgoMs)
         val why = when {
@@ -89,7 +116,7 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
             else -> null
         }
         if (why != null) {
-            rest(address, now)
+            rest(key, now)
             return why
         }
         if (age < WARMUP_MS || !laggy(h)) {
@@ -98,14 +125,13 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
         }
         val since = line.laggySince ?: now.also { line.laggySince = it }
         if (now - since < SUSTAIN_MS) return null
-        val last = benches[address]
+        val last = benches[line.label]
         val wait = if (last != null && now < last.untilMs + BENCH_LONGEST_MS) {
             minOf(last.waitMs * 2, BENCH_LONGEST_MS)
         } else {
             BENCH_FIRST_MS
         }
-        benches[address] = Bench(now + wait, wait)
-        cooldown[address] = now + wait
+        benches[line.label] = Bench(now + wait, wait)
         return "laggy, ${h.srttMs} ms against ${h.bestOtherMs} ms; back in ${wait / 1000} s"
     }
 
@@ -115,11 +141,18 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
     }
 
     companion object {
+        /** A lender's [address], and the link when it is on one of its own. */
+        fun key(address: String, link: Long?): String = if (link == null) address else "$address%$link"
+
+        private fun ownLink(key: String) = '%' in key
+
         const val CELLULAR = 1
         private const val STATUS_DOWN = 0
         private const val STATUS_BAD_TOKEN = 2
         private const val SILENT_MS = 8000L
         private const val REFUSED_MS = 1000
+        private const val SETTLED_MS = 10_000L
+        private const val BETTER_GONE_MS = 25_000L
         private const val REST_MS = 20_000L
         private const val WARMUP_MS = 5000L
         private const val SUSTAIN_MS = 5000L

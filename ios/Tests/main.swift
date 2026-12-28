@@ -726,5 +726,44 @@ do {
     check(!LenderHotspot.holdsWifi(gateway: nil, borrowed: [cell], now: 12_000), "no Wi-Fi: nothing to hold")
 }
 
+// Every local link at once (LocalLinks), and which one a borrowed line uses.
+do {
+    check(LocalLinks.kind(of: "en0") == .wifi && LocalLinks.kind(of: "bridge100") == .hotspot
+          && LocalLinks.kind(of: "en7") == .other, "links by name")
+    for n in ["pdp_ip0", "lo0", "utun4", "ipsec0", "awdl0", "llw0", "ap1", "anpi0"] {
+        check(LocalLinks.kind(of: n) == nil, "\(n) is no link")
+    }
+    let ip = { (s: String) in LenderHotspot.ipv4(s)! }
+    let wifi = LocalLink(name: "en0", kind: .wifi, ip: ip("192.168.43.20"), mask: ip("255.255.255.0"), index: 1)
+    let hotspot = LocalLink(name: "bridge100", kind: .hotspot, ip: ip("172.20.10.1"), mask: ip("255.255.255.240"), index: 2)
+    let far = ip("10.0.0.9"), own = [wifi.ip, hotspot.ip]
+    let onHotspot = LocalLinks.targets(on: hotspot, peers: [far, ip("172.20.10.3")], own: own)
+    check(Set(onHotspot) == Set((2...14).map { ip("172.20.10.\($0)") }) && onHotspot.count == 13,
+          "own hotspot: each joined device once, not itself nor a far one")
+    let onWifi = LocalLinks.targets(on: wifi, peers: [far, hotspot.ip], own: own)
+    check(onWifi.contains(far) && onWifi.count == 254, "Wi-Fi: its subnet and far peers")
+    check(!onWifi.contains(hotspot.ip), "never this phone's own hotspot address")
+    // Bluetooth to another iPhone while hosting: both hotspots are 172.20.10.1
+    let bluetooth = LocalLink(name: "en7", kind: .other, ip: ip("172.20.10.4"), mask: ip("255.255.255.240"), index: 3)
+    check(LocalLinks.targets(on: bluetooth, peers: [], own: own + [bluetooth.ip]).contains(ip("172.20.10.1")),
+          "the other iPhone's 172.20.10.1 is asked on its own link")
+    let large = LocalLink(name: "en0", kind: .wifi, ip: ip("10.0.5.20"), mask: ip("255.255.0.0"), index: 1)
+    check(LocalLinks.targets(on: large, peers: [], own: []) == [ip("10.0.0.1")], "large network: its router only")
+    check(LocalLinks.borrowable(3, on: .hotspot) == 1 && LocalLinks.borrowable(3, on: .wifi) == 3,
+          "the Wi-Fi of a device on this hotspot is this phone's own cellular")
+
+    let good = LinkChoice.InUse(rank: 0, answeredMs: 99_000)
+    let slow = LinkChoice.InUse(rank: 1, answeredMs: 99_000)
+    let other = LinkChoice.Other(rank: 0, firstMs: 50_000, heardMs: 98_000)
+    check(!LinkChoice.moves(from: good, to: other, now: 100_000), "as good: stays")
+    check(LinkChoice.moves(from: slow, to: other, now: 100_000), "Bluetooth to Wi-Fi")
+    check(!LinkChoice.moves(from: good, to: .init(rank: 1, firstMs: 0, heardMs: 99_500), now: 100_000), "never to Bluetooth while Wi-Fi answers")
+    check(!LinkChoice.moves(from: slow, to: .init(rank: 0, firstMs: 95_000, heardMs: 99_500), now: 100_000), "a new link settles first")
+    check(!LinkChoice.moves(from: slow, to: .init(rank: 0, firstMs: 0, heardMs: 80_000), now: 100_000), "not to one gone quiet")
+    let dead = LinkChoice.InUse(rank: 0, answeredMs: 94_000)
+    check(LinkChoice.moves(from: dead, to: .init(rank: 1, firstMs: 97_000, heardMs: 97_000), now: 100_000), "Wi-Fi silent: Bluetooth takes over")
+    check(!LinkChoice.moves(from: dead, to: .init(rank: 1, firstMs: 0, heardMs: 93_000), now: 100_000), "both silent: stays put")
+}
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

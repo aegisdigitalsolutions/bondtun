@@ -7,6 +7,8 @@ import com.mqvpn.sdk.core.MqvpnTunnel
 import com.mqvpn.sdk.native_.NativeBridge
 import com.mqvpn.sdk.runtime.ExecutorStoppedException
 import com.mqvpn.sdk.runtime.MqvpnExecutor
+import android.net.Network
+import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -23,8 +25,10 @@ import java.net.NetworkInterface
  * share, on the lenders' port, and leaves every decision to [BorrowPolicy].
  *
  * One per session, made only when the switch is on. The sockets are opened on
- * an IO thread and tied to no network: only [protect]ed, so Android sends them
- * to the local network the lender is on. Everything else, [lines] included,
+ * an IO thread and [protect]ed. A lender on this phone's Wi-Fi or its own
+ * hotspot is reached tied to no network, as Android routes it; one over
+ * Bluetooth or a cable only with the socket tied to that [Link]. A device on
+ * two links is one line, bonded once. Everything else, [lines] included,
  * runs on the engine thread. It adds to a tunnel that is up and never holds
  * one up: whatever goes wrong here is logged and the phone's own lines go on.
  */
@@ -44,12 +48,16 @@ internal class BorrowedLines(
         var helloMs = SystemClock.uptimeMillis() // adding it said the first one
     }
 
-    private class Wanted(val address: String, val label: String)
+    /** Where a lender is: its address, on a link of its own or ([network] null) wherever Android routes it. */
+    private class Wanted(val key: String, val address: String, val label: String, val network: Network?)
 
     private val policy = BorrowPolicy(lagLimitMs, SystemClock.uptimeMillis())
-    private val lines = LinkedHashMap<String, Line>() // the lender's address -> its line
-    private var asked = emptySet<String>()
-    private var probeFd = -1
+    private val lines = LinkedHashMap<String, Line>() // BorrowPolicy.key -> its line
+    /** The search's sockets, one per link (null: Android's own routing), and who was asked on each. */
+    private class Search(val fd: Int) {
+        var asked = emptySet<String>()
+    }
+    private val searches = HashMap<Network?, Search>()
     private var closed = false
 
     fun start(scope: CoroutineScope) {
@@ -71,40 +79,59 @@ internal class BorrowedLines(
 
     /** Once a second, from an IO thread. False: the session is over. */
     private suspend fun round(): Boolean {
-        if (!executor.call { closed || probeFd >= 0 }) {
-            open { fd -> if (closed || probeFd >= 0) false else true.also { probeFd = fd } }
+        val own = ownAddresses()
+        val targets = LinkedHashMap<Network?, List<String>>()
+        targets[null] = BorrowPolicy.targets(lenders(), own)
+        for (l in links()) targets[l.network] = BorrowPolicy.targets(l.addresses, own)
+        val missing = executor.call {
+            if (closed) null else {
+                closeSearches { it !in targets }
+                targets.keys.filter { it !in searches }
+            }
+        } ?: return false
+        for (n in missing) open(n) { fd ->
+            if (closed || n in searches) false else true.also { searches[n] = Search(fd) }
         }
-        val targets = BorrowPolicy.targets(lenders(), ownAddresses())
         val wanted = executor.call { if (closed) null else tick(targets) } ?: return false
-        for (w in wanted) open { fd -> !closed && add(w, fd) }
+        for (w in wanted) open(w.network) { fd -> !closed && add(w, fd) }
         return true
     }
 
     /** A protected socket for [take] (engine thread), closed again when it doesn't take it. */
-    private suspend fun open(take: (Int) -> Boolean) {
+    private suspend fun open(network: Network?, take: (Int) -> Boolean) {
         val fd = NativeBridge.relaySocket()
         if (fd < 0) return
         var taken = false
         try {
             // unprotected, it would go into the tunnel and never reach the lender
-            taken = protect(fd) && executor.call { take(fd) }
+            taken = protect(fd) && (network == null || tie(fd, network)) && executor.call { take(fd) }
         } finally {
             if (!taken) NativeBridge.closeFd(fd)
         }
     }
 
+    /** False when the link has just gone. */
+    private fun tie(fd: Int, network: Network): Boolean = try {
+        // fromFd duplicates the descriptor; tying the duplicate ties the socket
+        ParcelFileDescriptor.fromFd(fd).use { network.bindSocket(it.fileDescriptor) }
+        true
+    } catch (e: java.io.IOException) {
+        Log.w(TAG, "borrowing: could not use $network", e)
+        false
+    }
+
     // ---- engine thread ----
 
     /** Looks after the lines there are; the ones to add now come back. */
-    private fun tick(targets: List<String>): List<Wanted> {
+    private fun tick(targets: Map<Network?, List<String>>): List<Wanted> {
         val now = SystemClock.uptimeMillis()
         if (lines.isNotEmpty()) {
             val paths = tunnel.getPaths()
-            for ((address, line) in lines.entries.toList()) {
+            for ((key, line) in lines.entries.toList()) {
                 val st = tunnel.relayStatus(line.handle)
                 if (st == null) {
-                    drop(address, "the engine let it go")
-                    policy.rest(address, now)
+                    drop(key, "the engine let it go")
+                    policy.rest(key, now)
                     continue
                 }
                 val health = LineHealth(
@@ -115,9 +142,9 @@ internal class BorrowedLines(
                     bestOtherMs = paths.filter { it.handle != line.handle && it.status in CARRYING && it.srttMs > 0 }
                         .minOfOrNull { it.srttMs.toInt() },
                 )
-                val why = policy.check(address, now, health)
+                val why = policy.check(key, now, health)
                 if (why != null) {
-                    drop(address, why)
+                    drop(key, why)
                 } else if (now - line.helloMs >= HELLO_MS) {
                     line.helloMs = now
                     tunnel.relayHello(line.handle)
@@ -125,21 +152,32 @@ internal class BorrowedLines(
             }
         }
         // a line is only added to a tunnel that is up; one that is reconnecting is left alone
-        if (probeFd < 0 || tunnel.getState() != STATE_ESTABLISHED) return emptyList()
+        if (tunnel.getState() != STATE_ESTABLISHED) return emptyList()
         if (policy.probeDue(now)) {
-            asked = targets.toSet()
-            for (ip in targets) NativeBridge.relayProbe(probeFd, BorrowPolicy.bytes(ip) ?: continue, token)
+            for ((network, search) in searches) {
+                val ask = targets[network].orEmpty()
+                search.asked = ask.toSet()
+                for (ip in ask) NativeBridge.relayProbe(search.fd, BorrowPolicy.bytes(ip) ?: continue, token)
+            }
         }
         val wanted = mutableListOf<Wanted>()
-        while (true) {
-            val o = NativeBridge.relayReadOffer(probeFd) ?: break
-            val address = (0..3).joinToString(".") { (o[it].toInt() and 255).toString() }
-            if (address !in asked || wanted.any { it.address == address }) continue
-            val name = String(o, 5, o.size - 5, Charsets.UTF_8)
-            val label = policy.offer(address, name, o[4].toInt(), now) ?: continue
-            if (wanted.none { it.label == label }) wanted += Wanted(address, label)
+        for ((network, search) in searches) {
+            while (true) {
+                val o = NativeBridge.relayReadOffer(search.fd) ?: break
+                val address = (0..3).joinToString(".") { (o[it].toInt() and 255).toString() }
+                val key = BorrowPolicy.key(address, network?.networkHandle)
+                if (address !in search.asked || wanted.any { it.key == key }) continue
+                val name = String(o, 5, o.size - 5, Charsets.UTF_8)
+                policy.replaces(key, name, o[4].toInt(), now)?.let { drop(it, "its device is on a better link now") }
+                val label = policy.offer(key, name, o[4].toInt(), now) ?: continue
+                if (wanted.none { it.label == label }) wanted += Wanted(key, address, label, network)
+            }
         }
         return wanted
+    }
+
+    private fun closeSearches(which: (Network?) -> Boolean) {
+        for (n in searches.keys.filter(which)) searches.remove(n)?.let { NativeBridge.closeFd(it.fd) }
     }
 
     private fun add(w: Wanted, fd: Int): Boolean {
@@ -147,19 +185,19 @@ internal class BorrowedLines(
         val ip = BorrowPolicy.bytes(w.address) ?: return false
         val handle = tunnel.addRelayPath(fd, w.label, ip, token, backup)
         if (handle < 0) {
-            policy.rest(w.address, now)
+            policy.rest(w.key, now)
             log(2, "borrowing: ${w.label} at ${w.address} could not be added")
             return false
         }
-        lines[w.address] = Line(handle, fd, w.label)
-        policy.added(w.address, w.label, now)
-        log(1, "borrowing: added ${w.label} (${w.address})")
+        lines[w.key] = Line(handle, fd, w.label)
+        policy.added(w.key, w.label, now)
+        log(1, "borrowing: added ${w.label} (${w.address}${if (w.network != null) ", over Bluetooth or a cable" else ""})")
         return true
     }
 
-    private fun drop(address: String, why: String) {
-        val line = lines.remove(address) ?: return
-        policy.removed(address)
+    private fun drop(key: String, why: String) {
+        val line = lines.remove(key) ?: return
+        policy.removed(key)
         log(1, "borrowing: dropped ${line.label}: $why")
         // as PathManager drops one of the phone's own: remove, close, released
         tunnel.removePath(line.handle)
@@ -169,10 +207,10 @@ internal class BorrowedLines(
 
     /** The reactor found this line's socket closed behind us (PathManager.handleBadFd). False: not a borrowed line. */
     fun handleBadFd(handle: Long): Boolean {
-        val (address, line) = lines.entries.firstOrNull { it.value.handle == handle } ?: return false
-        lines.remove(address)
-        policy.removed(address)
-        policy.rest(address, SystemClock.uptimeMillis())
+        val (key, line) = lines.entries.firstOrNull { it.value.handle == handle } ?: return false
+        lines.remove(key)
+        policy.removed(key)
+        policy.rest(key, SystemClock.uptimeMillis())
         log(2, "borrowing: dropped ${line.label}: its socket was closed")
         // the number may be another socket's by now: not closed
         tunnel.removePath(handle)
@@ -185,8 +223,7 @@ internal class BorrowedLines(
         closed = true
         for (line in lines.values) NativeBridge.closeFd(line.fd)
         lines.clear()
-        if (probeFd >= 0) NativeBridge.closeFd(probeFd)
-        probeFd = -1
+        closeSearches { true }
     }
 
     companion object {
@@ -200,6 +237,9 @@ internal class BorrowedLines(
         /** Local addresses of the devices that may lend, given by the app (Tunnel.kt). Called from an IO thread. */
         @Volatile var lenders: () -> List<String> = { emptyList() }
 
+        /** The links Android doesn't route to by itself. Called from an IO thread. */
+        @Volatile var links: () -> List<Link> = { emptyList() }
+
         /** This phone's own addresses: its own lender must never be borrowed from. */
         private fun ownAddresses(): Set<String> =
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -209,10 +249,14 @@ internal class BorrowedLines(
     }
 }
 
+/** Another device's internet over Bluetooth or a cable, and where on it a lender may be. */
+class Link(val network: Network, val addresses: List<String>)
+
 /** The app's side of [BorrowedLines]. */
 object Borrowing {
     /** Where to look: the local addresses of your devices that share, asked for every second while borrowing. */
-    fun lookAt(addresses: () -> List<String>) {
+    fun lookAt(addresses: () -> List<String>, links: () -> List<Link>) {
         BorrowedLines.lenders = addresses
+        BorrowedLines.links = links
     }
 }
