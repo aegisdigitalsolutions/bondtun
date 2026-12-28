@@ -1159,17 +1159,20 @@ patch(WLB,
 # Each confirmation covers everything before it, so now, on phones only, both
 # kinds go out about four times a round trip: the engine's every 20 ms or
 # sooner (it promises the server 25), an app's (tools/engine/ack_thin.c) every
-# 50 ms or sooner. Ones that report a loss or carry data are not held. The
-# engine's are thinned on one line only: on two, simulated TCP-lane downloads
-# lost 15% to it.
+# 50 ms or sooner. Ones that report a loss or carry data are not held, and
+# the TCP lane's (QUIC streams) stay as they were: thinned, simulated lane
+# downloads lost 15 to 35%.
 patch("third_party/xquic/src/transport/xqc_send_ctl.h",
       "    uint64_t                    ctl_ack_sent_cnt;\n",
       "    uint64_t                    ctl_ack_sent_cnt;\n"
-      "    xqc_usec_t                  ctl_bt_ack_at; /* Bondtun 19: when the last ACK went out */\n",
+      "    /* Bondtun 19: when the last ACK went out; the last packet had stream data */\n"
+      "    xqc_usec_t                  ctl_bt_ack_at;\n"
+      "    uint8_t                     ctl_bt_got_stream;\n",
       "fewer confirmations: when each line last sent one")
 patch("third_party/xquic/src/transport/xqc_send_ctl.c",
       "    send_ctl->ctl_ack_sent_cnt = 0;\n",
-      "    send_ctl->ctl_ack_sent_cnt = 0;\n    send_ctl->ctl_bt_ack_at = 0;\n",
+      "    send_ctl->ctl_ack_sent_cnt = 0;\n    send_ctl->ctl_bt_ack_at = 0;\n"
+      "    send_ctl->ctl_bt_got_stream = 0;\n",
       "fewer confirmations: a new line has sent none")
 ACKS = f"{E}/third_party/xquic/src/transport/xqc_packet_out.c"
 sent = "    path->path_send_ctl->ctl_ack_sent_cnt++;\n"
@@ -1184,10 +1187,10 @@ patch("third_party/xquic/src/transport/xqc_recv_record.c",
       "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n",
       "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n"
       "\n"
-      "    /* Bondtun (tools/engine-patches.sh 19): a phone on one line confirms about four times\n"
-      "     * a round trip, not every second packet; the ACK timer sends the rest. */\n"
+      "    /* Bondtun (tools/engine-patches.sh 19): a phone confirms DATAGRAMs about four\n"
+      "     * times a round trip, not every second one; the ACK timer sends the rest. */\n"
       "    if (pns == XQC_PNS_APP_DATA && conn->conn_type == XQC_CONN_TYPE_CLIENT && !out_of_order\n"
-      "        && conn->active_path_count < 2\n"
+      "        && !send_ctl->ctl_bt_got_stream\n"
       "        && send_ctl->ctl_ack_eliciting_pkt[pns] >= ack_frequency)\n"
       "    {\n"
       "        xqc_usec_t due = send_ctl->ctl_bt_ack_at + xqc_min(send_ctl->ctl_srtt / 4, 20 * 1000);\n"
@@ -1202,6 +1205,12 @@ patch("third_party/xquic/src/transport/xqc_recv_record.c",
       "        }\n"
       "    }\n",
       "fewer confirmations: the engine's own")
+patch("third_party/xquic/src/transport/xqc_conn.c",
+      "        xqc_maybe_should_ack(c, path, pn_ctl, pns, out_of_order,\n",
+      "        send_ctl->ctl_bt_got_stream = /* Bondtun 19 */\n"
+      "            (packet_in->pi_frame_types & XQC_FRAME_BIT_STREAM) != 0;\n"
+      "        xqc_maybe_should_ack(c, path, pn_ctl, pns, out_of_order,\n",
+      "fewer confirmations: not the TCP lane's")
 patch("src/mqvpn_client.c",
       "static int\ncli_on_tun_packet_one(mqvpn_client_t *c,",
       open(f"{TOOLS}/engine/ack_thin.c").read() +
