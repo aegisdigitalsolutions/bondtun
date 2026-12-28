@@ -4,8 +4,10 @@ package com.faxe.bondtun
 import android.net.InetAddresses
 import android.net.Uri
 import com.faxe.bondtun.profile.EngineSettings
+import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.profile.ProfileValues
 import com.faxe.bondtun.profile.tunnelSiteName
+import com.mqvpn.sdk.core.backup.ServerChoice
 import com.mqvpn.sdk.core.borrow.LineRole
 import com.mqvpn.sdk.core.borrow.LinkPicks
 import com.mqvpn.sdk.core.model.MqvpnConfig
@@ -82,9 +84,10 @@ object ServerLink {
  * same way the iPhone reads its own (profile/ProfileCodec.kt EngineSettings).
  * Profiles made from the S26's earlier setup give exactly what it ran before:
  * both lines from the first packet, each connection and call on one line, DNS
- * on every line at once, no TCP lane.
+ * on every line at once, no TCP lane. [backup]: where to go when [exit] doesn't
+ * answer, used only while the profile's auto-switch is on.
  */
-fun engineConfig(exit: Exit, profile: ProfileValues, picks: LinkPicks = LinkPicks()): MqvpnConfig {
+fun engineConfig(exit: Exit, profile: ProfileValues, picks: LinkPicks = LinkPicks(), backup: Exit? = null): MqvpnConfig {
     val e = EngineSettings.from(profile, relayed = exit.relayed)
     // a main line picked in Links goes before the profile's scheduler and wifi/cellular
     val picked = picks.main != null
@@ -177,5 +180,9 @@ fun engineConfig(exit: Exit, profile: ProfileValues, picks: LinkPicks = LinkPick
         // [Lines] borrow-cellular: an iPhone's cellular as one more line
         borrowTeamKey = profile.borrowTeamKey,
         borrowedLagLimitMs = profile.borrowedLagLimitMs,
+        // the backup server, for a tunnel that reconnects
+        backupServer = backup?.takeIf { profile.bool(K.autoSwitch) && e.reconnect }?.let {
+            ServerChoice(it.host.trim(), it.port, tunnelSiteName(it.pin, profile).orEmpty(), it.key, it.pin.trim())
+        },
     )
 }

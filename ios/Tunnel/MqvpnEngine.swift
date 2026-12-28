@@ -457,6 +457,26 @@ final class MqvpnEngine: NSObject {
         scheduleTick(afterMs: 0)
     }
 
+    /// The backup server (engine-patches.sh 20): tries `server` from now on,
+    /// on the same lines, borrowed ones included. False: not now (the server
+    /// in use is just answering), nothing changed. Tick thread, never from an
+    /// engine callback.
+    func switchServer(_ server: ServerSettings, _ addr: ResolvedServerAddress) -> Bool {
+        guard connected, let c = client, server.pinUse != .refuse else { return false }
+        var sa = addr.storage
+        let ok = withUnsafePointer(to: &sa) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { p in
+                guard mqvpn_bondtun_switch_server(c, server.host, Int32(server.port), server.serverName, server.authKey,
+                                                  server.insecure ? 1 : 0, server.pin, p, addr.len) == 0 else { return false }
+                for (h, ctx) in relayCtx where !poisoned.contains(h) { _ = bt_relay_path_set_target(ctx, p, addr.len) }
+                return true
+            }
+        }
+        if ok { serverAddr = addr }
+        scheduleTick(afterMs: 0)
+        return ok
+    }
+
     /// A line was just added while the core waits out its reconnect backoff
     /// (5 s, doubling up to 60 s): try now instead of sitting out the wait
     /// with signal back. The core's own manual re-establishment from

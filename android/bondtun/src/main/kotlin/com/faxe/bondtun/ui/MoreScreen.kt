@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.Fix
 import com.faxe.bondtun.ProfileStore
@@ -71,6 +72,7 @@ fun MoreScreen() {
     val log by EventLog.entries.collectAsState()
     val profile by ProfileStore.profile.collectAsState()
     val values = profile.values
+    val config by ConfigStore.config.collectAsState()
     val unrestricted =
         ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
@@ -111,6 +113,13 @@ fun MoreScreen() {
                 "Keeps downloads fast when the upload is weak.",
                 checked = values.bool(K.thinConfirmations),
             ) { ProfileStore.set(K.thinConfirmations, if (it) null else "false") }
+            RowDivider()
+            ToggleRow(
+                "Switch to the backup server by itself",
+                config.backup?.let { "To ${it.name}, when your server doesn't answer for 20 seconds. You go back by hand." }
+                    ?: "When your server doesn't answer for 20 seconds. Pick a backup server in Location first.",
+                checked = values.bool(K.autoSwitch),
+            ) { ProfileStore.set(K.autoSwitch, if (it) "true" else null) }
         }
 
         val checks = Reliability.checks(

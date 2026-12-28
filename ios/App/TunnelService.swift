@@ -327,10 +327,22 @@ final class TunnelService: ObservableObject {
         proto.serverAddress = exit.host
         var settings = config.providerConfiguration(for: exit)
         linkPicks.merged(into: &settings)
-        proto.providerConfiguration = settings
         let oldRef = proto.passwordReference
+        let oldBackupRef = BackupServerSettings(providerConfiguration: proto.providerConfiguration)?.keyRef
         let newRef = try PSKStore.add(exit.key)
         proto.passwordReference = newRef
+        var newBackupRef: Data?
+        if var backup = BackupServerSettings(providerConfiguration: settings), let b = config.backupExit {
+            do {
+                newBackupRef = try PSKStore.add(b.key)
+            } catch {
+                PSKStore.delete(newRef)
+                throw error
+            }
+            backup.keyRef = newBackupRef
+            backup.merged(into: &settings)
+        }
+        proto.providerConfiguration = settings
         // Profile [General]: include-all-networks (kill-switch turns it on) and
         // what stays outside it. The exclude options only mean something with
         // it on; otherwise they keep iOS's own defaults.
@@ -359,9 +371,11 @@ final class TunnelService: ObservableObject {
             try await m.loadFromPreferences()
         } catch {
             PSKStore.delete(newRef)
+            PSKStore.delete(newBackupRef)
             throw error
         }
         if oldRef != newRef { PSKStore.delete(oldRef) }
+        if oldBackupRef != newBackupRef { PSKStore.delete(oldBackupRef) }
         if manager == nil {
             manager = m
             watch()

@@ -5,7 +5,7 @@ import Foundation
 
 struct TunnelEvent: Codable, Equatable {
     enum Kind: String, Codable {
-        case started, connected, serverLost, wentDirect, serverBack, failed, stopped, killed, phoneRestarted
+        case started, connected, serverLost, wentDirect, serverBack, toBackup, toMain, failed, stopped, killed, phoneRestarted
     }
     /// Seconds since 1970.
     var at: Double
@@ -19,6 +19,8 @@ struct TunnelEvent: Codable, Equatable {
         case .serverLost: return "Lost the server"
         case .wentDirect: return "Went direct (no tunnel) until the server is back"
         case .serverBack: return "Server is back"
+        case .toBackup: return "Switched to the backup server"
+        case .toMain: return "Back on the main server"
         case .failed: return "Couldn't connect"
         case .stopped: return "Turned off"
         case .killed: return "iOS ended the tunnel"
@@ -29,8 +31,8 @@ struct TunnelEvent: Codable, Equatable {
     /// Something went wrong here (as against a start or a normal stop).
     var isTrouble: Bool {
         switch kind {
-        case .serverLost, .wentDirect, .failed, .killed: return true
-        case .started, .connected, .serverBack, .stopped, .phoneRestarted: return false
+        case .serverLost, .wentDirect, .toBackup, .failed, .killed: return true
+        case .started, .connected, .serverBack, .toMain, .stopped, .phoneRestarted: return false
         }
     }
 }

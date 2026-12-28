@@ -90,3 +90,20 @@ mqvpn_android_reactor_relay_status(mqvpn_android_reactor_t *r, mqvpn_path_handle
     bt_relay_path_status(e->ctx, out);
     return 0;
 }
+
+/* The client moved to another server (engine-patches.sh 20): every borrowed
+ * line's lender forwards there from now on. */
+void
+mqvpn_android_reactor_relay_set_server(mqvpn_android_reactor_t *r, const struct sockaddr *server,
+                                       socklen_t server_len)
+{
+    for (int i = 0; i < MQVPN_MAX_PATHS; i++) {
+        entry_t *e = &r->e[i];
+        if (!e->relay || e->state != MQVPN_REACTOR_ENTRY_ATTACHED || server_len > sizeof(e->peer))
+            continue;
+        memset(&e->peer, 0, sizeof(e->peer));
+        memcpy(&e->peer, server, server_len);
+        e->peer_len = server_len;
+        (void)bt_relay_path_set_target(e->ctx, server, server_len);
+    }
+}

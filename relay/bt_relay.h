@@ -64,6 +64,9 @@ int bt_relay_path_new(int fd, const struct sockaddr *relay, socklen_t relay_len,
                       const struct sockaddr *target, socklen_t target_len, uint8_t uplink,
                       const uint8_t token[8], void **out_ctx);
 const mqvpn_path_ops_t *bt_relay_path_ops(void);
+/* Another exit server for this line: the lender hears of it in a hello right
+ * away. Engine thread. */
+int bt_relay_path_set_target(void *ctx, const struct sockaddr *target, socklen_t target_len);
 void bt_relay_path_free(void *ctx);  /* = ops.release; never closes the fd */
 
 /* Sends a hello (call every couple of seconds from the engine thread). */

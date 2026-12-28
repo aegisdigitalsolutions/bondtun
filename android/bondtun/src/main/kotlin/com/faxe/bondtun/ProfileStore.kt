@@ -71,21 +71,24 @@ object ProfileStore {
     /** The shared profile's version this phone last took or sent ("" before any). */
     val sharedApplied: String get() = prefs?.getString(APPLIED, "") ?: ""
 
+    /** The server that was with ("" before any, or from an earlier version of the app). */
+    val sharedWith: String get() = prefs?.getString(APPLIED_AT, "") ?: ""
+
     /** Saves made here since the last one sent to the server; pass it back to [sharedSent]. */
     val unsentChanges: Int get() = changes
 
-    /** The server took this phone's profile as [version]: saves since [sentAt] still go next time. */
-    @Synchronized fun sharedSent(version: String, sentAt: Int) {
+    /** The server at [host] took this phone's profile as [version]: saves since [sentAt] still go next time. */
+    @Synchronized fun sharedSent(version: String, sentAt: Int, host: String) {
         changes = (changes - sentAt).coerceAtLeast(0)
-        prefs?.edit()?.putString(APPLIED, version)?.putInt(CHANGES, changes)?.apply()
+        prefs?.edit()?.putString(APPLIED, version)?.putString(APPLIED_AT, host)?.putInt(CHANGES, changes)?.apply()
     }
 
     /** The server's shared profile, taken with this phone's own parts kept. */
-    @Synchronized fun takeShared(shared: String, version: String) {
+    @Synchronized fun takeShared(shared: String, version: String, host: String) {
         val text = SharedProfile.onThisPhone(shared, state.value.text)
         writeFile(text)
         state.value = make(text)
-        prefs?.edit()?.putString(APPLIED, version)?.apply()
+        prefs?.edit()?.putString(APPLIED, version)?.putString(APPLIED_AT, host)?.apply()
     }
 
     /** One setting; null goes back to its default. */
@@ -120,6 +123,7 @@ object ProfileStore {
     }
 
     private const val APPLIED = "profile.shared.version"
+    private const val APPLIED_AT = "profile.shared.server"
     private const val CHANGES = "profile.shared.changes"
 
     private fun make(text: String): State {

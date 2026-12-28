@@ -129,7 +129,8 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
     val connected = state is MqvpnState.Connected
     val starting = busy || state is MqvpnState.Connecting || state is MqvpnState.Reconnecting
     val on = connected || starting
-    val exit = config.currentExit
+    val onBackup by Tunnel.onBackup.collectAsState()
+    val exit = config.backup?.takeIf { onBackup } ?: config.currentExit
 
     val subtitle = when (val s = state) {
         is MqvpnState.Connected -> {
@@ -187,6 +188,15 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                     )
                 }
             }
+        }
+        if (onBackup && on) {
+            val main = config.currentExit?.name ?: "your server"
+            Banner(
+                if (connected) "On your backup server, ${exit?.name}: $main didn't answer."
+                else "$main didn't answer: trying your backup server, ${exit?.name}.",
+                action = "Go back",
+                color = Warn,
+            ) { Tunnel.reconnect("Going back to $main…") }
         }
         // MARK: Bond Tun / Faxe Tun
         val faxe = profile.string(K.mode).lowercase() == "faxe-tun"

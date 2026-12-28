@@ -43,6 +43,8 @@ data class AppConfig(
     val on: Boolean = false,
     val exits: List<Exit> = emptyList(),
     val activeExit: String? = null,
+    /** The backup server: another location, on a different server (its id). */
+    val backupExit: String? = null,
     /** Saved before profiles (now skip-apps in the profile); read once, to make the first profile. */
     val skipApps: List<String> = emptyList(),
     /** Saved before profiles (now [Lines] in the profile); read once, to make the first profile. */
@@ -50,6 +52,27 @@ data class AppConfig(
 ) {
     val currentExit: Exit?
         get() = exits.firstOrNull { it.id == activeExit } ?: exits.firstOrNull()
+
+    /**
+     * The locations that can stand in for the one in use: on another server,
+     * and no countries (those leave from somewhere else on purpose).
+     */
+    val backupChoices: List<Exit>
+        get() {
+            val current = currentExit?.takeIf { !it.relayed } ?: return emptyList()
+            return exits.filter { !it.relayed && it.host != current.host }
+        }
+
+    /** The backup server, when one is picked that can be it. */
+    val backup: Exit?
+        get() = backupChoices.firstOrNull { it.id == backupExit }
+
+    /** The backup server put in use by hand; the one in use becomes the backup, so the same button goes back. */
+    fun usingBackup(): AppConfig {
+        val from = currentExit ?: return this
+        val to = backup ?: return this
+        return copy(activeExit = to.id, backupExit = from.id)
+    }
 }
 
 object ConfigStore {

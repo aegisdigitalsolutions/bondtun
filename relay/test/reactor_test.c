@@ -7,7 +7,8 @@
  * Checks that a borrowed line carries traffic both ways next to the phone's
  * own line, that a lender that vanishes without a word is noticed by its
  * missing acks and the tunnel keeps going once the line is taken out, that the
- * line can come back, and that nothing is freed twice or left behind. */
+ * line can come back, that it follows the client to a backup server
+ * (engine-patches.sh 20), and that nothing is freed twice or left behind. */
 #include "bt_relay.h"
 #include "libmqvpn.h"
 #include "reactor.h"
@@ -35,6 +36,10 @@
 
 static const uint8_t TOKEN[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 static const uint8_t WRONG[8] = {8, 7, 6, 5, 4, 3, 2, 1};
+/* engine-patches.sh 20 */
+int mqvpn_bondtun_switch_server(mqvpn_client_t *c, const char *host, int port, const char *sni,
+                                const char *key, int insecure, const char *pin,
+                                const struct sockaddr *addr, socklen_t addrlen);
 static mqvpn_android_reactor_t *g_r;
 static mqvpn_client_t *g_c;
 static int g_ready;
@@ -188,6 +193,62 @@ take_out(mqvpn_path_handle_t h, int fd)
     CHECK(mqvpn_android_reactor_relay_status(g_r, h, &st) == -1);
 }
 
+static mqvpn_client_t *
+new_client(int port, const char *key)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    mqvpn_config_set_server(cfg, "127.0.0.1", port);
+    mqvpn_config_set_auth_key(cfg, key);
+    mqvpn_config_set_insecure(cfg, 1);
+    mqvpn_config_set_multipath(cfg, 1);
+    mqvpn_config_set_clock(cfg, clock_us, NULL);
+    mqvpn_config_set_scheduler(cfg, MQVPN_SCHED_WLB);
+    mqvpn_config_set_request_server_scheduler(cfg, 1);
+    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
+    cbs.tun_output = on_tun;
+    cbs.tunnel_config_ready = on_ready;
+    mqvpn_client_t *c = mqvpn_client_new(cfg, &cbs, NULL);
+    mqvpn_config_free(cfg);
+    CHECK(c);
+    g_ready = 0;
+    return c;
+}
+
+/* The server doesn't answer: the client goes to another one, and the line it
+ * has borrowed goes along. */
+static void
+switch_server(const struct sockaddr_in *server, const char *key, const struct sockaddr_in *lender)
+{
+    int deaf = udp(0), own_fd = udp(0), fd = udp(0);
+    struct sockaddr_in down = name_of(deaf);
+    g_c = new_client(ntohs(down.sin_port), "another key");
+    CHECK(mqvpn_android_reactor_add_path(g_r, g_c, own_fd, "cellular-1", 0, 0, 0) >= 0);
+    CHECK(mqvpn_client_set_server_addr(g_c, (struct sockaddr *)&down, sizeof(down)) == 0);
+    CHECK(mqvpn_client_connect(g_c) == 0);
+    mqvpn_path_handle_t h = borrow(fd, lender, &down, TOKEN);
+    CHECK(h >= 0);
+    run(2000, 0, h);
+    CHECK(!g_ready);
+    CHECK(mqvpn_bondtun_switch_server(g_c, "127.0.0.1", ntohs(server->sin_port), "", key, 1, "",
+                                      (const struct sockaddr *)server, sizeof(*server)) == 0);
+    mqvpn_android_reactor_relay_set_server(g_r, (const struct sockaddr *)server, sizeof(*server));
+    for (int i = 0; i < 100 && !g_ready; i++) run(50, 0, h);
+    CHECK(g_ready);
+    mqvpn_client_set_tun_active(g_c, 1, -1);
+    run(1500, 200, h);
+    mqvpn_path_info_t b0 = info(h);
+    run(2000, 2000, h);
+    mqvpn_path_info_t b1 = info(h);
+    printf("on the other server: borrowed tx %llu KB rx %llu KB\n",
+           (unsigned long long)(b1.bytes_tx - b0.bytes_tx) / 1000,
+           (unsigned long long)(b1.bytes_rx - b0.bytes_rx) / 1000);
+    CHECK(b1.bytes_tx - b0.bytes_tx > 100000 && b1.bytes_rx - b0.bytes_rx > 100000);
+    mqvpn_android_reactor_client_destroy(g_r, g_c);
+    close(fd);
+    close(own_fd);
+    close(deaf);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -198,20 +259,7 @@ main(int argc, char **argv)
 
     g_r = mqvpn_android_reactor_new();
     CHECK(g_r);
-    mqvpn_config_t *cfg = mqvpn_config_new();
-    mqvpn_config_set_server(cfg, "127.0.0.1", atoi(argv[1]));
-    mqvpn_config_set_auth_key(cfg, argv[2]);
-    mqvpn_config_set_insecure(cfg, 1);
-    mqvpn_config_set_multipath(cfg, 1);
-    mqvpn_config_set_clock(cfg, clock_us, NULL);
-    mqvpn_config_set_scheduler(cfg, MQVPN_SCHED_WLB);
-    mqvpn_config_set_request_server_scheduler(cfg, 1);
-    mqvpn_client_callbacks_t cbs = MQVPN_CLIENT_CALLBACKS_INIT;
-    cbs.tun_output = on_tun;
-    cbs.tunnel_config_ready = on_ready;
-    g_c = mqvpn_client_new(cfg, &cbs, NULL);
-    mqvpn_config_free(cfg);
-    CHECK(g_c);
+    g_c = new_client(atoi(argv[1]), argv[2]);
 
     /* this phone's own line, as PathManager.kt adds it */
     int own_fd = udp(0);
@@ -332,6 +380,7 @@ main(int argc, char **argv)
     CHECK(fcntl(fd, F_GETFD) != -1); /* never closed for us */
     close(fd);
     close(own_fd);
+    switch_server(&server, argv[2], &lender);
     mqvpn_android_reactor_free(g_r);
     bt_lender_stop(l);
     close(lender_fd);

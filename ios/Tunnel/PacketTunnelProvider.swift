@@ -53,6 +53,21 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     // address of. fallbackTask waits out the outage.
     private var goDirectAfterSec = 0
     private var lastInfo: mqvpn_tunnel_info_t?
+
+    // The backup server (profile auto-switch): the server in the profile and
+    // the backup, both looked up at start; empty while the switch is off.
+    // Tick thread once the engine runs.
+    private struct Server {
+        let name: String
+        let settings: ServerSettings
+        let addr: ResolvedServerAddress
+        let ip: String
+    }
+    private var servers: [Server] = []
+    private var serverSwitch = ServerSwitch()
+    private var switchTimer: Timer?
+    /// What the log said last: on the backup or not.
+    private var loggedBackup = false
     private var fallbackTask: Task<Void, Never>?
     /// A start iOS made that failed for good (holdDirect): ends the tunnel
     /// after a while, so iOS tries again.
@@ -179,13 +194,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                           userInfo: [NSLocalizedDescriptionKey: "server unresolved: \(server.host)"])
         }
         self.resolvedIP = resolvedIP
+        await loadBackup(providerConfig, main: Server(name: "", settings: server, addr: resolved, ip: resolvedIP))
+        let serverIPs = Set([resolvedIP] + servers.map(\.ip))
         // Rules: resolve rule names once, now, over the normal network.
         let named = await Task.detached(priority: .userInitiated) {
             (BondtunRules.resolve(bt.directDomains), BondtunRules.resolve(bt.rejectDomains))
         }.value
         var direct = bt.directCIDRs.compactMap(IPRange.init(cidr:)) + named.0.ranges
         // never route the exit server itself around the tunnel twice
-        direct.removeAll { !$0.v6 && $0.prefix == 32 && $0.addressString == resolvedIP }
+        direct.removeAll { !$0.v6 && $0.prefix == 32 && serverIPs.contains($0.addressString) }
         let routes = BondtunRules.routes(direct)
         directV4 = routes.v4
         directV6 = routes.v6
@@ -245,6 +262,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             snapshot.blockedPackets = { filter.dropped }
             snapshot.memory = brake
             snapshot.tunnelLog = tunnelLog
+            snapshot.onBackup = { [weak self] in
+                guard let self, self.serverSwitch.onBackup else { return nil }
+                return self.servers.last?.name
+            }
 
             engine.onTunOutput = { [weak self] data in
                 // NEPacketTunnelFlow requires a protocol family per packet;
@@ -259,8 +280,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                            metrics: metrics, snapshot: snapshot)
             }
             engine.onTunnelClosed = { [weak self] reason in
-                self?.feed(.closed(reason: reason), engine: engine,
-                           metrics: metrics, snapshot: snapshot)
+                guard let self else { return }
+                if self.turnedAway(reason, engine: engine, metrics: metrics, snapshot: snapshot) { return }
+                self.feed(.closed(reason: reason), engine: engine,
+                          metrics: metrics, snapshot: snapshot)
             }
             engine.onStartFailed = { [weak self] code in
                 self?.feed(.startFailed(code: code), engine: engine,
@@ -331,9 +354,91 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 let starting = self.coordinator.phase == .starting
                 self.lock.unlock()
                 if starting { self.armFallback(engine: engine, metrics: metrics, snapshot: snapshot) }
+                self.startServerSwitch(engine: engine)
             }
         }
     }
+
+    // MARK: the backup server
+
+    /// Any failure here only means no backup this time.
+    private func loadBackup(_ providerConfig: [String: Any]?, main: Server) async {
+        servers = []
+        guard let backup = BackupServerSettings(providerConfiguration: providerConfig),
+              ProtectionSettings(providerConfiguration: providerConfig).reconnects else { return }
+        guard let key = try? PSKStore.load(backup.keyRef) else {
+            log.error("[backup] its key can't be read: no backup server this time")
+            return
+        }
+        let b = backup.server
+        guard let addr = await Task.detached(priority: .userInitiated, operation: { resolveServer(b.host, b.port) }).value,
+              let ip = addr.ipString else {
+            log.error("[backup] its address can't be found: no backup server this time")
+            return
+        }
+        let settings = ServerSettings(host: b.host, port: b.port, serverName: b.serverName, authKey: key,
+                                      insecure: b.insecure, pin: b.pin)
+        servers = [main, Server(name: backup.name, settings: settings, addr: addr, ip: ip)]
+    }
+
+    /// Tick thread.
+    private func startServerSwitch(engine: MqvpnEngine) {
+        guard servers.count == 2, switchTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self, weak engine] _ in
+            guard let self, let engine else { return }
+            let now = Self.nowMs()
+            let line = engine.paths().contains { $0.status != MQVPN_PATH_CLOSED }
+            if self.serverSwitch.isDue(now: now, waiting: self.isWaiting, hasLine: line) { _ = self.tryOtherServer(engine) }
+        }
+        RunLoop.current.add(t, forMode: .default)
+        switchTimer = t
+    }
+
+    /// No connection: a start or a reconnect is under way.
+    private var isWaiting: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return coordinator.phase == .starting || coordinator.phase == .reasserting
+    }
+
+    /// Tick thread, never from an engine callback.
+    private func tryOtherServer(_ engine: MqvpnEngine) -> Bool {
+        let to = servers[serverSwitch.onBackup ? 0 : 1]
+        guard engine.switchServer(to.settings, to.addr) else { return false }
+        serverSwitch.switched(now: Self.nowMs())
+        resolvedIP = to.ip
+        networkAuthKey = to.settings.authKey
+        log.notice("[backup] no answer: trying the \(self.serverSwitch.onBackup ? "backup" : "main", privacy: .public) server")
+        return true
+    }
+
+    /// The server in use won't have this device (its certificate or key is
+    /// wrong, a core close that would end the tunnel). With another one to
+    /// try, the tunnel goes there instead. Inside an engine callback, so the
+    /// switch waits for the next turn.
+    private func turnedAway(_ reason: Int32, engine: MqvpnEngine, metrics: GateMetrics?, snapshot: SnapshotCache?) -> Bool {
+        guard servers.count == 2, reason != -10, reason != Int32(MQVPN_ERR_ENGINE.rawValue) else { return false }
+        lock.lock()
+        let phase = coordinator.phase
+        lock.unlock()
+        // -6 while reconnecting is a connection that broke off, not a refusal
+        guard phase == .starting || (phase == .reasserting && reason != -6), serverSwitch.canSwitch else { return false }
+        serverSwitch.wasRefused()
+        return engine.perform { [weak self] in
+            guard let self else { return }
+            let went = self.tryOtherServer(engine)
+            self.feed(.closed(reason: went ? -10 : reason), engine: engine, metrics: metrics, snapshot: snapshot)
+        }
+    }
+
+    /// Connected: says so when it's another server than last time.
+    private func logServer() {
+        guard serverSwitch.onBackup != loggedBackup else { return }
+        loggedBackup = serverSwitch.onBackup
+        tunnelLog.add(loggedBackup ? .toBackup : .toMain, loggedBackup ? servers.last?.name ?? "" : "")
+    }
+
+    private static func nowMs() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000 }
 
     /// Adapter entry (D6 rule 1): input under the lock, actions outside it.
     /// The session objects arrive as parameters so pre-publish closures
@@ -395,6 +500,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             fallbackTask?.cancel()
             fallbackTask = nil
             tunnelLog.add(.connected)
+            logServer()
             takeContinuation()?.resume()
             if let engine { readLoop(engine) }
             #if DEBUG
@@ -427,7 +533,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             armFallback(engine: engine, metrics: metrics, snapshot: snapshot)
         case .exitReasserting:
             reasserting = false
-            tunnelLog.add(.serverBack)
+            if serverSwitch.onBackup == loggedBackup { tunnelLog.add(.serverBack) }
+            logServer()
             fallbackTask?.cancel()
             fallbackTask = nil
         case .applyDirect:
@@ -681,6 +788,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let accepted = engine.perform { [weak self] in
                 TeardownSequence.run(
                     detach: {
+                        self?.switchTimer?.invalidate()
+                        self?.switchTimer = nil
                         // Callbacks off first: disconnect fires tunnel_closed
                         // synchronously and must not re-enter the adapter.
                         engine.onTunnelClosed = nil

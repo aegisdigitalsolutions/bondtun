@@ -63,6 +63,30 @@ The Home Screen widget shows if Bondtun is up and reconnects it with one tap
 
 Without that secret the app is built as before, with no widget.
 
+## Backup server
+A second server of yours that a device can go to. Nothing of it runs until you
+turn it on, on each device by itself:
+1. Location → paste the second server's `mqvpn://` link.
+2. Location → Backup server → pick it. "Switch to … now" moves you there; the
+   server you left becomes the backup, so the same button takes you back.
+3. More → Switches → "Switch to the backup server by itself" (off): after 20
+   seconds without an answer while the device has signal, it goes there alone.
+   It stays until you tap Go back on Home, or until the backup stops answering
+   too; with both down it tries them in turn, 40 to 60 seconds each.
+
+Calls and downloads cut at every switch: the other server has another address.
+Devices only see each other (the super network) while on the same server.
+
+The second one has to be a server that runs. A hosting company's automatic
+backups are saved copies of the disk: nothing answers there until you deploy one
+as a new server. Either way works:
+- A new server: `tools/exit-server.sh` on it, as for the first. Its own key.
+- A copy of the first (its snapshot deployed as a new server): the same key and
+  the same 10.8.0.x addresses, which is fine, the two never talk to each other.
+  Paste the link again with the copy's address. It also runs copies of
+  everything else that was on it (countries through your VPN provider, MDM):
+  a free provider plan allows one connection, so turn those off on the copy.
+
 ## Profiles (iPhone)
 Every setting lives in a profile: a `.conf` text file (Surge-style
 `[General]`, `[Engine]`, `[Lines]`, `[Rule]`, `[Location]`). Edit it in the

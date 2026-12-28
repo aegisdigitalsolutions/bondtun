@@ -175,7 +175,7 @@ final class ConfigStore: ObservableObject {
         var keep = AppConfig()
         keep.rules = config.rules
         keep.exits = config.exits
-        for id in [K.location, K.teamKey, K.deviceName, K.peers] where config.isSet(id) {
+        for id in [K.location, K.backupLocation, K.teamKey, K.deviceName, K.peers] where config.isSet(id) {
             keep.values[id] = config.values[id]
         }
         saveText(ProfileCodec.render(keep))

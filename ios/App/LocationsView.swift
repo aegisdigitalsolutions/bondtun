@@ -40,6 +40,8 @@ struct LocationsView: View {
                 Text("Your traffic leaves the internet from the location you pick, so websites see that server's address. Tap one to use it. Locations are part of the profile in use ([Location]).")
             }
 
+            backupSection
+
             countriesSection
 
             Section {
@@ -97,12 +99,40 @@ struct LocationsView: View {
         .task(id: agent?.host) { await refreshProvider() }
     }
 
+    // MARK: Backup server
+
+    @ViewBuilder private var backupSection: some View {
+        let choices = store.config.backupChoices
+        if !choices.isEmpty {
+            Section {
+                Picker("Backup server", selection: Binding(
+                    get: { store.config.backupExit?.name ?? "" },
+                    set: { store.config.set(K.backupLocation, $0.isEmpty ? nil : $0) })) {
+                    Text("None").tag("")
+                    ForEach(choices) { Text("\($0.flag) \($0.name)").tag($0.name) }
+                }
+                if let b = store.config.backupExit {
+                    Button("Switch to \(b.name) now") {
+                        store.config.useBackup()
+                        if tunnel.isRunning { Task { await tunnel.connect(store.config) } }
+                    }
+                    .disabled(tunnel.busy)
+                }
+            } header: {
+                Text("Backup server")
+            } footer: {
+                Text("Switching cuts calls and downloads for a moment. The server you leave becomes the backup, so the same button takes you back. To have Bondtun switch by itself when your server is down, turn that on in More → Switches.")
+            }
+        }
+    }
+
     // MARK: Countries through a VPN provider
 
     /// bondtun-agent on your server: reachable only through the tunnel, and
     /// only from your direct location (signing in restarts the countries).
     private var agent: ServerAgent? {
         guard tunnel.isRunning, let exit = store.config.currentExit, exit.relayed != true,
+              tunnel.snapshot?.extras?.onBackup == nil,
               let ip = tunnel.snapshot?.tunnel?.assignedIp,
               let gw = ServerAgent.gateway(forAssigned: ip) else { return nil }
         return ServerAgent(host: gw, key: exit.key)

@@ -89,6 +89,16 @@ private struct PowerSection: View {
             Text(modeNote)
                 .font(.footnote)
                 .foregroundColor(.secondary)
+            if let backup = tunnel.snapshot?.extras?.onBackup {
+                Label("On your backup server, \(backup): \(store.config.currentExit?.name ?? "your server") didn't answer.",
+                      systemImage: "arrow.triangle.branch")
+                    .font(.footnote)
+                    .foregroundColor(.btWarn)
+                Button("Go back to \(store.config.currentExit?.name ?? "your server")") {
+                    Task { await tunnel.connect(store.config) }
+                }
+                .disabled(tunnel.busy)
+            }
             if let p = tunnel.snapshot?.extras?.startProblem {
                 Label("Not in the tunnel, trying every half minute: " + TunnelService.explain(p),
                       systemImage: "exclamationmark.triangle.fill")

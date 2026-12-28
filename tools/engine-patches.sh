@@ -1884,4 +1884,76 @@ patch("src/mqvpn_client.c",
       "\n"
       "    out->next_timer_ms = ms > 0 ? ms : 1;\n",
       "fewer confirmations: the phone wakes for it")
+
+# 20. The backup server (profile: backup-location, auto-switch). Stock, a client
+# belongs to one server for life. mqvpn_bondtun_switch_server gives a client
+# that isn't connected (still starting, or reconnecting) another server: its
+# address, name, key and pin. It drops the attempt under way and tries the new
+# one at once, on the same lines. Refused (-1) while a tunnel is up or coming
+# up, so a server that answered at the last moment keeps the phone. A
+# certificate the old server got refused for doesn't end the client then: the
+# new one shows its own.
+patch("src/mqvpn_client.c",
+      "    uint64_t reconnect_scheduled_us;\n    int shutting_down;\n",
+      "    uint64_t reconnect_scheduled_us;\n"
+      "    int bondtun_go_now; /* engine-patches.sh 20: server switched, start at once */\n"
+      "    int shutting_down;\n",
+      "backup server: switched flag")
+patch("src/mqvpn_client.c",
+      "    if (!c->shutting_down && c->config.reconnect_enable && !cert_rejected) {\n"
+      "        int delay = client_arm_reconnect_timer(c);\n",
+      "    if (!c->shutting_down && c->config.reconnect_enable && (!cert_rejected || c->bondtun_go_now)) {\n"
+      "        int delay = client_arm_reconnect_timer(c);\n"
+      "        if (c->bondtun_go_now) { /* Bondtun 20 */\n"
+      "            c->bondtun_go_now = 0;\n"
+      "            c->reconnect_attempts = 0;\n"
+      "            c->reconnect_scheduled_us = client_now_us(c);\n"
+      "            delay = 0;\n"
+      "        }\n",
+      "backup server: no wait after a switch")
+patch("src/mqvpn_client.c",
+      "/* ── Redundant-mode test hooks (declared in mqvpn_internal.h) ── */\n",
+      "/* Bondtun (engine-patches.sh 20): another server for a client that isn't\n"
+      " * connected. sni \"\": the host's name; pin \"\": none. 0: switched; -1: not\n"
+      " * now, or not a usable server (nothing changed). Tick thread, never from a\n"
+      " * callback. */\n"
+      "int mqvpn_bondtun_switch_server(mqvpn_client_t *c, const char *host, int port, const char *sni,\n"
+      "                                const char *key, int insecure, const char *pin,\n"
+      "                                const struct sockaddr *addr, socklen_t addrlen);\n"
+      "\n"
+      "int\n"
+      "mqvpn_bondtun_switch_server(mqvpn_client_t *c, const char *host, int port, const char *sni,\n"
+      "                            const char *key, int insecure, const char *pin,\n"
+      "                            const struct sockaddr *addr, socklen_t addrlen)\n"
+      "{\n"
+      "    if (!c || !host || !host[0] || !sni || !key || !pin || !addr || port < 1 || port > 65535) return -1;\n"
+      "    ASSERT_TICK_THREAD(c);\n"
+      "    if (c->shutting_down || c->in_connect || !c->config.reconnect_enable || (insecure && pin[0])) return -1;\n"
+      "    if (c->state != MQVPN_STATE_CONNECTING && c->state != MQVPN_STATE_AUTHENTICATING &&\n"
+      "        c->state != MQVPN_STATE_RECONNECTING)\n"
+      "        return -1;\n"
+      "    if (c->conn && c->conn->tunnel_ok) return -1;\n"
+      "    /* the pin first: the only setter here that can refuse */\n"
+      "    if (mqvpn_config_set_server_pin(&c->config, pin) != MQVPN_OK) return -1;\n"
+      "    if (mqvpn_client_set_server_addr(c, addr, addrlen) != MQVPN_OK) return -1;\n"
+      "    mqvpn_config_set_server(&c->config, host, port);\n"
+      "    mqvpn_config_set_tls_server_name(&c->config, sni);\n"
+      "    mqvpn_config_set_auth_key(&c->config, key);\n"
+      "    mqvpn_config_set_insecure(&c->config, insecure);\n"
+      "    c->reconnect_attempts = 0;\n"
+      "    LOG_I(c, \"switching to another server\");\n"
+      "    if (c->conn) {\n"
+      "        /* its end is no news to the app: it asked for it */\n"
+      "        c->conn->tunnel_notified = 1;\n"
+      "        c->bondtun_go_now = 1;\n"
+      "        c->handshake_started_us = 0;\n"
+      "        xqc_h3_conn_close(c->engine, &c->conn->cid);\n"
+      "    } else {\n"
+      "        c->reconnect_scheduled_us = client_now_us(c);\n"
+      "    }\n"
+      "    return 0;\n"
+      "}\n"
+      "\n"
+      "/* ── Redundant-mode test hooks (declared in mqvpn_internal.h) ── */\n",
+      "backup server: switch")
 PY

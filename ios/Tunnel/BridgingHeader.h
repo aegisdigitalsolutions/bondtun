@@ -67,5 +67,10 @@ void mqvpn_bondtun_upload_stats(uint64_t *rate_bps, uint64_t *delivered_bps);
 // phone has refused every send on it, ms; 0 if its last send went through; -1 if
 // there is no such line. Tick thread.
 int mqvpn_bondtun_send_refused_ms(mqvpn_client_t *c, mqvpn_path_handle_t path);
+// Another server for a client that isn't connected (tools/engine-patches.sh section 20).
+// 0: switched, trying it now; -1: not now, nothing changed. Tick thread, never from a callback.
+int mqvpn_bondtun_switch_server(mqvpn_client_t *c, const char *host, int port, const char *sni,
+                                const char *key, int insecure, const char *pin,
+                                const struct sockaddr *addr, socklen_t addrlen);
 
 #endif

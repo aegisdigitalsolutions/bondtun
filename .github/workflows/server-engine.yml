@@ -103,6 +103,18 @@ jobs:
             tools/engine/bluetooth_keepalive_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
             "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
           "$RUNNER_TEMP/bluetooth_keepalive_test" "$RUNNER_TEMP/ka.crt" "$RUNNER_TEMP/ka.key"
+          # the backup server (engine-patches.sh 20), between two real servers (25 s)
+          for i in 1 2; do
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=s$i" \
+              -keyout "$RUNNER_TEMP/sw$i.key" -out "$RUNNER_TEMP/sw$i.crt" 2>/dev/null
+            openssl x509 -in "$RUNNER_TEMP/sw$i.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
+              openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=' >"$RUNNER_TEMP/sw$i.pin"
+          done
+          sudo cc -std=gnu11 -O1 -I "$ENG/include" -I "$ENG/src" -o "$RUNNER_TEMP/server_switch_test" \
+            tools/engine/server_switch_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
+            "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
+          "$RUNNER_TEMP/server_switch_test" "$RUNNER_TEMP/sw1.crt" "$RUNNER_TEMP/sw1.key" "$(cat "$RUNNER_TEMP/sw1.pin")" \
+            "$RUNNER_TEMP/sw2.crt" "$RUNNER_TEMP/sw2.key" "$(cat "$RUNNER_TEMP/sw2.pin")"
           build "$RUNNER_TEMP/call_line_test" tools/engine/call_line_test.c
           "$RUNNER_TEMP/call_line_test"
           build "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test_main.c" "$X/tests/unittest/xqc_wlb_test.c"

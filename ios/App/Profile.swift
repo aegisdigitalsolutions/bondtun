@@ -322,6 +322,10 @@ enum ProfileCodec {
         if !wanted.isEmpty, !config.exits.contains(where: { $0.name == wanted }) {
             diags.append(ProfileDiagnostic(line: 0, message: "location: there is no [Location] named \(wanted), so the first one is used.", isError: false))
         }
+        let backup = config.string(K.backupLocation)
+        if !backup.isEmpty, config.backupExit == nil, backup != config.currentExit?.name {
+            diags.append(ProfileDiagnostic(line: 0, message: "backup-location: \(backup) can't be the backup. It has to be a [Location] on a different server, and not one of the countries.", isError: false))
+        }
         if config.exits.isEmpty {
             diags.append(ProfileDiagnostic(line: 0, message: "No [Location] yet: add your server's link in the Location tab.", isError: false))
         }
@@ -384,14 +388,14 @@ enum ProfileCodec {
 
     /// Settings that belong to this phone rather than to a shared profile,
     /// including its Bond Tun / Faxe Tun and Stay connected choices.
-    static let deviceKeys = [K.location, K.teamKey, K.deviceName, K.peers, K.mode, K.faxeMTU,
+    static let deviceKeys = [K.location, K.backupLocation, K.autoSwitch, K.teamKey, K.deviceName, K.peers, K.mode, K.faxeMTU,
                              K.holdLimit, K.memoryGuard, K.onDemand,
                              K.callLine, K.bluetooth, K.rescueUploads, K.thinConfirmations]
         + ProfileKeys.keys(in: "BBR2").map(\.id) + ProfileKeys.keys(in: "BBR").map(\.id)
 
     /// A profile downloaded from a link keeps this phone's own parts where the
     /// download leaves them out (or empty): its [Location] lines, and the
-    /// location in use, team key, device name, peers, Bond Tun / Faxe Tun,
+    /// location in use, the backup server and its switch, team key, device name, peers, Bond Tun / Faxe Tun,
     /// hold-limit, memory-guard, the switches that turn a part off (on-demand,
     /// call-line, bluetooth, rescue-uploads, thin-confirmations) and its
     /// [BBR2] / [BBR] numbers.
@@ -458,7 +462,7 @@ enum ProfileCodec {
             out.append("[\(section)]")
             for key in ProfileKeys.keys(in: section) {
                 out.append("# \(key.note)")
-                if key.advanced || key.defaultValue == nil && key.name != "location" {
+                if key.advanced || key.defaultValue == nil && key.id != K.location && key.id != K.backupLocation {
                     out.append("# \(key.name) = \(key.defaultValue ?? example(key))")
                 } else {
                     out.append("\(key.name) = \(key.defaultValue ?? "")")

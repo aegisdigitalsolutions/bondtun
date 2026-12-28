@@ -38,6 +38,8 @@ final class SnapshotCache {
     var resolveNote: String?
     var memory: MemoryBrake?
     var tunnelLog: TunnelLogStore?
+    /// The backup server's name while the tunnel is on it. Tick thread.
+    var onBackup: (() -> String?)?
 
     init(engine: MqvpnEngine, binder: PathBinder) {
         self.engine = engine
@@ -117,6 +119,7 @@ final class SnapshotCache {
         extras.blockedPackets = blockedPackets?() ?? 0
         extras.resolveNote = resolveNote
         extras.events = tunnelLog?.events ?? []
+        extras.onBackup = onBackup?()
         if let memory, memory.refresh() != nil {
             extras.memoryMB = memory.nowMB
             extras.memoryPeakMB = memory.peakMB

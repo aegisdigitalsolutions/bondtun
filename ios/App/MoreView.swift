@@ -70,11 +70,18 @@ private struct SwitchesSection: View {
                 on: store.config.bool(K.rescueUploads)) { store.config.set(K.rescueUploads, $0 ? nil : "false") }
             row("Lighter download confirmations", "Keeps downloads fast when the upload is weak.",
                 on: store.config.bool(K.thinConfirmations)) { store.config.set(K.thinConfirmations, $0 ? nil : "false") }
+            row("Switch to the backup server by itself", switchNote,
+                on: store.config.bool(K.autoSwitch)) { store.config.set(K.autoSwitch, $0 ? "true" : nil) }
         } header: {
             Text("Switches")
         } footer: {
             Text("For this device only, and kept when the profile updates. While connected, a change reconnects once. Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.")
         }
+    }
+
+    private var switchNote: String {
+        guard let b = store.config.backupExit else { return "When your server doesn't answer for 20 seconds. Pick a backup server in Location first." }
+        return "To \(b.name), when your server doesn't answer for 20 seconds. You go back by hand."
     }
 
     private func row(_ title: String, _ detail: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {

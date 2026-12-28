@@ -34,6 +34,7 @@ class BondtunVpnService : MqvpnVpnService() {
     // traffic goes direct; the next connection's interface (onCreateTun)
     // puts the routes back and this one is closed.
     private val handler = Handler(Looper.getMainLooper())
+    private var loggedBackup = false // engine thread
     @Volatile private var lastInfo: TunnelInfo? = null
     private var directTun: ParcelFileDescriptor? = null   // guarded by this
     private var fallbackArmed = false                      // main thread
@@ -260,8 +261,11 @@ class BondtunVpnService : MqvpnVpnService() {
         }
         when (newState) {
             is MqvpnState.Connected -> {
-                val app = ConfigStore.config.value
-                val exit = app.currentExit?.name ?: "exit server"
+                val exit = Tunnel.exitInUse?.name ?: "exit server"
+                if (Tunnel.onBackup.value != loggedBackup) {
+                    loggedBackup = Tunnel.onBackup.value
+                    EventLog.add(if (loggedBackup) "Switched to the backup server, $exit" else "Back on the main server, $exit")
+                }
                 Notifications.post(this, Notifications.TUNNEL_ID, notification("Bonding · through $exit"))
             }
             is MqvpnState.Reconnecting ->

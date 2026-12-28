@@ -7,6 +7,7 @@ import android.os.SystemClock
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.profile.ProfileValues
 import com.mqvpn.sdk.core.MqvpnManager
+import com.mqvpn.sdk.core.backup.Backup
 import com.mqvpn.sdk.core.borrow.BorrowPolicy
 import com.mqvpn.sdk.core.borrow.Borrowing
 import com.mqvpn.sdk.core.borrow.LinkPicks
@@ -87,6 +88,13 @@ object Tunnel {
     private val appliedState = MutableStateFlow<String?>(null)
     /** The settings the running tunnel was started with (see [settingsKey]). */
     val applied: StateFlow<String?> = appliedState.asStateFlow()
+
+    /** The tunnel went to the backup server by itself (profile auto-switch). */
+    val onBackup: StateFlow<Boolean> get() = Backup.inUse
+
+    /** The location the tunnel is using right now. */
+    val exitInUse: Exit?
+        get() = ConfigStore.config.value.let { c -> c.backup?.takeIf { Backup.inUse.value } ?: c.currentExit }
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -207,10 +215,11 @@ object Tunnel {
         messageState.value = "Starting the tunnel…"
         val profile = ProfileStore.values
         val picks = Links.picks.value
-        val cfg = engineConfig(exit, profile, picks)
+        val cfg = engineConfig(exit, profile, picks, before.backup)
         EventLog.add(
             "Connect: ${exit.name} (${exit.host}:${exit.port}${if (exit.relayed) ", via your server" else ""}), " +
                 "${if (cfg.faxeMtu > 0) "Faxe Tun ${cfg.faxeMtu}" else "Bond Tun"}, " +
+                "${cfg.backupServer?.let { "switches to ${before.backup?.name} by itself, " } ?: ""}" +
                 "Wi-Fi ${profile.string(K.wifi)}, cellular ${profile.string(K.cellular)}, " +
                 (picks.main?.let { "main line $it, backup ${picks.backup ?: "any other"}, " } ?: "") +
                 "scheduler ${profile.string(K.scheduler)}, path-mtu ${profile.string(K.pathMTU)}, " +
@@ -246,7 +255,7 @@ object Tunnel {
     fun settingsKey(c: AppConfig, p: ProfileValues, picks: LinkPicks = LinkPicks()): String =
         ConfigStore.json.encodeToString(
             AppConfig.serializer(),
-            AppConfig(on = true, exits = listOfNotNull(c.currentExit?.copy(name = "", flag = ""))),
+            AppConfig(on = true, exits = listOfNotNull(c.currentExit, c.backup?.takeIf { p.bool(K.autoSwitch) }).map { it.copy(name = "", flag = "") }),
         ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts + "|" + p.borrowTeamKey +
             "|" + picks.main + "|" + picks.backup
 

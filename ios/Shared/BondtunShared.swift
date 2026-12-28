@@ -160,6 +160,8 @@ struct BondtunExtras: Codable, Equatable {
     var events: [TunnelEvent] = []
     /// Why the last start failed, while traffic goes direct until the next try.
     var startProblem: String?
+    /// The backup server's name while the tunnel switched to it by itself.
+    var onBackup: String?
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the

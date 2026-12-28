@@ -206,6 +206,7 @@ data class ProfileKey(
 /** Short names for the keys the app reads. */
 object K {
     const val location = "general.location"
+    const val autoSwitch = "general.auto-switch"
     const val dnsServer = "general.dns-server"
     const val dnsBoost = "general.dns-boost"
     const val ipv6 = "general.ipv6"
@@ -283,6 +284,11 @@ object ProfileKeys {
         // General
         ProfileKey("General", "location", Kind.Text, null,
             "Which [Location] to use, by its name. Empty: the first one.", platform = P),
+        ProfileKey("General", "backup-location", Kind.Text, null,
+            "Your backup server: another [Location], on a different server, by its name. Use it by hand in Location, or let auto-switch go to it. Empty: none.", platform = P),
+        ProfileKey("General", "auto-switch", Kind.Bool, "false",
+            "When your server doesn't answer for 20 seconds, go to backup-location by itself. It stays there until you go back (Home), or until the backup stops answering too. Calls and downloads cut when it switches. Off: only you switch.",
+            androidNote = "When your server doesn't answer for 20 seconds, go to the backup server picked in Location by itself. It stays there until you go back (Home), or until the backup stops answering too. Calls and downloads cut when it switches. Off: only you switch."),
         ProfileKey("General", "sni", Kind.Host, "www.google.com",
             "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works. Not used for a server link without a key. Empty: the server's address, which no website shows."),
         ProfileKey("General", "dns-server", Kind.Ips, "1.1.1.1, 8.8.8.8, 1.0.0.1, 8.8.4.4",

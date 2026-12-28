@@ -187,6 +187,19 @@ bt_relay_path_drain(void *ctx, mqvpn_client_t *client, mqvpn_path_handle_t handl
     return delivered;
 }
 
+int
+bt_relay_path_set_target(void *ctx, const struct sockaddr *target, socklen_t target_len)
+{
+    relay_path_t *p = (relay_path_t *)ctx;
+    if (!p || !target || target_len > sizeof(p->target) ||
+        (target->sa_family != AF_INET && target->sa_family != AF_INET6))
+        return -1;
+    memset(&p->target, 0, sizeof(p->target));
+    memcpy(&p->target, target, target_len);
+    p->target_len = target_len;
+    return bt_relay_path_hello(p);
+}
+
 void
 bt_relay_path_status(const void *ctx, bt_relay_status_t *out)
 {

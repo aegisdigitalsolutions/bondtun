@@ -149,6 +149,8 @@ struct ProfileKey: Identifiable {
 /// Short names for the keys the app reads.
 enum K {
     static let location = "general.location"
+    static let backupLocation = "general.backup-location"
+    static let autoSwitch = "general.auto-switch"
     static let dnsServer = "general.dns-server"
     static let sni = "general.sni"
     static let dnsBoost = "general.dns-boost"
@@ -225,6 +227,10 @@ enum ProfileKeys {
         // MARK: General
         ProfileKey(section: "General", name: "location", kind: .text, defaultValue: nil,
                    note: "Which [Location] to use, by its name. Empty: the first one."),
+        ProfileKey(section: "General", name: "backup-location", kind: .text, defaultValue: nil,
+                   note: "Your backup server: another [Location], on a different server, by its name. Use it by hand in Location, or let auto-switch go to it. Empty: none."),
+        ProfileKey(section: "General", name: "auto-switch", kind: .bool, defaultValue: "false",
+                   note: "When your server doesn't answer for 20 seconds, go to backup-location by itself. It stays there until you go back (Home), or until the backup stops answering too. Calls and downloads cut when it switches. Off: only you switch."),
         ProfileKey(section: "General", name: "sni", kind: .host, defaultValue: "www.google.com",
                    note: "Website name the tunnel shows in its opening handshake (SNI), so the carrier sees an ordinary visit to that site instead of a VPN, as VLESS Reality does. Your phone still checks the server by the key in its server link, so any big site works. Not used for a server link without a key. Empty: the server's address, which no website shows."),
         ProfileKey(section: "General", name: "dns-server", kind: .ips,

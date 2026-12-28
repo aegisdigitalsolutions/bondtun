@@ -912,5 +912,78 @@ do {
     check(PathPolicy(providerConfiguration: od).wifi && PathPolicy(providerConfiguration: od).backup == [.wifi], "a picked line is switched on")
 }
 
+// The backup server: picked and used by hand, by itself only with the switch
+// on. The S26's tests check the same rules.
+do {
+    var c = AppConfig()
+    c.exits = [Exit(name: "Miami", host: "203.0.113.5", key: "one", pin: "p1"),
+               Exit(name: "Dallas", host: "203.0.113.9", key: "two", pin: "p2"),
+               Exit(name: "Miami 2", host: "203.0.113.5", port: 444, key: "one"),
+               Exit(name: "Brazil", host: "203.0.113.9", key: "two", relayed: true)]
+    check(c.backupExit == nil && c.backupChoices.map(\.name) == ["Dallas"], "only another server, no countries")
+    c.set(K.backupLocation, "Brazil")
+    check(c.backupExit == nil, "a country is no backup")
+    c.set(K.backupLocation, "Dallas")
+    check(c.backupExit?.name == "Dallas", "backup picked")
+    var there = c
+    there.useBackup()
+    check(there.currentExit?.name == "Dallas" && there.backupExit?.name == "Miami", "switched by hand, the first one is the backup")
+    there.useBackup()
+    check(there.currentExit?.name == "Miami" && there.backupExit?.name == "Dallas", "the same button goes back")
+
+    check(!c.bool(K.autoSwitch), "by itself: off")
+    check(BackupServerSettings(providerConfiguration: c.providerConfiguration(for: c.exits[0])) == nil, "off: the tunnel gets no backup")
+    c.set(K.autoSwitch, "true")
+    let d = c.providerConfiguration(for: c.exits[0])
+    let b = BackupServerSettings(providerConfiguration: d)
+    check(b?.name == "Dallas" && b?.server.host == "203.0.113.9" && b?.server.pin == "p2" && b?.server.serverName == "www.google.com",
+          "on: the tunnel gets it")
+    check(b?.server.authKey == "" && !"\(d)".contains("two"), "its key stays in the keychain")
+    check(ServerSettings(providerConfiguration: d, authKey: "")?.host == "203.0.113.5", "the main server stays the main one")
+    var keyed = b
+    keyed?.keyRef = Data([1, 2])
+    var kd = d
+    keyed?.merged(into: &kd)
+    check(BackupServerSettings(providerConfiguration: kd) == keyed, "its key's reference goes along")
+    check(BackupServerSettings(providerConfiguration: c.providerConfiguration(for: c.exits[1])) == nil, "only for the server in use")
+
+    let mine = "[General]\nbackup-location = Dallas\nauto-switch = true\n"
+    let kept = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[General]\n", local: mine)).config
+    check(kept.string(K.backupLocation) == "Dallas" && kept.bool(K.autoSwitch), "a link update keeps both")
+}
+do {
+    var s = ServerSwitch()
+    check(!s.isDue(now: 0, waiting: true, hasLine: true) && !s.isDue(now: 19_999, waiting: true, hasLine: true), "a server gets 20 s")
+    check(s.isDue(now: 20_000, waiting: true, hasLine: true), "then the other one is tried")
+    s.switched(now: 20_000)
+    check(s.onBackup, "on the backup")
+    var stays = true
+    for t in stride(from: UInt64(21_000), through: 900_000, by: 1000) where s.isDue(now: t, waiting: false, hasLine: true) { stays = false }
+    check(stays && s.onBackup, "and stays there while it answers")
+
+    var both = ServerSwitch()
+    var at: [UInt64] = []
+    for t in stride(from: UInt64(0), through: 300_000, by: 1000) where both.isDue(now: t, waiting: true, hasLine: true) {
+        both.switched(now: t)
+        at.append(t)
+    }
+    check(at == [20_000, 60_000, 120_000, 180_000, 240_000, 300_000], "both down: they take turns, less and less often: \(at)")
+
+    var dark = ServerSwitch()
+    var early = false
+    for t in stride(from: UInt64(0), through: 120_000, by: 1000) where dark.isDue(now: t, waiting: true, hasLine: false) { early = true }
+    check(!early && !dark.isDue(now: 121_000, waiting: true, hasLine: true)
+          && dark.isDue(now: 141_000, waiting: true, hasLine: true), "no signal isn't the server's fault")
+
+    var no = ServerSwitch()
+    _ = no.isDue(now: 0, waiting: true, hasLine: true)
+    no.wasRefused()
+    check(no.canSwitch, "refused by one: the other is tried")
+    no.switched(now: 1000)
+    check(!no.canSwitch && !no.isDue(now: 200_000, waiting: true, hasLine: true), "not back to the one that refused")
+    _ = no.isDue(now: 201_000, waiting: false, hasLine: true)
+    check(no.canSwitch, "until the next connection")
+}
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

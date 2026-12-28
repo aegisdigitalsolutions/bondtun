@@ -38,6 +38,16 @@ class SharedProfileTest {
         assertEquals(SharedProfile.Step.FETCH, SharedProfile.step(serverVersion = "bbbb", applied = "aaaa", changedHere = false))
     }
 
+    @Test fun anotherServersOldProfileIsntTaken() {
+        fun step(version: String?, changed: Boolean = false) =
+            SharedProfile.step(version, applied = "aaaa", changedHere = changed, otherServer = true)
+        assertEquals(SharedProfile.Step.PUSH, step("old1"))
+        assertEquals(SharedProfile.Step.PUSH, step(""))
+        assertEquals(SharedProfile.Step.PUSH, step("aaaa", changed = true))
+        assertEquals(SharedProfile.Step.NONE, step("aaaa"))
+        assertEquals(SharedProfile.Step.NONE, step(null))
+    }
+
     @Test fun nothingToDoWhenUpToDateOrTheServerHasNone() {
         assertEquals(SharedProfile.Step.NONE, SharedProfile.step(serverVersion = "aaaa", applied = "aaaa", changedHere = false))
         assertEquals(SharedProfile.Step.NONE, SharedProfile.step(serverVersion = "", applied = "", changedHere = false))
