@@ -40,6 +40,10 @@ Setup, server install and device settings are in [SETUP.md](SETUP.md).
   out of the VPN, lends its lines, and can borrow an iPhone's cellular
   (`[Lines] borrow-cellular`, off by default). CI builds it inside the engine's Gradle
   project.
+- **Server control** (`serverctl/`, `terminal/`). SSH to the exit server from
+  inside both apps, on the phone's own lines and not through the tunnel: buttons
+  and a terminal, off by default. Go through gomobile; each app keeps its own
+  key and lock (`ServerControl.swift`, `ServerControl.kt`).
 - **Exit server** (`tools/`). `exit-server.sh` installs mqvpn and the Bondtun
   agent (`bondtun-agent.py`: VPN-provider country locations and the device
   list, reachable only through the tunnel). `server-engine.sh` swaps in the

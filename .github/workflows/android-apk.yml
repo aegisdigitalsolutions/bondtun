@@ -5,7 +5,7 @@ name: Android → Bondtun APK
 # tools/apk-share.sh serves the newest one to the phone.
 on:
   push:
-    paths: ['android/**', 'core/**', 'relay/bt_relay.*', 'mobile/**', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/android-patches.sh', 'tools/android/**', '.github/workflows/android-apk.yml']
+    paths: ['android/**', 'core/**', 'relay/bt_relay.*', 'mobile/**', 'serverctl/**', 'terminal/**', 'go.mod', 'go.sum', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', 'tools/android-patches.sh', 'tools/android/**', '.github/workflows/android-apk.yml']
   workflow_dispatch:
 
 jobs:
@@ -120,7 +120,16 @@ jobs:
       - name: Line-sharing tests (go test ./core/)
         run: go test ./core/
 
-      - name: Line-sharing library (Go → bondtun-mobile.aar)
+      # The server control's SSH (both apps), against a real sshd, and its
+      # terminal page, which must match its source.
+      - name: Server control tests (go test ./serverctl/, terminal page)
+        run: |
+          test -x /usr/sbin/sshd || { sudo apt-get update -qq; sudo apt-get install -y -qq openssh-server; }
+          go vet ./serverctl/
+          sudo env "PATH=$PATH" go test ./serverctl/
+          terminal/build.sh --check
+
+      - name: Line-sharing and server control library (Go → bondtun-mobile.aar)
         run: |
           export ANDROID_NDK_HOME="$NDK"
           go install golang.org/x/mobile/cmd/gomobile@latest
@@ -128,7 +137,7 @@ jobs:
           go get golang.org/x/mobile/bind@latest
           gomobile init
           mkdir -p out
-          gomobile bind -target=android/arm64 -androidapi 29 -o out/bondtun-mobile.aar ./mobile
+          gomobile bind -target=android/arm64 -androidapi 29 -o out/bondtun-mobile.aar ./mobile ./serverctl
 
       - uses: actions/setup-java@v4
         with:
@@ -146,6 +155,9 @@ jobs:
           mkdir -p "$A/bondtun/libs"
           cp out/bondtun-mobile.aar "$A/bondtun/libs/"
           printf '\ninclude(":bondtun")\n' >> "$A/settings.gradle.kts"
+          # the server terminal's page
+          mkdir -p "$A/bondtun/src/main/assets"
+          cp terminal/terminal.html "$A/bondtun/src/main/assets/"
           # license texts shipped in the APK (Apache-2.0 §4, BSD notices)
           L="$A/bondtun/src/main/assets/licenses"
           mkdir -p "$L"
@@ -155,6 +167,7 @@ jobs:
           cp engine/mqvpn/third_party/xquic/third_party/boringssl/LICENSE "$L/boringssl.txt"
           cp engine/mqvpn/third_party/lwip/LICENSE "$L/lwip.txt" 2>/dev/null || cp engine/mqvpn/third_party/lwip/COPYING "$L/lwip.txt"
           cp "$(go env GOROOT)/LICENSE" "$L/go.txt"
+          cp terminal/xterm-LICENSE.txt "$L/xterm.txt"
 
       - name: Compile
         id: compile

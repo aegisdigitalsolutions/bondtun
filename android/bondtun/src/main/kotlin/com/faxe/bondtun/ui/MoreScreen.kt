@@ -38,6 +38,7 @@ import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.Fix
 import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.Reliability
+import com.faxe.bondtun.ServerControl
 import com.faxe.bondtun.VpnFlags
 import com.faxe.bondtun.bluetooth
 import com.faxe.bondtun.goDirectAfterSec
@@ -82,7 +83,7 @@ fun MoreScreen() {
         // switch: the same ones, in the same order, as in the iPhone app.
         Panel(
             "Switches",
-            footer = "For this phone, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test doesn't). " +
+            footer = "For this phone, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test and the two server ones don't). " +
                 "Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.",
         ) {
             ToggleRow(
@@ -133,6 +134,24 @@ fun MoreScreen() {
             if (values.bool(K.wifiAware)) {
                 RowDivider()
                 AwareTestRow()
+            }
+            // kept on this phone only, never in the profile: a profile can't turn them on
+            val server by ServerControl.state.collectAsState()
+            RowDivider()
+            ToggleRow(
+                "Server buttons",
+                "Your server's status, log, restart and update, from here.",
+                checked = server.buttonsOn,
+            ) { ServerControl.setSwitches(buttons = it) }
+            RowDivider()
+            ToggleRow(
+                "Server terminal",
+                "Type anything on your server, like Termius.",
+                checked = server.terminalOn,
+            ) { ServerControl.setSwitches(terminal = it) }
+            if (server.buttonsOn || server.terminalOn) {
+                RowDivider()
+                ActionRow("Open Server", value = "Open", onClick = { ctx.startActivity(Intent(ctx, ServerActivity::class.java)) })
             }
         }
 
@@ -223,8 +242,8 @@ fun MoreScreen() {
 }
 
 private fun licenseText(ctx: Context): String {
-    val head = "Bondtun uses the mqvpn engine (Apache-2.0), xquic (Apache-2.0), BoringSSL, lwIP (BSD) " +
-        "and the Go runtime (BSD). Full texts:\n\n"
+    val head = "Bondtun uses the mqvpn engine (Apache-2.0), xquic (Apache-2.0), BoringSSL, lwIP (BSD), " +
+        "the Go runtime and x/crypto (BSD), and xterm.js (MIT). Full texts:\n\n"
     val files = runCatching { ctx.assets.list("licenses")?.sorted() }.getOrNull().orEmpty()
     if (files.isEmpty()) return head + "(not included in this build)"
     return head + files.joinToString("\n\n") { f ->

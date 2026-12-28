@@ -23,6 +23,9 @@ targets:
       # Settings and snapshot types shared with the extension (pure Swift).
       - path: Shared
         excludes: ["*.c", "*.h"]
+      # The server terminal's page (terminal/build.sh makes it).
+      - path: ../terminal/terminal.html
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${APP_ID}
@@ -35,6 +38,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        NSFaceIDUsageDescription: Face ID unlocks control of your server (More → Switches → Server buttons, Server terminal).
         NSLocalNetworkUsageDescription: Bondtun finds your other devices on this Wi-Fi so they can share their lines.
         # More → Switches → Wi-Fi Aware test. Needs the Wi-Fi Aware capability on this App ID.
         WiFiAwareServices:
@@ -75,6 +79,11 @@ targets:
     dependencies:
       - target: BondtunTunnel
       - target: BondtunWidget
+      # SSH to your server (serverctl/, Go). CI makes it with gomobile; a
+      # static library, so there is nothing to embed.
+      - framework: Frameworks/Serverctl.xcframework
+        embed: false
+      - sdk: libresolv.tbd
       - sdk: NetworkExtension.framework
       # iOS 26 only, so weak: older versions start without them.
       - sdk: WiFiAware.framework

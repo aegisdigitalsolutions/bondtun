@@ -251,7 +251,33 @@ terminal instead: put the files in `/root/exits` and run `exit-locations.sh`.
 The S26 stays one fixed setup: one switch, lends its lines, and borrows an
 iPhone's cellular when borrow-cellular is on.
 
+## Your server from inside the app (More → Switches)
+Two switches, both off until you turn them on, on each device by itself:
+Server buttons (status, live log, full check, restart, update, go back to the
+first engine, reboot) and Server terminal (a full SSH terminal). Then Open
+Server, just below them.
+
+- It is SSH on the device's own Wi-Fi or cellular, not through the tunnel, so it
+  works while Bondtun is down. If none of those gets through, it goes the
+  device's normal way, and the screen says so.
+- Set up once per device and server: type the server's password (used once, not
+  kept), or run the command the app copies in Termius. The first time it shows
+  the server's key to compare; after that a server with another key is refused.
+- Each device makes its own key. It stays on that device, behind Face ID, Touch
+  ID or the passcode (S26: fingerprint or screen lock), and is in no profile,
+  log or backup. Two minutes after you leave the screen it locks again.
+- Lost a device? From another one's terminal, delete its line (it ends in
+  `bondtun-` and the device's name) from `~/.ssh/authorized_keys`.
+- Update and the engine rollback run on the server by themselves, so they finish
+  even if the phone drops off. The buttons need root, or an account whose sudo
+  asks for no password.
+
+The SSH part is Go for both apps (`serverctl/`, `go test ./serverctl`), the
+terminal is xterm.js in one page (`terminal/`, made by `terminal/build.sh`).
+
 ## Getting back in when the tunnel breaks
+Or with Bondtun itself: More → Switches → Server buttons, above.
+
 Keep the server's plain SSH (port 22 on its public address) open and never
 limit it to the tunnel: none of the Bondtun scripts touch it, and it is the way
 back when an engine or location change breaks the tunnel. Save your hosting
