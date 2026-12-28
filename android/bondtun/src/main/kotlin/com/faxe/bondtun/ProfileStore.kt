@@ -148,6 +148,8 @@ val ProfileValues.deviceName: String get() = string(K.deviceName).ifEmpty { "And
 val ProfileValues.shareWifi: Boolean get() = bool(K.shareWifi)
 /** Seconds reconnecting before traffic goes direct; 0: never. */
 val ProfileValues.goDirectAfterSec: Int get() = int(K.goDirectAfter)?.coerceAtLeast(0) ?: 0
+/** Bluetooth internet is an extra line whenever it is connected (tools/engine-patches.sh 15). */
+val ProfileValues.bluetooth: Boolean get() = string(K.bluetooth).lowercase() != "off"
 val ProfileValues.bothSims: Boolean get() = bool(K.bothSims)
 /** This phone bonds an iPhone's cellular too (tools/android/BorrowedLines.kt). */
 val ProfileValues.borrowCellular: Boolean get() = bool(K.borrowCellular)

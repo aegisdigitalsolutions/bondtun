@@ -281,6 +281,22 @@ check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 5")).deadAf
 let deadFive = ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics
 check(!deadFive.contains { $0.isError } && deadFive.contains { !$0.isError },
       "dead-after = 5 is flagged as unusual, not refused: \(deadFive)")
+// call-line: the line a SIP call runs on. Left out, the phone's own cellular.
+check(EngineTuning(providerConfiguration: bondTun).callLine == 1, "calls run on the phone's own cellular")
+for (name, code) in [("auto", 0), ("cellular", 1), ("wifi", 2), ("borrowed", 3), ("off", 4)] {
+    check(EngineTuning(providerConfiguration: tunnelConfig("[Lines]\ncall-line = \(name)")).callLine == code, "call-line = \(name)")
+}
+// The off switches: on unless set, and a profile update from a link keeps this phone's choice.
+check(EngineTuning(providerConfiguration: bondTun).rescueUploads && EngineTuning(providerConfiguration: bondTun).thinConfirmations,
+      "rescue-uploads and thin-confirmations are on")
+check(!EngineTuning(providerConfiguration: tunnelConfig("rescue-uploads = false")).rescueUploads, "rescue-uploads = false")
+check(!EngineTuning(providerConfiguration: tunnelConfig("thin-confirmations = false")).thinConfirmations, "thin-confirmations = false")
+let keptOff = ProfileCodec.parse(ProfileCodec.keepLocal(
+    remote: "[Engine]\nscheduler = minrtt\n",
+    local: "[Engine]\nrescue-uploads = false\nthin-confirmations = false\n[Lines]\nbluetooth = off\ncall-line = off\n")).config
+check(keptOff.values[K.rescueUploads] == "false" && keptOff.values[K.thinConfirmations] == "false"
+      && keptOff.values[K.bluetooth] == "off" && keptOff.values[K.callLine] == "off",
+      "what was switched off on this phone stays off when the profile updates")
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")
@@ -539,6 +555,61 @@ check(st5.handle(.settingsApplied(nil)) == [] && st5.phase == .starting, "the de
 check(st5.handle(.configReady(2)) == [.applySettings(2)], "the next connection's do")
 check(st5.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart], "started")
 
+// Connect On Demand holds every app's traffic until a start is done, so a
+// start the server never answers goes direct too, and counts as done.
+var od = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = od.handle(.closed(reason: -10))
+check(od.handle(.fallbackDue) == [.applyDirect], "no answer to a start for go-direct-after: direct")
+check(od.handle(.closed(reason: -10)) == [] && od.phase == .starting, "still no answer meanwhile")
+check(od.handle(.directApplied(nil)) == [.startDirect] && od.direct && od.phase == .reasserting,
+      "direct in place: the start is done, reconnecting")
+check(od.handle(.closed(reason: -10)) == [] && od.handle(.fallbackDue) == [], "keeps trying, once is enough")
+check(od.handle(.configReady(1)) == [.applySettings(1)], "server up: the tunnel's settings")
+check(od.handle(.settingsApplied(nil)) == [.tunActive, .exitReasserting] && !od.direct, "in the tunnel")
+// the server answers while the direct settings go in: a normal start
+var od2 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = od2.handle(.fallbackDue)
+_ = od2.handle(.configReady(1))
+check(od2.handle(.directApplied(nil)) == [.applySettings(1)], "answered during the direct apply: the tunnel's settings")
+check(od2.handle(.settingsApplied(nil)) == [.tunActive, .resumeStart] && !od2.direct, "started normally")
+// iOS refused the direct settings: still starting, and asked again
+var od3 = Co(reconnectEnabled: true, holdOnFailure: false, goDirect: true)
+_ = od3.handle(.fallbackDue)
+check(od3.handle(.directApplied(NSError(domain: "t", code: 1))) == [] && od3.phase == .starting, "refused: still starting")
+check(od3.handle(.fallbackDue) == [.applyDirect], "asked again")
+var od4 = Co(reconnectEnabled: true, holdOnFailure: true, goDirect: false)
+check(od4.handle(.fallbackDue) == [], "kill switch: a start never goes direct")
+
+// Stay connected (on-demand): on by default. "false" written by an older
+// build was its default, not a choice; one made since stays, also across
+// updates from a link.
+check(ProfileCodec.parse("[General]\n").config.systemOptions.onDemand, "on-demand on by default")
+let oldDefault = "[General]\n# a note\non-demand = false\nipv6 = true\n"
+let freed = ProfileCodec.dropOldOnDemandDefault(oldDefault)
+check(ProfileCodec.parse(freed).config.bool(K.onDemand) && ProfileCodec.parse(freed).config.bool(K.ipv6),
+      "the old default goes, the rest stays: \(freed)")
+check(ProfileCodec.dropOldOnDemandDefault("[General]\non-demand = true\n") == "[General]\non-demand = true\n", "on stays on")
+check(!ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[General]\n", local: "[General]\non-demand = false\n"))
+        .config.bool(K.onDemand), "switched off here: a link update keeps it off")
+
+// The tunnel's own log of drops.
+do {
+    var l = TunnelLog()
+    l.start(byYou: true, at: 1000, boot: 10)
+    l.alive(at: 1030, memoryMB: 47.4)
+    l.start(byYou: false, at: 1100, boot: 11)
+    check(l.events.map(\.kind) == [.started, .killed, .started], "no stop before a start: iOS ended it")
+    check(l.events[1].at == 1030 && l.events[1].detail.contains("47 MB"), "when it was last alive, and its memory: \(l.events[1])")
+    l.start(byYou: false, at: 5000, boot: 4000)
+    check(l.events.suffix(2).map(\.kind) == [.phoneRestarted, .started], "a new boot time: the device restarted")
+    l.end(.stopped, "x", at: 5100)
+    l.alive(at: 5200, memoryMB: 1)
+    l.start(byYou: true, at: 6000, boot: 4000)
+    check(l.events.suffix(2).map(\.kind) == [.stopped, .started], "stopped in order: nothing to explain")
+    for i in 0..<100 { l.add(.serverLost, at: Double(i)) }
+    check(l.events.count == TunnelLog.maxEvents && l.events.last?.at == 99, "keeps the newest")
+}
+
 func protection(_ general: String) -> ProtectionSettings {
     ProtectionSettings(providerConfiguration: ProfileCodec.parse("[General]\n\(general)\n").config
         .providerConfiguration(for: Exit(name: "Home", host: "192.0.2.1", key: "k")))
@@ -701,6 +772,30 @@ do {
     check(w.recentPct == 50, "after restart")
 }
 
+// A line the engine gave up on is opened again (BluetoothLine). The S26's
+// LineRenewalTest.kt checks the same.
+do {
+    var b = BluetoothLine()
+    let opened = stride(from: UInt64(0), through: 90, by: 5).filter { !b.renew(now: $0 * 1000, closed: [7]).isEmpty }
+    check(opened == [30, 60, 90], "a closed line: opened again every 30 s")
+    var c = BluetoothLine()
+    _ = c.renew(now: 0, closed: [7, 8])
+    _ = c.renew(now: 20_000, closed: [8])
+    check(c.renew(now: 30_000, closed: [7, 8]) == [8], "a line that is back starts over")
+    check(c.renew(now: 59_999, closed: [7, 8]).isEmpty && c.renew(now: 60_000, closed: [7]) == [7], "30 s after it closed again")
+
+    for i in ["en2", "en5", "bnep0"] { check(BluetoothLine.usable(i), "\(i) may be Bluetooth") }
+    for i in ["en0", "pdp_ip0", "pdp_ip1", "utun3", "ipsec0", "lo0", "awdl0", "llw0", "bridge100", "ap1"] {
+        check(!BluetoothLine.usable(i), "\(i) is not Bluetooth internet")
+    }
+    var bt = BondtunTunnelConfig()
+    check(bt.bluetooth && BondtunTunnelConfig(providerConfiguration: [:]).bluetooth, "on by default")
+    bt.bluetooth = false
+    var d: [String: Any] = [:]
+    bt.merged(into: &d)
+    check(!BondtunTunnelConfig(providerConfiguration: d).bluetooth, "off survives the trip to the tunnel")
+}
+
 // On the S26's hotspot, the Wi-Fi line stays off while the S26's borrowed
 // cellular line answers (no carrier-counted hotspot data), and comes back
 // the moment it stops (the tunnel still connects on any network).
@@ -714,6 +809,11 @@ do {
     check(!LenderHotspot.holdsWifi(gateway: s26, borrowed: [cell], now: 16_000),
           "borrowed line silent 6 s: Wi-Fi line back")
     check(!LenderHotspot.holdsWifi(gateway: s26, borrowed: [], now: 12_000), "no borrowed line: Wi-Fi line")
+    // Bluetooth internet from a device whose cellular is borrowed already is the same SIM twice
+    check(LenderHotspot.holdsBluetooth(there: ["S26 cell"], borrowed: [("S26 cell", 10_000)], now: 12_000), "borrowed and answering: no Bluetooth line")
+    check(!LenderHotspot.holdsBluetooth(there: ["S26 cell"], borrowed: [("S26 cell", 10_000)], now: 16_000), "it stopped answering: the Bluetooth line is back")
+    check(!LenderHotspot.holdsBluetooth(there: ["S26 cell"], borrowed: [("S26 cell", 0)], now: 1_000), "it never answered: Bluetooth line")
+    check(!LenderHotspot.holdsBluetooth(there: ["S26 cell"], borrowed: [("iPad cell", 10_000)], now: 12_000), "another device's cellular: both lines")
     var never = cell; never.ackedMs = 0
     check(!LenderHotspot.holdsWifi(gateway: s26, borrowed: [never], now: 12_000), "never answered: Wi-Fi line")
     var wifiUplink = cell; wifiUplink.cellular = false
@@ -751,6 +851,92 @@ do {
     check(r.events.count == AwareReport.maxEvents && r.events.last!.hasSuffix("event 64"), "keeps the newest events")
     r.peers = [p]
     check(AwareReport.decode(r.encode()) == r, "aware report round trip")
+}
+
+// Every local link at once (LocalLinks), and which one a borrowed line uses.
+do {
+    check(LocalLinks.kind(of: "en0") == .wifi && LocalLinks.kind(of: "bridge100") == .hotspot
+          && LocalLinks.kind(of: "en7") == .other, "links by name")
+    for n in ["pdp_ip0", "lo0", "utun4", "ipsec0", "awdl0", "llw0", "ap1", "anpi0"] {
+        check(LocalLinks.kind(of: n) == nil, "\(n) is no link")
+    }
+    let ip = { (s: String) in LenderHotspot.ipv4(s)! }
+    let wifi = LocalLink(name: "en0", kind: .wifi, ip: ip("192.168.43.20"), mask: ip("255.255.255.0"), index: 1)
+    let hotspot = LocalLink(name: "bridge100", kind: .hotspot, ip: ip("172.20.10.1"), mask: ip("255.255.255.240"), index: 2)
+    let far = ip("10.0.0.9"), own = [wifi.ip, hotspot.ip]
+    let onHotspot = LocalLinks.targets(on: hotspot, peers: [far, ip("172.20.10.3")], own: own)
+    check(Set(onHotspot) == Set((2...14).map { ip("172.20.10.\($0)") }) && onHotspot.count == 13,
+          "own hotspot: each joined device once, not itself nor a far one")
+    let onWifi = LocalLinks.targets(on: wifi, peers: [far, hotspot.ip], own: own)
+    check(onWifi.contains(far) && onWifi.count == 254, "Wi-Fi: its subnet and far peers")
+    check(!onWifi.contains(hotspot.ip), "never this phone's own hotspot address")
+    // Bluetooth to another iPhone while hosting: both hotspots are 172.20.10.1
+    let bluetooth = LocalLink(name: "en7", kind: .other, ip: ip("172.20.10.4"), mask: ip("255.255.255.240"), index: 3)
+    check(LocalLinks.targets(on: bluetooth, peers: [], own: own + [bluetooth.ip]).contains(ip("172.20.10.1")),
+          "the other iPhone's 172.20.10.1 is asked on its own link")
+    let large = LocalLink(name: "en0", kind: .wifi, ip: ip("10.0.5.20"), mask: ip("255.255.0.0"), index: 1)
+    check(LocalLinks.targets(on: large, peers: [], own: []) == [ip("10.0.0.1")], "large network: its router only")
+    check(LocalLinks.borrowable(3, on: .hotspot) == 1 && LocalLinks.borrowable(3, on: .wifi) == 3,
+          "the Wi-Fi of a device on this hotspot is this phone's own cellular")
+
+    let good = LinkChoice.InUse(rank: 0, answeredMs: 99_000)
+    let slow = LinkChoice.InUse(rank: 1, answeredMs: 99_000)
+    let other = LinkChoice.Other(rank: 0, firstMs: 50_000, heardMs: 98_000)
+    check(!LinkChoice.moves(from: good, to: other, now: 100_000), "as good: stays")
+    check(LinkChoice.moves(from: slow, to: other, now: 100_000), "Bluetooth to Wi-Fi")
+    check(!LinkChoice.moves(from: good, to: .init(rank: 1, firstMs: 0, heardMs: 99_500), now: 100_000), "never to Bluetooth while Wi-Fi answers")
+    check(!LinkChoice.moves(from: slow, to: .init(rank: 0, firstMs: 95_000, heardMs: 99_500), now: 100_000), "a new link settles first")
+    check(!LinkChoice.moves(from: slow, to: .init(rank: 0, firstMs: 0, heardMs: 80_000), now: 100_000), "not to one gone quiet")
+    let dead = LinkChoice.InUse(rank: 0, answeredMs: 94_000)
+    check(LinkChoice.moves(from: dead, to: .init(rank: 1, firstMs: 97_000, heardMs: 97_000), now: 100_000), "Wi-Fi silent: Bluetooth takes over")
+    check(!LinkChoice.moves(from: dead, to: .init(rank: 1, firstMs: 0, heardMs: 93_000), now: 100_000), "both silent: stays put")
+}
+
+// Links switched on and off by hand.
+do {
+    var p = LinkPicks()
+    check(p.uses("S26", .wifi) && p.uses("S26", .hotspot), "new links are used by themselves")
+    check(!p.uses("S26", .other), "Bluetooth waits for its switch")
+    p.set("S26", .other, true, now: 5)
+    p.set("AT&T | iPhone", .wifi, false, now: 6)
+    check(p.uses("S26", .other) && !p.uses("AT&T | iPhone", .wifi) && p.uses("AT&T | iPhone", .hotspot), "each link has its own switch")
+    p.auto = false
+    check(p.uses("S26", .other) && !p.uses("S26", .wifi), "by hand: only what was switched on")
+    check(p.chosen.map { $0.device } == ["S26", "AT&T | iPhone"], "chosen links listed: \(p.chosen)")
+    p.main = "wifi"
+    check(LinkPicks.decodeMessage(p.encodeMessage()) == p, "the switches go to the tunnel and back")
+    check(TestModeMessage.decode(p.encodeMessage()) == nil && LinkPicks.decodeMessage(peersMsg.encode()) == nil
+          && LinkPicks.decodeMessage(SnapshotRequest.encode(cursor: (sinceSeq: 1, bootId: 2))) == nil, "and pass for nothing else")
+}
+
+// A main line and a backup line picked by hand.
+do {
+    let s26 = LinkPicks.device("S26"), ipad = LinkPicks.device("iPad")
+    var p = LinkPicks()
+    var d = c.providerConfiguration(for: c.exits[0])
+    p.merged(into: &d)
+    check(!SplitSettings(providerConfiguration: d).usesBackupPaths && p.role("wifi") == .together, "no main line: as the profile says")
+    p.main = "wifi"
+    check(p.role("wifi") == .main && p.role("cellular") == .backup && p.role(s26) == .backup, "every other line stands by")
+    p.merged(into: &d)
+    check(SplitSettings(providerConfiguration: d).scheduler == .failover, "a main line switches over by failover")
+    check(PathPolicy(providerConfiguration: d).wifi && PathPolicy(providerConfiguration: d).cellular
+          && PathPolicy(providerConfiguration: d).backup == [.cellular], "cellular waits for Wi-Fi to fail")
+    check(LinkPicks.atStart(d).main == "wifi", "the tunnel starts with it")
+    check(LinkPicks().usesOtherLines && LinkPicks(main: "wifi").usesOtherLines
+          && !LinkPicks(main: "wifi", backup: "cellular").usesOtherLines, "Bluetooth internet stays out of a picked pair")
+    p.backup = s26
+    check(p.role(s26) == .backup && p.role("cellular") == .off && p.role(ipad) == .off, "only the backup that was picked")
+    p.main = s26
+    p.backup = ipad
+    check(p.role("wifi") == .backup && p.role("cellular") == .backup, "its own lines stand by behind two devices")
+    p.main = "cellular"
+    p.backup = "wifi"
+    var off = c
+    off.set(K.wifi, "off")
+    var od = off.providerConfiguration(for: c.exits[0])
+    p.merged(into: &od)
+    check(PathPolicy(providerConfiguration: od).wifi && PathPolicy(providerConfiguration: od).backup == [.wifi], "a picked line is switched on")
 }
 
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")

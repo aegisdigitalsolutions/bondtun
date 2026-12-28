@@ -190,7 +190,7 @@ actor AwareLinkTest {
                     sentAt.value = open
                     await self.sent(id)
                     try await connection.send(AwarePing(n: n, reply: false))
-                    if n % 5 == 0, let path = connection.currentPath?.wifiAware {
+                    if n % 5 == 0, let path = try await connection.currentPath?.wifiAware {
                         await self.signal(id, path.performance.signalStrength)
                     }
                     try await Task.sleep(for: .seconds(1))

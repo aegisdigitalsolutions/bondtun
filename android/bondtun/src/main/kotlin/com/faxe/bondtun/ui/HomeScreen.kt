@@ -133,7 +133,7 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
 
     val subtitle = when (val s = state) {
         is MqvpnState.Connected -> {
-            val up = live.lanes.count { it.status == 1 }
+            val up = live.lanes.count { it.inUse }
             val since = s.tunnelInfo.connectedAtMs
             val time = if (since > 0) " · " + formatDuration(System.currentTimeMillis() - since) else ""
             "Bonding $up ${if (up == 1) "line" else "lines"} through ${exit?.name ?: "your exit"}$time"
@@ -283,7 +283,7 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                     } else {
                         ActionRow(
                             "No iPhone cellular to borrow yet",
-                            "On the iPhone: join this phone's Wi-Fi hotspot, connect Bondtun, and turn on Lines → Share this device's cellular.",
+                            "On the iPhone: join this phone's Wi-Fi hotspot, connect Bondtun, and turn on Lines → Share this device's cellular. The Links tab shows what was found.",
                         )
                     }
                 }
@@ -427,7 +427,7 @@ private fun ModeButton(title: String, selected: Boolean, modifier: Modifier, onC
 }
 
 @Composable
-private fun LaneRow(lane: LaneLive, share: Float) {
+internal fun LaneRow(lane: LaneLive, share: Float) {
     val statusColor = when (lane.status) {
         1 -> Accent
         3 -> Sky

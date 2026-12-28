@@ -400,7 +400,7 @@ struct AppConfig: Codable, Equatable {
         var excludeDeviceCommunication = true
         var enforceRoutes = false
         var disconnectOnSleep = false
-        var onDemand = false
+        var onDemand = true
         var pauseOnWifi: [String] = []
         var pauseOnCellular = false
     }
@@ -494,6 +494,7 @@ struct AppConfig: Codable, Equatable {
         let name = string(K.deviceName)
         bt.deviceName = name.isEmpty ? "iPhone" : name
         bt.pathMTU = int(K.pathMTU) ?? 0
+        bt.bluetooth = string(K.bluetooth) != "off"
         bt.borrowedAsBackup = string(K.borrowedLines) == "backup"
         bt.borrowedLagLimitMs = int(K.borrowedLagLimit) ?? 1000
         bt.killSwitch = kill
@@ -518,6 +519,9 @@ struct AppConfig: Codable, Equatable {
         t.fairQueueBytes = int(K.fairQueueKB).map { EngineTuning.times($0, 1024) }
         t.holdLimitMB = int(K.holdLimit)
         t.deadAfterSec = int(K.deadAfter)
+        t.callLine = ["auto": 0, "cellular": 1, "wifi": 2, "borrowed": 3, "off": 4][string(K.callLine)] ?? 1
+        t.rescueUploads = bool(K.rescueUploads)
+        t.thinConfirmations = bool(K.thinConfirmations)
         t.memoryGuardMB = int(K.memoryGuard)
         t.uploadLimitBps = int(K.uploadLimit).flatMap { $0 > 0 ? EngineTuning.rate($0, times: 1_000_000) : nil }
         t.followPercent = int(K.followPercent).flatMap { $0 > 0 ? $0 : nil }

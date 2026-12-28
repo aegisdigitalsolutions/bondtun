@@ -28,6 +28,8 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var pathMTU: Int = 0
     /// Borrowed lines only carry traffic when this device's own lines fail.
     var borrowedAsBackup: Bool = false
+    /// Bluetooth internet is an extra line whenever it is there (BluetoothLine).
+    var bluetooth: Bool = true
     /// A borrowed line this slow (ms), and 3× the best other line, is benched
     /// for a while (LagBench). 0 = never.
     var borrowedLagLimitMs: Int = 1000
@@ -41,6 +43,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
         static let killSwitch = "bt.killSwitch", lagLimit = "bt.borrowedLagLimitMs"
+        static let bluetooth = "bt.bluetooth"
     }
 
     init() {}
@@ -61,6 +64,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         deviceName = (d?[Key.name] as? String) ?? "iPhone"
         pathMTU = (d?[Key.mtu] as? NSNumber)?.intValue ?? 0
         borrowedAsBackup = bool(Key.borrowedBackup, false)
+        bluetooth = bool(Key.bluetooth, true)
         killSwitch = bool(Key.killSwitch, false)
         borrowedLagLimitMs = (d?[Key.lagLimit] as? NSNumber)?.intValue ?? 1000
     }
@@ -78,6 +82,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.name] = deviceName
         d[Key.mtu] = NSNumber(value: pathMTU)
         d[Key.borrowedBackup] = NSNumber(value: borrowedAsBackup)
+        d[Key.bluetooth] = NSNumber(value: bluetooth)
         d[Key.killSwitch] = NSNumber(value: killSwitch)
         d[Key.lagLimit] = NSNumber(value: borrowedLagLimitMs)
     }
@@ -105,13 +110,18 @@ struct LineSnapshot: Codable, Equatable {
     var handle: Int64? = nil
 }
 
-/// A device on the local network that offers its lines.
-struct LenderSnapshot: Codable, Equatable {
+/// A device that offers its lines, on one of the links to it. A device on two
+/// links is listed twice.
+struct LenderSnapshot: Codable, Hashable {
     let name: String
     let address: String
     let lines: [String]       // "cellular", "wi-fi"
     let linesInUse: Int
     let refusedKey: Bool      // it answered, but with a different team key
+    /// LinkKind; nil from a tunnel built before it was sent.
+    var link: String? = nil
+    /// Its lines are in use over another link; this one takes over if that stops.
+    var backup: Bool? = nil
 }
 
 /// This device lending its own cellular line.
@@ -146,6 +156,10 @@ struct BondtunExtras: Codable, Equatable {
     /// server, and this device's own id in that list.
     var network: [NetDevice] = []
     var networkSelfID: String?
+    /// Drops and reconnects, oldest first (TunnelLog).
+    var events: [TunnelEvent] = []
+    /// Why the last start failed, while traffic goes direct until the next try.
+    var startProblem: String?
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the

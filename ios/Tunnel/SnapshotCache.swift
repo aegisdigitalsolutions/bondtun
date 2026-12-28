@@ -37,6 +37,7 @@ final class SnapshotCache {
     var directRoutes = 0
     var resolveNote: String?
     var memory: MemoryBrake?
+    var tunnelLog: TunnelLogStore?
 
     init(engine: MqvpnEngine, binder: PathBinder) {
         self.engine = engine
@@ -111,10 +112,11 @@ final class SnapshotCache {
             gapFilled: reorder?.gapFilled ?? 0, gapTimeout: reorder?.gapTimeout ?? 0,
             ackDemote: reorder?.ackDemote ?? 0,
             residenceBuckets: reorder?.residenceBuckets ?? [])
-        var extras = relays?.extras(paths: engine.paths(), kinds: kinds) ?? BondtunExtras()
+        var extras = relays?.extras(paths: engine.paths(), kinds: kinds, bluetooth: binder.bluetoothInterface) ?? BondtunExtras()
         extras.directRoutes = directRoutes
         extras.blockedPackets = blockedPackets?() ?? 0
         extras.resolveNote = resolveNote
+        extras.events = tunnelLog?.events ?? []
         if let memory, memory.refresh() != nil {
             extras.memoryMB = memory.nowMB
             extras.memoryPeakMB = memory.peakMB

@@ -248,14 +248,18 @@ object K {
     const val fairQueueKB = "engine.upload-fair-queue-kb"
     const val holdLimit = "engine.hold-limit"
     const val deadAfter = "engine.dead-after"
+    const val rescueUploads = "engine.rescue-uploads"
+    const val thinConfirmations = "engine.thin-confirmations"
     const val memoryGuard = "engine.memory-guard"
     const val tunReader = "engine.tun-reader"
     const val threadPriority = "engine.thread-priority"
 
     const val wifi = "lines.wifi"
     const val cellular = "lines.cellular"
+    const val callLine = "lines.call-line"
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
+    const val bluetooth = "lines.bluetooth"
     const val bothSims = "lines.both-sims"
     const val borrowCellular = "lines.borrow-cellular"
     const val borrowedLagLimit = "lines.borrowed-lag-limit-ms"
@@ -403,6 +407,10 @@ object ProfileKeys {
             androidNote = "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. 35 is about the engine's own limit; lower it to keep less waiting."),
         ProfileKey("Engine", "dead-after", Kind.Num(20..120, zero = false), "20",
             "Seconds without hearing from your server before the connection counts as dead and reconnects. Default 20, so a phone whose carrier changes its address (T-Mobile does) reconnects in seconds instead of sitting dead for 2 minutes. Lower finds a dead server or dead lines sooner; the phone then sends a tiny keepalive every 15 s so a quiet connection isn't taken for dead. 20 to 120."),
+        ProfileKey("Engine", "rescue-uploads", Kind.Bool, "true",
+            "When one line can barely send, an upload stuck on it is sent again on a better line, and new uploads keep off it until it recovers. Off: uploads go as they did before this was added."),
+        ProfileKey("Engine", "thin-confirmations", Kind.Bool, "true",
+            "Confirm downloads about four times a round trip instead of every second packet, so they don't fill a weak upload. Off: as it was before this was added."),
         ProfileKey("Engine", "memory-guard", Kind.Num(16..48, zero = true), "44",
             "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it at 50. 0: off.",
             platform = P),
@@ -419,6 +427,10 @@ object ProfileKeys {
         ProfileKey("Lines", "cellular", Kind.Choice(listOf("on", "off", "backup")), "on",
             "Use this phone's cellular as a line. backup: as for wifi.",
             androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),
+        ProfileKey("Lines", "bluetooth", Kind.Choice(listOf("on", "off")), "on",
+            "Internet over Bluetooth as an extra line, whenever it is connected. It adds to uploads; downloads and calls stay on the faster lines, unless none of them works."),
+        ProfileKey("Lines", "call-line", Kind.Choice(listOf("cellular", "wifi", "borrowed", "auto", "off")), "cellular",
+            "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. off: a call is placed like any other traffic. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey("Lines", "borrow", Kind.Bool, "true",
             "Use lines your other devices share (same team key, same Wi-Fi).", platform = P),
         ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",

@@ -44,6 +44,33 @@ took (`journalctl -u mqvpn-server --no-pager | grep bondtun.conf`).
   `sh ~/bondtun/tools/apk-share.sh [BRANCH]`, which needs `gh` logged in.)
   Then Location → paste the server link, Lines → paste the team key → Share on.
 
+## Staying connected (iPhone, iPad)
+Home → Stay connected (profile `on-demand`, on by default) is iOS's Connect On
+Demand: iOS brings Bondtun back after it ends the tunnel, a restart or an app
+update. To turn Bondtun off, use the app; switched off in iOS Settings it comes
+straight back (there, ⓘ → Connect On Demand turns that off). When the server
+doesn't answer, traffic goes direct after `go-direct-after` seconds, at a start
+too. More → Drops and reconnects lists every drop and why.
+
+The Home Screen widget shows if Bondtun is up and reconnects it with one tap
+(iOS 17 or later). It needs its own signing, once:
+1. developer.apple.com → Identifiers → + → App IDs → App → bundle ID
+   `com.faxe.bonding.widget`, with Network Extensions turned on.
+2. Profiles → + → App Store Connect → that App ID → your certificate → download.
+3. `base64 -w0 FILE.mobileprovision` into the GitHub secret `PROFILE_WIDGET_B64`
+   (or save it as `~/signing/widget.mobileprovision` and run
+   `tools/set-signing.sh`).
+
+Without that secret the app is built as before, with no widget.
+
+## Wi-Fi Aware test (More → Wi-Fi Aware test)
+Checks whether devices can link directly, with no hotspot. Off until you start
+it. Pair each two devices once, press Start in the tunnel on each, lock them
+for five minutes, then read the longest silence and Copy results.
+The iPhone and iPad need Wi-Fi Aware turned on for `com.faxe.bonding` and
+`com.faxe.bonding.tunnel` (Identifiers), then both profiles regenerated. Without
+it the app is built as before and that half of the test is off.
+
 ## Profiles (iPhone)
 Every setting lives in a profile: a `.conf` text file (Surge-style
 `[General]`, `[Engine]`, `[Lines]`, `[Rule]`, `[Location]`). Edit it in the
@@ -100,12 +127,43 @@ S26 (Samsung settings):
 - Data saver off (or Bondtun allowed with it on).
 - The CA: Settings → Security and privacy → More security settings → Install
   from device storage → CA certificate → `bondtun-ca.crt`.
+- Several links between your devices at once: every device looks for the others
+  on its Wi-Fi, its own hotspot, Bluetooth and cables, and lends on all of
+  them. Links (its own tab on the S26, the first half of Lines on iPhone and
+  iPad) lists every device and every link to it, each with its own switch. New
+  Wi-Fi and hotspot links are used by themselves unless you turn that off;
+  Bluetooth and cables wait for their switch, because Bluetooth internet (below)
+  already joins by itself. Links also has a main line and a backup line for each
+  device: the main line carries everything, and the backup takes over when it
+  fails. All together (the default) bonds every line instead. A device reached
+  over two switched-on links is one line: it uses Wi-Fi or a hotspot first, and
+  Bluetooth or a cable when that stops. For several devices on Bluetooth, let
+  the S26 share: turn its Bluetooth tethering on first, then connect each
+  device. Give every device its own name (Lines → This device's name), or two
+  count as one.
 - An iPhone's cellular as one more line for the S26: Profile → Lines →
-  borrow-cellular on. On the iPhone: join the S26's Wi-Fi hotspot, connect
-  Bondtun, Lines → Share this device's cellular (same team key). It uses the
-  iPhone's data. Home shows the line by the iPhone's name; when the iPhone
+  borrow-cellular on (or the first switch in Links). On the iPhone: join the
+  S26's Wi-Fi hotspot (or share its own hotspot or Bluetooth with the S26),
+  connect Bondtun, Lines → Share this device's cellular (same team key). It uses
+  the iPhone's data. Home shows the line by the iPhone's name; when the iPhone
   leaves, the S26 drops it within about 10 seconds and carries on. Two iPhones
   need two different names (Lines → This device's name) to count as two lines.
+- Internet over Bluetooth (S26, iPhone and iPad): an extra line whenever it is
+  connected. It adds about 2 Mbps to uploads; downloads and calls stay on the
+  faster lines, unless none of them works. Home shows it as Bluetooth, Extra.
+  Uploads use it only in the TCP lane (`[Engine] tcp-lane = true`). Being
+  paired is not enough: the other phone has to share its internet over
+  Bluetooth. While that phone's cellular is already borrowed in Links, over any
+  link, its Bluetooth internet waits: both are the same SIM. With a main and a
+  backup line picked in Links, only those two are used.
+  `[Lines] bluetooth = off` never uses it.
+- If something got worse after an update, switch one piece off at a time
+  (Profile; it reconnects by itself, and stays off when the profile updates):
+  `[Lines] call-line = off` (calls on their own line), `[Lines] bluetooth = off`,
+  `[Engine] rescue-uploads = false` (uploads kept off a dying line),
+  `[Engine] thin-confirmations = false` (fewer download confirmations), and on
+  the iPhone `[General] on-demand = false` (stay connected). Links has a switch
+  for each link to another device.
 - Two SIMs (experimental): profile `[Lines] both-sims = true`, plus the
   "Both SIMs" paste below once. If the S26's modem can't run both SIMs' data
   at once, it won't work; a hotspot for the second SIM always does.

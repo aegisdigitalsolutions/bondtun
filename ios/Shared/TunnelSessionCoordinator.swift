@@ -38,7 +38,7 @@ struct TunnelSessionCoordinator<Info> {
         case closed(reason: Int32)    // tunnel_closed
         case startFailed(code: Int32) // engine-local failure channel
         case stopRequested            // stopTunnel
-        case fallbackDue              // reasserting for go-direct-after: go direct
+        case fallbackDue              // go-direct-after without the server: go direct
         case directApplied(Error?)    // the direct settings' completion
     }
 
@@ -47,6 +47,10 @@ struct TunnelSessionCoordinator<Info> {
         case tunActive
         case resumeStart              // resolve startTunnel + arm readLoop/collectors
         case failStart(StartFailure)  // resolve startTunnel as failed
+        /// The server never answered this start, and the direct settings are
+        /// in: the start counts as done (reasserting), so apps get the
+        /// normal network while the core keeps trying.
+        case startDirect
         case enterReasserting
         case exitReasserting
         case cancelTunnel(StartFailure)
@@ -75,7 +79,10 @@ struct TunnelSessionCoordinator<Info> {
 
     /// Server down (profile go-direct-after, never with the kill switch):
     /// once reasserting has lasted that long, traffic goes direct until the
-    /// next connection's settings put the tunnel's routes back.
+    /// next connection's settings put the tunnel's routes back. A start that
+    /// gets no answer that long does the same: with Connect On Demand, iOS
+    /// holds every app's traffic until the start is done, so waiting for a
+    /// dead server would leave the phone with no internet.
     private let goDirect: Bool
     /// The direct settings are in place (or being applied).
     private(set) var direct = false
@@ -215,10 +222,10 @@ struct TunnelSessionCoordinator<Info> {
             return wasStarting ? [.failStart(.cancelled)] : []
 
         case .fallbackDue:
-            // Only while reasserting with nothing being applied: an apply in
+            // Only without a connection and with nothing being applied: an apply in
             // flight is a connection coming back (or settling), and the
             // provider asks again.
-            guard goDirect, phase == .reasserting, !direct, case .idle = apply else { return [] }
+            guard goDirect, phase == .reasserting || phase == .starting, !direct, case .idle = apply else { return [] }
             direct = true
             // stale: its completion never counts as a connection's settings
             apply = .applying(pending: nil, stale: true)
@@ -233,6 +240,10 @@ struct TunnelSessionCoordinator<Info> {
                 return [.applySettings(pending)]
             }
             apply = .idle
+            if phase == .starting, direct {
+                phase = .reasserting
+                return [.startDirect]
+            }
             return []
         }
     }
