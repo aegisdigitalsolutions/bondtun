@@ -12,6 +12,16 @@
     <!-- [Lines] both-sims: which SIMs are active, to ask for each one's data -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
+    <!-- More → Wi-Fi Aware test: asked for only when the test is started -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-feature
+        android:name="android.hardware.wifi.aware"
+        android:required="false" />
+
     <!-- The "skip the VPN" picker lists the apps on the home screen. -->
     <queries>
         <intent>

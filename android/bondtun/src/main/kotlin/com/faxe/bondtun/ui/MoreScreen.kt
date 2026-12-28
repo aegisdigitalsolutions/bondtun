@@ -109,6 +109,8 @@ fun MoreScreen() {
             ActionRow("Show log", value = "${log.size} lines", onClick = { showLog = true })
         }
 
+        AwareTestPanel()
+
         Panel("About") {
             ActionRow("Bondtun", value = appVersion(ctx))
             RowDivider()
