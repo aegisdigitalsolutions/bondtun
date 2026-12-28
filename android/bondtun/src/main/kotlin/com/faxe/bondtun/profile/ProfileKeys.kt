@@ -254,6 +254,7 @@ object K {
 
     const val wifi = "lines.wifi"
     const val cellular = "lines.cellular"
+    const val callLine = "lines.call-line"
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
     const val bluetooth = "lines.bluetooth"
@@ -422,6 +423,8 @@ object ProfileKeys {
             androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),
         ProfileKey("Lines", "bluetooth", Kind.Choice(listOf("on", "off")), "on",
             "Internet over Bluetooth as an extra line, whenever it is connected. It adds to uploads; downloads and calls stay on the faster lines, unless none of them works."),
+        ProfileKey("Lines", "call-line", Kind.Choice(listOf("cellular", "wifi", "borrowed", "auto")), "cellular",
+            "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey("Lines", "borrow", Kind.Bool, "true",
             "Use lines your other devices share (same team key, same Wi-Fi).", platform = P),
         ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",

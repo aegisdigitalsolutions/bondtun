@@ -281,6 +281,11 @@ check(EngineTuning(providerConfiguration: tunnelConfig("dead-after = 5")).deadAf
 let deadFive = ProfileCodec.parse("[Engine]\ndead-after = 5\n").diagnostics
 check(!deadFive.contains { $0.isError } && deadFive.contains { !$0.isError },
       "dead-after = 5 is flagged as unusual, not refused: \(deadFive)")
+// call-line: the line a SIP call runs on. Left out, the phone's own cellular.
+check(EngineTuning(providerConfiguration: bondTun).callLine == 1, "calls run on the phone's own cellular")
+for (name, code) in [("auto", 0), ("cellular", 1), ("wifi", 2), ("borrowed", 3)] {
+    check(EngineTuning(providerConfiguration: tunnelConfig("[Lines]\ncall-line = \(name)")).callLine == code, "call-line = \(name)")
+}
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")
