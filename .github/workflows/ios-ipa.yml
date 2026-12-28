@@ -171,7 +171,7 @@ jobs:
                   print('::notice::Tunnel signed WITH increased-memory-limit (Home shows what iOS actually allows)')
               else:
                   print('::warning::Tunnel profile has no Increased Memory Limit: the tunnel keeps 50 MB')
-          # Wi-Fi Aware (More → Wi-Fi Aware test), only where the profile has
+          # Wi-Fi Aware (More → Switches → Wi-Fi Aware test), only where the profile has
           # it. Without it the test says so and everything else is the same.
           aware = 'com.apple.developer.wifi-aware'
           if want == base or want.endswith('.tunnel'):

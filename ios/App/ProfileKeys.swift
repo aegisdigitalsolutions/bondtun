@@ -209,6 +209,7 @@ enum K {
     static let callLine = "lines.call-line"
     static let borrow = "lines.borrow"
     static let bluetooth = "lines.bluetooth"
+    static let wifiAware = "lines.wifi-aware"
     static let borrowedLines = "lines.borrowed-lines"
     static let borrowedLagLimit = "lines.borrowed-lag-limit-ms"
     static let share = "lines.share"
@@ -495,6 +496,8 @@ enum ProfileKeys {
                    note: "Use this phone's cellular as a line. backup: as for wifi."),
         ProfileKey(section: "Lines", name: "bluetooth", kind: .choice(["on", "off"]), defaultValue: "on",
                    note: "Internet over Bluetooth as an extra line, whenever it is connected. It adds to uploads; downloads and calls stay on the faster lines, unless none of them works."),
+        ProfileKey(section: "Lines", name: "wifi-aware", kind: .bool, defaultValue: "false",
+                   note: "The Wi-Fi Aware test: can your devices link to each other with no hotspot? On: More → Switches shows the test, which runs only when you start it. No line uses Wi-Fi Aware yet."),
         ProfileKey(section: "Lines", name: "call-line", kind: .choice(["cellular", "wifi", "borrowed", "auto", "off"]), defaultValue: "cellular",
                    note: "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. off: a call is placed like any other traffic. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",

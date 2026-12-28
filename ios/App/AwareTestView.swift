@@ -1,4 +1,4 @@
-// More → Wi-Fi Aware test: pair your devices once, then see whether they link
+// More → Switches → Wi-Fi Aware test: pair your devices once, then see whether they link
 // directly, in the app and in the tunnel (AwareLinkTest). Off unless started here.
 import DeviceDiscoveryUI
 import SwiftUI

@@ -36,7 +36,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Bondtun finds your other devices on this Wi-Fi so they can share their lines.
-        # More → Wi-Fi Aware test. Needs the Wi-Fi Aware capability on this App ID.
+        # More → Switches → Wi-Fi Aware test. Needs the Wi-Fi Aware capability on this App ID.
         WiFiAwareServices:
           _bondtun-aware._udp:
             Publishable: {}
@@ -104,7 +104,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSLocalNetworkUsageDescription: Bondtun finds your other devices on this Wi-Fi so they can share their lines.
-        # More → Wi-Fi Aware test. Needs the Wi-Fi Aware capability on this App ID.
+        # More → Switches → Wi-Fi Aware test. Needs the Wi-Fi Aware capability on this App ID.
         WiFiAwareServices:
           _bondtun-aware._udp:
             Publishable: {}

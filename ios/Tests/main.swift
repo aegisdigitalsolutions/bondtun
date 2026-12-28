@@ -297,6 +297,10 @@ let keptOff = ProfileCodec.parse(ProfileCodec.keepLocal(
 check(keptOff.values[K.rescueUploads] == "false" && keptOff.values[K.thinConfirmations] == "false"
       && keptOff.values[K.bluetooth] == "off" && keptOff.values[K.callLine] == "off",
       "what was switched off on this phone stays off when the profile updates")
+check(!ProfileCodec.parse(template).config.bool(K.wifiAware), "the Wi-Fi Aware test is off by default")
+check(ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                local: "[Lines]\nwifi-aware = true\n")).config.bool(K.wifiAware),
+      "the Wi-Fi Aware test stays on when the profile updates")
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")

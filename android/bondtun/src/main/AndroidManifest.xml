@@ -12,7 +12,7 @@
     <!-- [Lines] both-sims: which SIMs are active, to ask for each one's data -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
-    <!-- More → Wi-Fi Aware test: asked for only when the test is started -->
+    <!-- More → Switches → Wi-Fi Aware test: asked for only when the test is started -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission

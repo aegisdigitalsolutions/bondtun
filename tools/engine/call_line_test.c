@@ -11,6 +11,7 @@
 
 uint64_t xqc_bondtun_call_path(xqc_connection_t *conn, int audio, uint64_t prefer);
 void xqc_bondtun_call_heard(xqc_connection_t *conn, int audio);
+void xqc_bondtun_call_off(xqc_connection_t *conn);
 
 #define NONE UINT64_MAX
 #define WINDOW (64 * 1024)
@@ -268,6 +269,33 @@ server_follows_the_phone(void)
     wlb_test_teardown(&f);
 }
 
+/* call-line = off: no line is named for a call, and nothing keeps off any. */
+static void
+off_holds_nothing(void)
+{
+    wlb_test_fixture_t f;
+    two_lines(&f);
+    xqc_bondtun_call_off(&f.conn);
+    CU_ASSERT_EQUAL(talk(&f, 2000, 0, NONE), 100);
+    CU_ASSERT_EQUAL(xqc_bondtun_call_path(&f.conn, 0, 0), NONE);
+    CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 0);
+    wlb_test_teardown(&f);
+}
+
+/* Bluetooth internet is a backup line: it is no place to push all the data to,
+ * so with one real line beside it the call and the data share that one. */
+static void
+a_backup_line_is_not_another_line(void)
+{
+    wlb_test_fixture_t f;
+    two_lines(&f);
+    f.paths[0].parent_conn = f.paths[1].parent_conn = &f.conn;
+    f.paths[1].app_path_status = XQC_APP_PATH_STATUS_STANDBY;
+    CU_ASSERT_EQUAL(talk(&f, 1000, NONE, 0), 50);
+    CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 0);
+    wlb_test_teardown(&f);
+}
+
 /* ---- what is a call's ---- */
 
 static int
@@ -322,6 +350,8 @@ main(void)
     CU_add_test(s, "one line is shared", one_line_is_shared);
     CU_add_test(s, "no call holds nothing back", no_call_holds_nothing);
     CU_add_test(s, "the server follows the phone", server_follows_the_phone);
+    CU_add_test(s, "off holds nothing back", off_holds_nothing);
+    CU_add_test(s, "a backup line is not another line", a_backup_line_is_not_another_line);
     CU_basic_set_mode(CU_BRM_VERBOSE);
     CU_basic_run_tests();
     unsigned failed = CU_get_number_of_failures();

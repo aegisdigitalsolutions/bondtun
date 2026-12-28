@@ -26,16 +26,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.faxe.bondtun.AwareTest
 
-/** More → Wi-Fi Aware test. Does nothing until Start is tapped. */
+/** Under the switch in More → Switches. Does nothing until Start is tapped. */
 @Composable
-fun AwareTestPanel() {
+fun AwareTestRow() {
     var open by remember { mutableStateOf(false) }
-    Panel(
-        "Wi-Fi Aware test",
-        footer = "Can this phone link to an iPhone without a hotspot? Does nothing until you start it.",
-    ) {
-        ActionRow("Open the test", value = "Open", onClick = { open = true })
-    }
+    ActionRow("Open the Wi-Fi Aware test", value = "Open", onClick = { open = true })
     if (open) AwareTestDialog { open = false }
 }
 
@@ -60,7 +55,7 @@ private fun AwareTestDialog(close: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "On the iPhone: More → Wi-Fi Aware test → Show this device. Then tap Start here.",
+                    "On the iPhone: More → Switches → Wi-Fi Aware test on, open it, Show this device. Then tap Start here.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (state.wantsCode) {

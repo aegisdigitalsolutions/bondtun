@@ -17,13 +17,7 @@ struct MoreView: View {
                     Text("Reset keeps the profile's locations, rules, team key and device name; every other setting goes back to its default.")
                 }
 
-                if #available(iOS 26.0, *) {
-                    Section {
-                        NavigationLink("Wi-Fi Aware test") { AwareTestView() }
-                    } footer: {
-                        Text("Can your devices link to each other without a hotspot? Does nothing until you start it.")
-                    }
-                }
+                SwitchesSection()
 
                 Section {
                     NavigationLink("Drops and reconnects") { DropsView() }
@@ -56,6 +50,60 @@ struct MoreView: View {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return "\(v) (\(b))"
+    }
+}
+
+/// The parts of Bondtun that act by themselves, each with its own switch. The
+/// S26 app's More screen has the same ones, in the same order.
+private struct SwitchesSection: View {
+    @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
+
+    var body: some View {
+        Section {
+            row("Stay connected", "Bondtun comes back by itself after a drop, a restart or an app update.",
+                on: store.config.bool(K.onDemand)) { store.config.set(K.onDemand, $0 ? "true" : "false") }
+            row("Internet over Bluetooth", "An extra line for uploads while a phone shares its internet over Bluetooth.",
+                on: store.config.string(K.bluetooth) != "off") { store.config.set(K.bluetooth, $0 ? nil : "off") }
+            row("Calls on their own line", "While you talk on a SIP call, everything else uses the other lines.",
+                on: store.config.string(K.callLine) != "off") { store.config.set(K.callLine, $0 ? nil : "off") }
+            row("Move uploads off a weak line", "When a line can barely send, uploads go on a better one.",
+                on: store.config.bool(K.rescueUploads)) { store.config.set(K.rescueUploads, $0 ? nil : "false") }
+            row("Lighter download confirmations", "Keeps downloads fast when the upload is weak.",
+                on: store.config.bool(K.thinConfirmations)) { store.config.set(K.thinConfirmations, $0 ? nil : "false") }
+            if #available(iOS 26.0, *) {
+                row("Wi-Fi Aware test", "Try linking your devices with no hotspot. Test only: no line uses it yet.",
+                    on: store.config.bool(K.wifiAware)) { on in
+                    store.config.set(K.wifiAware, on ? "true" : nil)
+                    if !on { stopAware() }
+                }
+                if store.config.bool(K.wifiAware) {
+                    NavigationLink("Open the Wi-Fi Aware test") { AwareTestView() }
+                }
+            }
+        } header: {
+            Text("Switches")
+        } footer: {
+            Text("For this device only, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test doesn't). Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.")
+        }
+    }
+
+    /// Switched off: a test still running ends, in the app and in the tunnel.
+    @available(iOS 26.0, *)
+    private func stopAware() {
+        Task {
+            _ = await AwareLinkTest.shared.handle(AwareAsk(action: .stop), place: "App")
+            _ = await tunnel.aware(AwareAsk(action: .stop))
+        }
+    }
+
+    private func row(_ title: String, _ detail: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: set)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundColor(.secondary)
+            }
+        }
     }
 }
 

@@ -598,7 +598,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// app renders as "no data".
     override func handleAppMessage(_ messageData: Data,
                                    completionHandler: ((Data?) -> Void)?) {
-        // More → Wi-Fi Aware test: runs only when asked for there.
+        // More → Switches → Wi-Fi Aware test: runs only when asked for there.
         if let ask = AwareAsk.decode(messageData) {
             guard #available(iOS 26.0, *) else {
                 completionHandler?(nil)

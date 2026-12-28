@@ -1,4 +1,4 @@
-// Wi-Fi Aware test (More → Wi-Fi Aware test): can this phone link straight to
+// Wi-Fi Aware test (More → Switches → Wi-Fi Aware test): can this phone link straight to
 // an iPhone, with no hotspot? Off unless started by hand. It carries no tunnel
 // traffic and changes no line.
 //

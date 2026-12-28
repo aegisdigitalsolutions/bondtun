@@ -1,4 +1,4 @@
-// Wi-Fi Aware test (More → Wi-Fi Aware test): what the app and the tunnel tell
+// Wi-Fi Aware test (More → Switches → Wi-Fi Aware test): what the app and the tunnel tell
 // each other about it. Off unless started by hand; nothing else uses it.
 import Foundation
 

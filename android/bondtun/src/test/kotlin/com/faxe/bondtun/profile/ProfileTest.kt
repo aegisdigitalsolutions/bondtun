@@ -353,8 +353,27 @@ class ProfileTest {
     fun uplinkHelpIsOnUnlessSwitchedOff() {
         assertTrue(engine("").rescueUploads)
         assertTrue(engine("").thinConfirmations)
-        assertFalse(engine("rescue-uploads = false").rescueUploads)
-        assertFalse(engine("thin-confirmations = false").thinConfirmations)
+        assertFalse(engine("[Engine]\nrescue-uploads = false").rescueUploads)
+        assertFalse(engine("[Engine]\nthin-confirmations = false").thinConfirmations)
+    }
+
+    /** More → Switches: each phone's own, whatever a pasted or updated profile says. */
+    @Test
+    fun switchesStayAsSetHere() {
+        val off = "[General]\nauto-reconnect = false\n\n[Engine]\nrescue-uploads = false\nthin-confirmations = false\n\n" +
+            "[Lines]\ncall-line = off\nbluetooth = off\n"
+        val on = "[General]\nauto-reconnect = true\n\n[Engine]\nrescue-uploads = true\n"
+        val kept = ProfileValues.of(ProfileCodec.pasteKeepingLocal(on, off))
+        for (id in listOf(K.autoReconnect, K.rescueUploads, K.thinConfirmations)) assertFalse(id, kept.bool(id))
+        assertEquals("off", kept.string(K.callLine))
+        assertEquals("off", kept.string(K.bluetooth))
+        val back = ProfileValues.of(ProfileCodec.pasteKeepingLocal(off, ""))
+        for (id in listOf(K.autoReconnect, K.rescueUploads, K.thinConfirmations)) assertTrue(id, back.bool(id))
+        // the Wi-Fi Aware test: off unless switched on here, and only here
+        val aware = "[Lines]\nwifi-aware = true\n"
+        assertFalse(ProfileValues.of(ProfileCodec.template()).bool(K.wifiAware))
+        assertFalse(ProfileValues.of(ProfileCodec.pasteKeepingLocal(aware, "")).bool(K.wifiAware))
+        assertTrue(ProfileValues.of(ProfileCodec.pasteKeepingLocal(on, aware)).bool(K.wifiAware))
     }
 
     @Test
@@ -567,7 +586,7 @@ class ProfileTest {
             "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.rescue-uploads", "engine.thin-confirmations", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.cellular", "lines.bluetooth", "lines.call-line", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.cellular", "lines.bluetooth", "lines.wifi-aware", "lines.call-line", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",
