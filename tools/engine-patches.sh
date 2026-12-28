@@ -1149,4 +1149,117 @@ patch(WLB,
       "                wlb_flow_insert(s, packet_out->po_flow_hash, path->path_id, now_us);\n"
       "            }\n",
       "a returned line: a flow that moved to the last line is kept there")
+
+# 19. A download's confirmations no longer fill a weak uplink. Stock, a phone
+# sends one for about every second packet it gets, twice over: the engine's
+# own, and with one line (where TCP skips the lane under tcp-lane-mode auto)
+# each app connection's TCP ACK as a full tunnel packet. 60 Mbit/s down is
+# then over 2 Mbit/s of confirmations. A modem can thin plain TCP's; it can't see
+# inside the tunnel. On a 0.7 Mbit/s uplink that held a 176 Mbit/s download to 8.
+# Each confirmation covers everything before it, so now, on phones only, both
+# kinds go out about four times a round trip: the engine's at most every 20 ms
+# (it promises the server 25), an app's (tools/engine/ack_thin.c) at most every
+# 50 ms. Ones that report a loss or carry data are not held.
+patch("third_party/xquic/src/transport/xqc_send_ctl.h",
+      "    uint64_t                    ctl_ack_sent_cnt;\n",
+      "    uint64_t                    ctl_ack_sent_cnt;\n"
+      "    xqc_usec_t                  ctl_bt_ack_at; /* Bondtun 19: when the last ACK went out */\n",
+      "fewer confirmations: when each line last sent one")
+patch("third_party/xquic/src/transport/xqc_send_ctl.c",
+      "    send_ctl->ctl_ack_sent_cnt = 0;\n",
+      "    send_ctl->ctl_ack_sent_cnt = 0;\n    send_ctl->ctl_bt_ack_at = 0;\n",
+      "fewer confirmations: a new line has sent none")
+ACKS = f"{E}/third_party/xquic/src/transport/xqc_packet_out.c"
+sent = "    path->path_send_ctl->ctl_ack_sent_cnt++;\n"
+s = open(ACKS).read()
+if s.count(sent) != 3:
+    print("::error::engine-patches: fewer confirmations: the three places an ACK is written moved")
+    sys.exit(1)
+open(ACKS, "w").write(s.replace(sent, sent +
+      "    path->path_send_ctl->ctl_bt_ack_at = xqc_monotonic_timestamp();\n"))
+print("engine-patches: fewer confirmations: each one is timed")
+patch("third_party/xquic/src/transport/xqc_recv_record.c",
+      "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n",
+      "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n"
+      "\n"
+      "    /* Bondtun (tools/engine-patches.sh 19): a phone confirms about four times\n"
+      "     * a round trip, not every second packet; the ACK timer sends the rest. */\n"
+      "    if (pns == XQC_PNS_APP_DATA && conn->conn_type == XQC_CONN_TYPE_CLIENT && !out_of_order\n"
+      "        && send_ctl->ctl_ack_eliciting_pkt[pns] >= ack_frequency)\n"
+      "    {\n"
+      "        xqc_usec_t due = send_ctl->ctl_bt_ack_at + xqc_min(send_ctl->ctl_srtt / 4, 20 * 1000);\n"
+      "        if (now < due) {\n"
+      "            xqc_timer_t *t =\n"
+      "                &send_ctl->path_timer_manager.timer[XQC_TIMER_ACK_INIT + pns];\n"
+      "            if (!t->timer_is_set || t->expire_time > due) {\n"
+      "                xqc_timer_set(&send_ctl->path_timer_manager, XQC_TIMER_ACK_INIT + pns, now,\n"
+      "                              due - now);\n"
+      "            }\n"
+      "            return;\n"
+      "        }\n"
+      "    }\n",
+      "fewer confirmations: the engine's own")
+patch("src/mqvpn_client.c",
+      "static int\ncli_on_tun_packet_one(mqvpn_client_t *c,",
+      open(f"{TOOLS}/engine/ack_thin.c").read() +
+      "\n/* One tunnel per app, so one table. */\n"
+      "static bt_ack_thin_t bt_acks;\n"
+      "\n"
+      "static void\n"
+      "bt_acks_send(void *ctx, const uint8_t *pkt, size_t len)\n"
+      "{\n"
+      "    mqvpn_client_t *c = ctx;\n"
+      "    if (c->conn && c->conn->tunnel_ok) tun_send_datagram(c, c->conn, pkt, len, 0, NULL, 0);\n"
+      "}\n"
+      "\n"
+      "/* A quarter of the quickest live line's round trip, at most 50 ms; looked up\n"
+      " * every 50 ms. */\n"
+      "static uint64_t\n"
+      "bt_acks_gap(mqvpn_client_t *c, uint64_t now)\n"
+      "{\n"
+      "    static uint64_t looked_at, gap;\n"
+      "    if (now - looked_at < 50000) return gap;\n"
+      "    looked_at = now;\n"
+      "    uint64_t rtt = 0;\n"
+      "    xqc_conn_stats_t st = xqc_conn_get_stats(c->engine, &c->conn->cid);\n"
+      "    for (int i = 0; i < c->n_paths; i++) {\n"
+      "        const path_entry_t *p = &c->paths[i];\n"
+      "        if (!p->xquic_path_live || p->state != PATH_LC_ACTIVE) continue;\n"
+      "        const xqc_path_metrics_t *m = xqc_find_path_metrics(&st, p->xqc_path_id);\n"
+      "        if (m && m->path_srtt && (!rtt || m->path_srtt < rtt)) rtt = m->path_srtt;\n"
+      "    }\n"
+      "    free(st.paths_info);\n"
+      "    gap = rtt / 4 < 50000 ? rtt / 4 : 50000;\n"
+      "    return gap;\n"
+      "}\n"
+      "\n"
+      "static int\ncli_on_tun_packet_one(mqvpn_client_t *c,",
+      "fewer confirmations: the apps' TCP ones")
+patch("src/mqvpn_client.c",
+      "    return tun_send_datagram(c, conn, pkt, len, do_stamp, &peek, redundant);\n}\n\ntypedef",
+      "    if (!do_stamp && !redundant && c->engine) { /* Bondtun 19 */\n"
+      "        uint64_t now = client_now_us(c);\n"
+      "        if (bt_ack_offer(&bt_acks, pkt, len, now, bt_acks_gap(c, now), bt_acks_send, c))\n"
+      "            return MQVPN_OK;\n"
+      "    }\n"
+      "    return tun_send_datagram(c, conn, pkt, len, do_stamp, &peek, redundant);\n}\n\ntypedef",
+      "fewer confirmations: held as they leave the phone's apps")
+patch("src/mqvpn_client.c",
+      "    if (c->conn) cli_fq_drain(c, c->conn);\n    if (c->engine)",
+      "    if (c->conn) cli_fq_drain(c, c->conn);\n"
+      "    bt_ack_tick(&bt_acks, client_now_us(c), bt_acks_send, c); /* Bondtun 19 */\n"
+      "    if (c->engine)",
+      "fewer confirmations: a held one goes out on time")
+patch("src/mqvpn_client.c",
+      "    out->next_timer_ms = ms > 0 ? ms : 1;\n",
+      "    {   /* Bondtun 19: shorten-only, as above */\n"
+      "        uint64_t due = bt_ack_next(&bt_acks), t = client_now_us(c);\n"
+      "        if (due != UINT64_MAX) {\n"
+      "            int ams = due > t ? (int)((due - t) / 1000) + 1 : 1;\n"
+      "            if (ms > 0 && ams < ms) ms = ams;\n"
+      "        }\n"
+      "    }\n"
+      "\n"
+      "    out->next_timer_ms = ms > 0 ? ms : 1;\n",
+      "fewer confirmations: the phone wakes for it")
 PY
