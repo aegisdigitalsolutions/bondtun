@@ -59,8 +59,8 @@ private struct SwitchesSection: View {
     @EnvironmentObject var store: ConfigStore
     @EnvironmentObject var tunnel: TunnelService
     // on this device only, never in a profile: a profile can't turn them on
-    @AppStorage(ServerSwitch.buttons) private var serverButtons = false
-    @AppStorage(ServerSwitch.terminal) private var serverTerminal = false
+    @AppStorage(ServerControlSwitch.buttons) private var serverButtons = false
+    @AppStorage(ServerControlSwitch.terminal) private var serverTerminal = false
 
     var body: some View {
         Section {

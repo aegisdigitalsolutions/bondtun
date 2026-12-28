@@ -12,7 +12,7 @@ import Security
 import Serverctl
 import SwiftUI
 
-enum ServerSwitch {
+enum ServerControlSwitch {
     static let buttons = "bondtun.server.buttons"
     static let terminal = "bondtun.server.terminal"
 }

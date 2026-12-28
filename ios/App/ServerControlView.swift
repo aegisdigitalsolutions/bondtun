@@ -5,8 +5,8 @@ import UIKit
 struct ServerControlView: View {
     @EnvironmentObject var store: ConfigStore
     @ObservedObject private var server = ServerControl.shared
-    @AppStorage(ServerSwitch.buttons) private var buttonsOn = false
-    @AppStorage(ServerSwitch.terminal) private var terminalOn = false
+    @AppStorage(ServerControlSwitch.buttons) private var buttonsOn = false
+    @AppStorage(ServerControlSwitch.terminal) private var terminalOn = false
     @Environment(\.scenePhase) private var phase
     @State private var editing: ServerRecord?
     @State private var password = ""
