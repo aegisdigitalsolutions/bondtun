@@ -50,6 +50,9 @@ final class TunnelService: ObservableObject {
 
     private var applyTask: Task<Void, Never>?
     private static let appliedKey = "bondtun.applied.v5"
+    /// The main and backup line the running tunnel was started with.
+    private static let appliedOrderKey = "bondtun.applied.lineOrder"
+    private var order: [String] { [linkPicks.main ?? "", linkPicks.backup ?? ""] }
 
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
@@ -155,6 +158,7 @@ final class TunnelService: ObservableObject {
         busy = true
         defer { busy = false }
         do {
+            let order = self.order
             try await save(config, exit: exit)
             guard let m = manager else { return }
             if isRunning {
@@ -169,6 +173,7 @@ final class TunnelService: ObservableObject {
                 try m.connection.startVPNTunnel()
             }
             appliedConfig = config
+            UserDefaults.standard.set(order, forKey: Self.appliedOrderKey)
             if let data = try? JSONEncoder().encode(config) {
                 UserDefaults.standard.set(data, forKey: Self.appliedKey)
             }
@@ -206,7 +211,8 @@ final class TunnelService: ObservableObject {
     /// True when the running tunnel was started with different settings.
     func isStale(_ config: AppConfig) -> Bool {
         guard isRunning, let applied = appliedConfig else { return false }
-        return Self.tunnelSettings(applied) != Self.tunnelSettings(config)
+        let ran = UserDefaults.standard.stringArray(forKey: Self.appliedOrderKey) ?? ["", ""]
+        return ran != order || Self.tunnelSettings(applied) != Self.tunnelSettings(config)
     }
 
     /// Changes apply on their own: while connected, a change the tunnel uses
@@ -236,7 +242,7 @@ final class TunnelService: ObservableObject {
         proto.providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
         proto.serverAddress = exit.host
         var settings = config.providerConfiguration(for: exit)
-        settings[LinkPicks.configKey] = try? JSONEncoder().encode(linkPicks)
+        linkPicks.merged(into: &settings)
         proto.providerConfiguration = settings
         let oldRef = proto.passwordReference
         let newRef = try PSKStore.add(exit.key)

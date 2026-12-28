@@ -44,6 +44,30 @@ struct LinksSections: View {
             Text("Off: Bondtun uses only the links you switch on below. Bluetooth always waits for you to switch it on.")
         }
 
+        Section {
+            Picker(selection: Binding(get: { tunnel.linkPicks.main ?? "" }, set: { pick in
+                change { p in
+                    p.main = pick.isEmpty ? nil : pick
+                    if p.main == nil || p.backup == p.main { p.backup = nil }
+                }
+            })) {
+                Text("All together").tag("")
+                ForEach(lineChoices, id: \.self) { Text(title($0)).tag($0) }
+            } label: { Label("Main line", systemImage: "1.circle") }
+            if let main = tunnel.linkPicks.main {
+                Picker(selection: Binding(get: { tunnel.linkPicks.backup ?? "" }, set: { pick in
+                    change { $0.backup = pick.isEmpty ? nil : pick }
+                })) {
+                    Text("Any other line").tag("")
+                    ForEach(lineChoices.filter { $0 != main }, id: \.self) { Text(title($0)).tag($0) }
+                } label: { Label("Backup line", systemImage: "2.circle") }
+            }
+        } header: {
+            Text("Main and backup")
+        } footer: {
+            Text("All together: every line carries traffic, the fastest setup. With a main line, only that one does, and the backup takes over when it fails. With one backup picked, the other lines aren't used. Another device's line also needs its link switched on below. A change reconnects once.")
+        }
+
         if !store.config.lines.borrow || store.config.lines.teamKey.isEmpty {
             Section {
                 Label(store.config.lines.teamKey.isEmpty ? "Set a team key under Lines to link devices."
@@ -94,6 +118,28 @@ struct LinksSections: View {
         } footer: {
             Text("The connections themselves are made in the system settings; iOS doesn't let apps make them. A switch here is about this device using the other one's lines. Two links to one device are still one line, so one is used and the other is its backup. With a hotspot's link off, Bondtun uses that Wi-Fi as an ordinary line; turn Wi-Fi off under Lines to stop that too. Bluetooth is slow and can hold back downloads.")
         }
+    }
+
+    /// This device's own lines, the devices found, and what is picked but not here.
+    private var lineChoices: [String] {
+        var all = TransportKind.allCases.map(\.rawValue) + devices.map { LinkPicks.device($0.name) }
+        for p in [tunnel.linkPicks.main, tunnel.linkPicks.backup] {
+            if let p, !all.contains(p) { all.append(p) }
+        }
+        return all
+    }
+
+    private func title(_ line: String) -> String {
+        switch line {
+        case TransportKind.wifi.rawValue: return "Wi-Fi"
+        case TransportKind.cellular.rawValue: return "Cellular"
+        default: return String(line.dropFirst(LinkPicks.device("").count))
+        }
+    }
+
+    private func change(_ how: (inout LinkPicks) -> Void) {
+        tunnel.changeLinks(how)
+        tunnel.applyIfRunning(store.config)
     }
 
     private func detail(_ r: Row) -> String {

@@ -106,7 +106,9 @@ S26 (Samsung settings):
   iPad) lists every device and every link to it, each with its own switch. New
   Wi-Fi and hotspot links are used by themselves unless you turn that off;
   Bluetooth and cables wait for their switch, because a slow line can hold back
-  downloads. A device reached over two switched-on links is one line: it uses
+  downloads. Links also has a main line and a backup line for each device: the
+  main line carries everything, and the backup takes over when it fails. All
+  together (the default) bonds every line instead. A device reached over two switched-on links is one line: it uses
   Wi-Fi or a hotspot first, and Bluetooth or a cable when that stops. For several devices on Bluetooth, let the S26 share: turn its
   Bluetooth tethering on first, then connect each device. Give every device
   its own name (Lines → This device's name), or two count as one.

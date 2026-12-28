@@ -9,6 +9,11 @@ struct LinkPicks: Codable, Equatable {
     var auto = true
     /// Links switched on or off by hand, by `key`.
     var choices: [String: Bool] = [:]
+    /// The line that carries everything while it works (a line name, see
+    /// `device`); nil: all lines together, as the profile says.
+    var main: String?
+    /// The line that waits for it to fail; nil: every other line does.
+    var backup: String?
     /// When they last changed (seconds since 1970): the newer set wins.
     var changed: Double = 0
 
@@ -32,6 +37,48 @@ struct LinkPicks: Codable, Equatable {
             guard p.count == 2, let kind = LinkKind(rawValue: String(p[0])) else { return nil }
             return (String(p[1]), kind)
         }
+    }
+
+    // MARK: main and backup line
+
+    enum Role { case together, main, backup, off }
+
+    /// This device's own lines go by TransportKind ("wifi", "cellular").
+    static func device(_ name: String) -> String { "device|\(name)" }
+
+    func role(_ line: String) -> Role {
+        guard let main else { return .together }
+        if line == main { return .main }
+        guard let backup, backup != main else { return .backup }
+        if line == backup { return .backup }
+        // both are other devices: this device's own lines still stand by, so
+        // it is never left without one
+        func own(_ l: String) -> Bool { TransportKind(rawValue: l) != nil }
+        return own(line) && !own(main) && !own(backup) ? .backup : .off
+    }
+
+    /// Main and backup over the profile's own choice, in the settings the
+    /// tunnel starts with. The failover scheduler does the switching, and the
+    /// server is asked to follow it (server-scheduler).
+    func merged(into d: inout [String: Any]) {
+        d[Self.configKey] = try? JSONEncoder().encode(self)
+        guard main != nil else { return }
+        var split = SplitSettings(providerConfiguration: d)
+        split.scheduler = .failover
+        split.merged(into: &d)
+        var policy = PathPolicy(providerConfiguration: d)
+        policy.backup = []
+        for kind in TransportKind.allCases {
+            switch role(kind.rawValue) {
+            case .main: policy[kind] = true
+            case .backup:
+                policy.backup.insert(kind)
+                if backup == kind.rawValue { policy[kind] = true }
+            case .off: policy[kind] = false
+            case .together: break
+            }
+        }
+        policy.merged(into: &d)
     }
 
     // MARK: kept on this device, and in the VPN settings the tunnel starts with

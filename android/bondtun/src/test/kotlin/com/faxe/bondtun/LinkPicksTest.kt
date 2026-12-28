@@ -1,9 +1,12 @@
 // Links switched on and off by hand (tools/android/LinkPicks.kt).
 package com.faxe.bondtun
 
+import com.faxe.bondtun.profile.ProfileValues
 import com.mqvpn.sdk.core.borrow.BorrowPolicy
+import com.mqvpn.sdk.core.borrow.LineRole
 import com.mqvpn.sdk.core.borrow.LinkKind
 import com.mqvpn.sdk.core.borrow.LinkPicks
+import com.mqvpn.sdk.core.model.MqvpnConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -69,5 +72,36 @@ class LinkPicksTest {
         p.added(bluetooth, p.offer(bluetooth, "iPhone", 1, 0)!!, 0)
         assertNull(p.replaces("192.168.43.20", "iPhone", 1, 1000))
         assertEquals(bluetooth, p.replaces("192.168.43.20", "iPhone", 1, 11_000))
+    }
+
+    @Test
+    fun aMainLineAndItsBackup() {
+        val iphone = LinkPicks.device("iPhone")
+        val ipad = LinkPicks.device("iPad")
+        assertEquals(LineRole.TOGETHER, LinkPicks().role(LinkPicks.WIFI))
+        val any = LinkPicks(main = LinkPicks.WIFI)
+        assertEquals(LineRole.MAIN, any.role(LinkPicks.WIFI))
+        assertEquals(LineRole.BACKUP, any.role(LinkPicks.CELLULAR))
+        assertEquals(LineRole.BACKUP, any.role(iphone))
+        val one = any.copy(backup = iphone)
+        assertEquals(LineRole.BACKUP, one.role(iphone))
+        assertEquals(LineRole.OFF, one.role(LinkPicks.CELLULAR))
+        assertEquals(LineRole.OFF, one.role(ipad))
+        // this phone's own lines stand by behind two devices
+        assertEquals(LineRole.BACKUP, LinkPicks(main = iphone, backup = ipad).role(LinkPicks.CELLULAR))
+        assertEquals("iPhone", LinkPicks.deviceOf(iphone))
+    }
+
+    @Test
+    fun theTunnelRunsTheMainLine() {
+        val exit = Exit(name = "Home", host = "192.0.2.1", port = 443, key = "k")
+        val wifiOff = ProfileValues.of("[Lines]\nwifi = off\n")
+        val c = engineConfig(exit, wifiOff, LinkPicks(main = LinkPicks.CELLULAR, backup = LinkPicks.WIFI))
+        assertEquals(MqvpnConfig.Scheduler.FAILOVER, c.scheduler)
+        assertTrue(c.cellularPathEnabled && !c.cellularPathBackup)
+        assertTrue(c.wifiPathEnabled && c.wifiPathBackup)
+        val together = engineConfig(exit, wifiOff)
+        assertEquals(MqvpnConfig.Scheduler.WLB_UDP_PIN, together.scheduler)
+        assertFalse(together.wifiPathEnabled)
     }
 }

@@ -234,6 +234,7 @@ final class RelayManager {
     /// PathBinder asks (tick thread): is the Wi-Fi whose router is `gateway`
     /// a lender's hotspot, with that lender's cellular line answering?
     func holdsWifi(gateway: UInt32) -> Bool {
+        if picks.role(TransportKind.wifi.rawValue) == .main { return false }
         let now = Self.nowMs()
         let borrowed: [LenderHotspot.Borrowed] = slots.compactMap { key, slot in
             guard key.place.link == Self.wifiName, let st = engine.relayStatus(slot.handle) else { return nil }
@@ -414,7 +415,8 @@ final class RelayManager {
 
     private func ensureSlot(_ place: Place, uplink: UInt8, name: String) {
         let key = Key(place: place, uplink: uplink)
-        guard slots[key] == nil, let link = links[place.link], picks.uses(name, link.info.kind), let token, engine.canAddPaths else { return }
+        let role = picks.role(LinkPicks.device(name))
+        guard slots[key] == nil, role != .off, let link = links[place.link], picks.uses(name, link.info.kind), let token, engine.canAddPaths else { return }
         if let until = cooldown[key], Self.nowMs() < until { return }
         let label = Self.pathLabel(name, uplink)
         if let until = benchedUntil[label], Self.nowMs() < until { return }
@@ -434,7 +436,11 @@ final class RelayManager {
         // MQVPN_PATH_FLAG_BACKUP. Bluetooth is too slow to bond like the rest;
         // iOS doesn't tell it from a cable. Moved to Wi-Fi it is a new path,
         // without it. The wlb scheduler ignores the flag until #97's engine.
-        if backup || link.info.kind == .other { desc.flags |= 1 }
+        switch role {
+        case .main, .off: break
+        case .backup: desc.flags |= 1
+        case .together: if backup || link.info.kind == .other { desc.flags |= 1 }
+        }
         var relay = sockaddr_storage()
         var sin = Self.sockaddrIn(place.address, UInt16(BT_RELAY_PORT))
         withUnsafeMutableBytes(of: &relay) { dst in

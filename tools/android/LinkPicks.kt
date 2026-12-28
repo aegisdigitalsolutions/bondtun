@@ -23,6 +23,9 @@ enum class LinkKind(val shown: String) {
     }
 }
 
+/** What a line is for, with a main line picked ([LinkPicks.role]). */
+enum class LineRole { TOGETHER, MAIN, BACKUP, OFF }
+
 /** Another device found on a link, and whether its line is in use there. */
 data class FoundLink(
     val device: String,
@@ -41,6 +44,10 @@ data class LinkPicks(
     val auto: Boolean = true,
     /** Links switched on or off by hand, by [key]. */
     val choices: Map<String, Boolean> = emptyMap(),
+    /** The line that carries everything while it works ([WIFI], [CELLULAR] or [device]); null: all lines together. */
+    val main: String? = null,
+    /** The line that waits for it to fail; null: every other line does. */
+    val backup: String? = null,
 ) {
     /**
      * Bluetooth is never used by itself: a line that slow, bonded like any
@@ -54,6 +61,16 @@ data class LinkPicks(
 
     fun without(device: String, kind: LinkKind): LinkPicks = copy(choices = choices - key(device, kind))
 
+    fun role(line: String): LineRole = when {
+        main == null -> LineRole.TOGETHER
+        line == main -> LineRole.MAIN
+        backup == null || backup == main || line == backup -> LineRole.BACKUP
+        // both are other devices: this phone's own lines still stand by, so it is
+        // never left without one (and only they can bring the tunnel up)
+        own(line) && !own(main) && !own(backup) -> LineRole.BACKUP
+        else -> LineRole.OFF
+    }
+
     /** The links chosen by hand. */
     val chosen: List<Pair<String, LinkKind>>
         get() = choices.keys.sorted().mapNotNull { k ->
@@ -61,6 +78,18 @@ data class LinkPicks(
         }
 
     companion object {
+        const val WIFI = "wifi"
+        const val CELLULAR = "cellular"
+        private const val DEVICE = "device|"
+
+        /** Another device's line, by that device's name. */
+        fun device(name: String) = DEVICE + name
+
+        /** The device's name; null for this phone's own lines. */
+        fun deviceOf(line: String): String? = if (line.startsWith(DEVICE)) line.removePrefix(DEVICE) else null
+
+        private fun own(line: String) = deviceOf(line) == null
+
         fun key(device: String, kind: LinkKind) = "${kind.name}|$device"
     }
 }

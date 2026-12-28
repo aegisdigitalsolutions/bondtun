@@ -776,9 +776,38 @@ do {
     p.auto = false
     check(p.uses("S26", .other) && !p.uses("S26", .wifi), "by hand: only what was switched on")
     check(p.chosen.map { $0.device } == ["S26", "AT&T | iPhone"], "chosen links listed: \(p.chosen)")
+    p.main = "wifi"
     check(LinkPicks.decodeMessage(p.encodeMessage()) == p, "the switches go to the tunnel and back")
     check(TestModeMessage.decode(p.encodeMessage()) == nil && LinkPicks.decodeMessage(peersMsg.encode()) == nil
           && LinkPicks.decodeMessage(SnapshotRequest.encode(cursor: (sinceSeq: 1, bootId: 2))) == nil, "and pass for nothing else")
+}
+
+// A main line and a backup line picked by hand.
+do {
+    let s26 = LinkPicks.device("S26"), ipad = LinkPicks.device("iPad")
+    var p = LinkPicks()
+    var d = c.providerConfiguration(for: c.exits[0])
+    p.merged(into: &d)
+    check(!SplitSettings(providerConfiguration: d).usesBackupPaths && p.role("wifi") == .together, "no main line: as the profile says")
+    p.main = "wifi"
+    check(p.role("wifi") == .main && p.role("cellular") == .backup && p.role(s26) == .backup, "every other line stands by")
+    p.merged(into: &d)
+    check(SplitSettings(providerConfiguration: d).scheduler == .failover, "a main line switches over by failover")
+    check(PathPolicy(providerConfiguration: d).wifi && PathPolicy(providerConfiguration: d).cellular
+          && PathPolicy(providerConfiguration: d).backup == [.cellular], "cellular waits for Wi-Fi to fail")
+    check(LinkPicks.atStart(d).main == "wifi", "the tunnel starts with it")
+    p.backup = s26
+    check(p.role(s26) == .backup && p.role("cellular") == .off && p.role(ipad) == .off, "only the backup that was picked")
+    p.main = s26
+    p.backup = ipad
+    check(p.role("wifi") == .backup && p.role("cellular") == .backup, "its own lines stand by behind two devices")
+    p.main = "cellular"
+    p.backup = "wifi"
+    var off = c
+    off.set(K.wifi, "off")
+    var od = off.providerConfiguration(for: c.exits[0])
+    p.merged(into: &od)
+    check(PathPolicy(providerConfiguration: od).wifi && PathPolicy(providerConfiguration: od).backup == [.wifi], "a picked line is switched on")
 }
 
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")

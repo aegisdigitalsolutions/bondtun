@@ -197,6 +197,7 @@ internal class BorrowedLines(
                 val device = name.trim().ifEmpty { address }
                 seen[key] = Seen(device, kind, o[4].toInt() and BorrowPolicy.CELLULAR != 0, now)
                 if (wanted.any { it.key == key } || !picks.uses(device, kind)) continue
+                if (picks.role(LinkPicks.device(device)) == LineRole.OFF) continue
                 policy.replaces(key, name, o[4].toInt(), now)?.let { drop(it, "its device is on a better link now") }
                 val label = policy.offer(key, name, o[4].toInt(), now) ?: continue
                 if (wanted.none { it.label == label }) wanted += Wanted(key, address, label, network, device, kind)
@@ -223,7 +224,12 @@ internal class BorrowedLines(
         val ip = BorrowPolicy.bytes(w.address) ?: return false
         // Bluetooth is too slow to bond like the rest; moved to Wi-Fi the line is
         // a new path, without the flag. wlb ignores the flag until #97's engine.
-        val handle = tunnel.addRelayPath(fd, w.label, ip, token, backup || w.kind == LinkKind.BLUETOOTH)
+        val waits = when (picks.role(LinkPicks.device(w.device))) {
+            LineRole.TOGETHER -> backup || w.kind == LinkKind.BLUETOOTH
+            LineRole.MAIN -> false
+            else -> true
+        }
+        val handle = tunnel.addRelayPath(fd, w.label, ip, token, waits)
         if (handle < 0) {
             policy.rest(w.key, now)
             log(2, "borrowing: ${w.label} at ${w.address} could not be added")

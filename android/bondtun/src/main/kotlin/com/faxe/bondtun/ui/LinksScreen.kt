@@ -43,7 +43,7 @@ fun LinksScreen(openProfile: () -> Unit) {
     }
 
     Screen("Links", "Your other devices, and which of their lines this phone uses.") {
-        Panel(footer = "Turning the first switch on or off reconnects once. The rest apply without reconnecting. Bluetooth and cables always wait for you to switch them on.") {
+        Panel(footer = "Turning the first switch on or off reconnects once. Links apply without reconnecting. Bluetooth and cables always wait for you to switch them on.") {
             ToggleRow(
                 "Use my other devices' lines",
                 "Their cellular joins this phone's own lines.",
@@ -62,6 +62,32 @@ fun LinksScreen(openProfile: () -> Unit) {
         }
 
         val devices = rows(found, picks).groupBy { it.device }.toSortedMap()
+        val lines = (
+            listOf(LinkPicks.WIFI, LinkPicks.CELLULAR) + devices.keys.map { LinkPicks.device(it) } +
+                listOfNotNull(picks.main, picks.backup)
+            ).distinct()
+        Panel(
+            "Main line",
+            footer = "All together is the fastest setup. With a main line, only that one carries traffic, and the backup takes over when it fails. Another device's line also needs its link switched on below. A change reconnects once.",
+        ) {
+            ChoiceRow("All together", "Every line carries traffic.", selected = picks.main == null) {
+                Links.change { it.copy(main = null, backup = null) }
+            }
+            for (line in lines) {
+                ChoiceRow(lineTitle(line), selected = picks.main == line) {
+                    Links.change { it.copy(main = line, backup = it.backup.takeIf { b -> b != line }) }
+                }
+            }
+        }
+        if (picks.main != null) {
+            Panel("Backup line", footer = "With one line picked, the others aren't used.") {
+                ChoiceRow("Any other line", selected = picks.backup == null) { Links.change { it.copy(backup = null) } }
+                for (line in lines.filter { it != picks.main }) {
+                    ChoiceRow(lineTitle(line), selected = picks.backup == line) { Links.change { it.copy(backup = line) } }
+                }
+            }
+        }
+
         if (borrowing && found.isEmpty()) {
             Panel {
                 if (state is MqvpnState.Connected) {
@@ -98,6 +124,12 @@ fun LinksScreen(openProfile: () -> Unit) {
             ActionRow("Hotspot and tethering settings") { open("android.settings.TETHER_SETTINGS") }
         }
     }
+}
+
+private fun lineTitle(line: String): String = when (line) {
+    LinkPicks.WIFI -> "Wi-Fi"
+    LinkPicks.CELLULAR -> "Cellular"
+    else -> LinkPicks.deviceOf(line) ?: line
 }
 
 private fun rows(found: List<FoundLink>, picks: LinkPicks): List<LinkRow> {
