@@ -7,6 +7,7 @@ package com.faxe.bondtun
 
 import android.content.Context
 import com.mqvpn.sdk.core.borrow.Borrowing
+import com.mqvpn.sdk.core.borrow.Direction
 import com.mqvpn.sdk.core.borrow.LinkPicks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,9 @@ object Links {
     private const val OFF = "off"
     private const val MAIN = "main"
     private const val BACKUP = "backup"
+    private const val WAY = "way|"      // + the device's name -> Direction
+    private const val FIRST = "first"   // lines to fill first
+    private const val LAST = "last"
 
     private lateinit var app: Context
     private val state = MutableStateFlow(LinkPicks())
@@ -34,11 +38,18 @@ object Links {
                 prefs.getStringSet(OFF, null).orEmpty().associateWith { false },
             main = prefs.getString(MAIN, null),
             backup = prefs.getString(BACKUP, null),
+            directions = prefs.all.entries.mapNotNull { (k, v) ->
+                val way = Direction.entries.firstOrNull { it.name == v }
+                if (k.startsWith(WAY) && way != null) k.removePrefix(WAY) to way else null
+            }.toMap(),
+            priorities = prefs.getStringSet(FIRST, null).orEmpty().associateWith { 1 } +
+                prefs.getStringSet(LAST, null).orEmpty().associateWith { -1 },
         )
         Borrowing.picks = state.value
     }
 
     fun change(how: (LinkPicks) -> LinkPicks) {
+        val before = state.value
         val next = state.updateAndGet(how)
         Borrowing.picks = next
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -47,6 +58,12 @@ object Links {
             .putStringSet(OFF, next.choices.filterValues { !it }.keys)
             .putString(MAIN, next.main)
             .putString(BACKUP, next.backup)
+            .putStringSet(FIRST, next.priorities.filterValues { it > 0 }.keys)
+            .putStringSet(LAST, next.priorities.filterValues { it < 0 }.keys)
+            .apply {
+                for (d in before.directions.keys - next.directions.keys) remove(WAY + d)
+                for ((d, way) in next.directions) putString(WAY + d, way.name)
+            }
             .apply()
     }
 }

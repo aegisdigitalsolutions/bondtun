@@ -1956,4 +1956,237 @@ patch("src/mqvpn_client.c",
       "\n"
       "/* ── Redundant-mode test hooks (declared in mqvpn_internal.h) ── */\n",
       "backup server: switch")
+
+# 21. Line priority. The phone's Links screen says which lines are used first
+# and which last, and both ends follow it under wlb: data goes on the first
+# lines while they have room, and what doesn't fit on the next ones
+# (tools/engine/line_priority.c). The phone tells the server in a
+# capsule on the tunnel's own stream; a server without this section skips it,
+# as RFC 9297 asks, and only the uploads follow. Backup lines (section 15) and
+# a call's line (17) stay as they are, and with every line on normal nothing is
+# sent and nothing changes. tools/engine/line_priority_test.c.
+patch("third_party/xquic/src/transport/xqc_conn.h",
+      "    xqc_bool_t                      bt_call_off; /* the phone's call-line is off */\n",
+      "    xqc_bool_t                      bt_call_off; /* the phone's call-line is off */\n"
+      "    /* Bondtun 21: the lines whose priority isn't normal: -1 last, 1 first */\n"
+      "#define XQC_BT_PRIO_MAX 16\n"
+      "    uint32_t                        bt_prio_n;\n"
+      "    uint64_t                        bt_prio_path[XQC_BT_PRIO_MAX];\n"
+      "    int8_t                          bt_prio_level[XQC_BT_PRIO_MAX];\n",
+      "line priority: kept with the connection")
+patch(WLB,
+      "static xqc_path_ctx_t *wlb_find_path_ctx(xqc_connection_t *conn, uint64_t path_id);\n",
+      "static xqc_path_ctx_t *wlb_find_path_ctx(xqc_connection_t *conn, uint64_t path_id);\n"
+      "#define BT_PRIO_ANY (-3) /* Bondtun 21: below every rank */\n"
+      "static int bt_prio_rank(xqc_connection_t *conn, xqc_path_ctx_t *path);\n"
+      "static int bt_prio_top(xqc_wlb_scheduler_t *s, xqc_connection_t *conn, uint64_t bt_free,\n"
+      "                       xqc_packet_out_t *packet_out, int check_cwnd);\n",
+      "line priority: declared")
+patch(WLB,
+      "    uint64_t bt_free = bt_call_reserved(s, conn, xqc_monotonic_timestamp()); /* Bondtun 17 */\n"
+      "    int best = -1;\n",
+      "    uint64_t bt_free = bt_call_reserved(s, conn, xqc_monotonic_timestamp()); /* Bondtun 17 */\n"
+      "    int top = bt_prio_top(s, conn, bt_free, packet_out, check_cwnd); /* Bondtun 21 */\n"
+      "    int best = -1;\n",
+      "line priority: datagrams, look")
+patch(WLB,
+      "        if (check_cwnd && !xqc_scheduler_check_path_can_send(path, packet_out, check_cwnd)) {\n"
+      "            continue;\n"
+      "        }\n"
+      "        s->paths[i].deficit +=",
+      "        if (check_cwnd && !xqc_scheduler_check_path_can_send(path, packet_out, check_cwnd)) {\n"
+      "            continue;\n"
+      "        }\n"
+      "        if (bt_prio_rank(conn, path) < top) { /* Bondtun 21 */\n"
+      "            continue;\n"
+      "        }\n"
+      "        s->paths[i].deficit +=",
+      "line priority: datagrams")
+patch(WLB,
+      "        s->paths[i].pin_deficit += (int64_t)s->paths[i].weight;\n",
+      "        if (bt_prio_rank(conn, path) < bt_top) { /* Bondtun 21 */\n"
+      "            continue;\n"
+      "        }\n"
+      "        s->paths[i].pin_deficit += (int64_t)s->paths[i].weight;\n",
+      "line priority: new flows")
+patch(WLB,
+      "wlb_pick_pin_path(xqc_wlb_scheduler_t *s, xqc_connection_t *conn)\n{\n"
+      "    uint64_t bt_free = bt_call_reserved(s, conn, xqc_monotonic_timestamp()); /* Bondtun 17 */\n",
+      "wlb_pick_pin_path(xqc_wlb_scheduler_t *s, xqc_connection_t *conn)\n{\n"
+      "    uint64_t bt_free = bt_call_reserved(s, conn, xqc_monotonic_timestamp()); /* Bondtun 17 */\n"
+      "    int bt_top = bt_prio_top(s, conn, bt_free, NULL, 0); /* Bondtun 21 */\n",
+      "line priority: new flows, look")
+patch(WLB,
+      "    wlb_bt_call_t        bt_call;\n",
+      "    wlb_bt_call_t        bt_call;\n"
+      "    uint64_t             bt_prio_moved_us; /* Bondtun 21: a flow last gave way */\n",
+      "line priority: state")
+patch(WLB,
+      "                       xqc_packet_out_t *packet_out, int check_cwnd);\n",
+      "                       xqc_packet_out_t *packet_out, int check_cwnd);\n"
+      "static void bt_prio_balance(xqc_wlb_scheduler_t *s, xqc_connection_t *conn, uint64_t now_us);\n",
+      "line priority: running flows, declared")
+patch(WLB,
+      "    for (int i = 0; i < WLB_FLOW_TABLE_SIZE; i++) {\n"
+      "        wlb_flow_entry_t *e = &s->flows[i];\n",
+      "    bt_prio_balance(s, conn, now_us); /* Bondtun 21 */\n"
+      "    for (int i = 0; i < WLB_FLOW_TABLE_SIZE; i++) {\n"
+      "        wlb_flow_entry_t *e = &s->flows[i];\n",
+      "line priority: running flows")
+patch(WLB,
+      "    xqc_path_ctx_t *bt_best = NULL; /* Bondtun 16: with room or without */\n",
+      "    xqc_path_ctx_t *bt_best = NULL; /* Bondtun 16: with room or without */\n"
+      "    /* Bondtun 21: stream data goes by priority first; acks and control don't */\n"
+      "    xqc_bool_t by_prio = !reinject && (packet_out->po_frame_types & XQC_FRAME_BIT_STREAM);\n"
+      "    int best_rank = BT_PRIO_ANY;\n",
+      "line priority: streams, look")
+patch(WLB,
+      "        if (srtt < best_srtt) {\n"
+      "            best_srtt = srtt;\n"
+      "            best_path = path;\n",
+      "        int rank = by_prio ? bt_prio_rank(conn, path) : 0;\n"
+      "        if (rank > best_rank || (rank == best_rank && srtt < best_srtt)) {\n"
+      "            best_rank = rank;\n"
+      "            best_srtt = srtt;\n"
+      "            best_path = path;\n",
+      "line priority: streams")
+append(WLB, open(f"{TOOLS}/engine/line_priority.c").read(), "line priority: the rules")
+patch("third_party/xquic/scripts/xquic.lds",
+      "        xqc_bondtun_call_off;\n",
+      "        xqc_bondtun_call_off;\n"
+      "        xqc_bondtun_set_priorities;\n",
+      "line priority: exported")
+
+# On both ends: the capsule holds the lines that aren't normal, 9 bytes each,
+# the engine's path number and 1 (last) or 2 (first); an empty one: all normal.
+PRIO_API = (
+      "/* Bondtun 21 (xquic, tools/engine/line_priority.c) */\n"
+      "void xqc_bondtun_set_priorities(xqc_connection_t *conn, const uint64_t *paths,\n"
+      "                                const int8_t *levels, size_t n);\n"
+      "#define BT_CAPSULE_PRIORITY 0x02425420u\n"
+      "#define BT_PRIO_MAX 16\n"
+      "\n")
+patch(CLI,
+      "    int primary_path_idx;\n",
+      "    int primary_path_idx;\n"
+      "    int8_t bt_prio[MQVPN_MAX_PATHS]; /* Bondtun 21: by slot, -1 last, 0 normal, 1 first */\n",
+      "line priority: the phone's setting")
+patch(CLI,
+      "    c->wait_path_id_mask &= ~(1u << idx);\n    p->handle",
+      "    c->wait_path_id_mask &= ~(1u << idx);\n    c->bt_prio[idx] = 0;\n    p->handle",
+      "line priority: a new line is normal")
+patch(CLI,
+      "    /* Bondtun 13: the server's bondtun-cc answer (\"\": none) */\n",
+      "    /* Bondtun 21: the lines' priorities, as last told to the server, and\n"
+      "     * what of that is still to be sent */\n"
+      "    uint8_t bt_prio_told[16 * 9];\n"
+      "    size_t bt_prio_told_len;\n"
+      "    uint8_t bt_prio_out[16 * 9 + 16];\n"
+      "    size_t bt_prio_out_len, bt_prio_out_off;\n"
+      "    /* Bondtun 13: the server's bondtun-cc answer (\"\": none) */\n",
+      "line priority: what the server knows")
+patch(CLI,
+      "int\nmqvpn_client_tick(mqvpn_client_t *c)\n{\n",
+      PRIO_API +
+      "/* Puts the lines' priorities in force here, and tells the server once per\n"
+      " * change. */\n"
+      "static void\n"
+      "bt_prio_sync(mqvpn_client_t *c)\n"
+      "{\n"
+      "    cli_conn_t *conn = c->conn;\n"
+      "    if (!conn || !conn->tunnel_ok || !conn->masque_request || !conn->h3_conn) return;\n"
+      "    uint64_t ids[BT_PRIO_MAX];\n"
+      "    int8_t levels[BT_PRIO_MAX];\n"
+      "    uint8_t body[BT_PRIO_MAX * 9];\n"
+      "    size_t n = 0;\n"
+      "    for (int i = 0; i < c->n_paths && n < BT_PRIO_MAX; i++) {\n"
+      "        const path_entry_t *p = &c->paths[i];\n"
+      "        if (!c->bt_prio[i] || !p->xquic_path_live) continue;\n"
+      "        ids[n] = p->xqc_path_id;\n"
+      "        levels[n] = c->bt_prio[i];\n"
+      "        for (int b = 0; b < 8; b++) body[n * 9 + b] = (uint8_t)(p->xqc_path_id >> (56 - 8 * b));\n"
+      "        body[n * 9 + 8] = c->bt_prio[i] < 0 ? 1 : 2;\n"
+      "        n++;\n"
+      "    }\n"
+      "    if (conn->bt_prio_out_off == conn->bt_prio_out_len &&\n"
+      "        (n * 9 != conn->bt_prio_told_len || memcmp(body, conn->bt_prio_told, n * 9) != 0)) {\n"
+      "        size_t len = 0;\n"
+      "        if (xqc_h3_ext_capsule_encode(conn->bt_prio_out, sizeof(conn->bt_prio_out), &len,\n"
+      "                                      BT_CAPSULE_PRIORITY, body, n * 9) != XQC_OK)\n"
+      "            return;\n"
+      "        xqc_bondtun_set_priorities(xqc_h3_conn_get_xqc_conn(conn->h3_conn), ids, levels, n);\n"
+      "        memcpy(conn->bt_prio_told, body, n * 9);\n"
+      "        conn->bt_prio_told_len = n * 9;\n"
+      "        conn->bt_prio_out_len = len;\n"
+      "        conn->bt_prio_out_off = 0;\n"
+      "        LOG_I(c, \"line priority: %zu line(s) not normal\", n);\n"
+      "    }\n"
+      "    if (conn->bt_prio_out_off < conn->bt_prio_out_len) {\n"
+      "        ssize_t sent = xqc_h3_request_send_body(\n"
+      "            conn->masque_request, conn->bt_prio_out + conn->bt_prio_out_off,\n"
+      "            conn->bt_prio_out_len - conn->bt_prio_out_off, 0);\n"
+      "        if (sent > 0) conn->bt_prio_out_off += (size_t)sent; /* else: the next tick */\n"
+      "    }\n"
+      "}\n"
+      "\n"
+      "/* Bondtun 21: a line's priority: -1 last, 0 normal, 1 first. Set it right after\n"
+      " * adding the line, or any time later. Engine thread. */\n"
+      "int\n"
+      "mqvpn_client_bondtun_set_path_priority(mqvpn_client_t *c, mqvpn_path_handle_t path, int level)\n"
+      "{\n"
+      "    path_entry_t *p = c ? find_path_by_handle(c, path) : NULL;\n"
+      "    if (!p) return MQVPN_ERR_INVALID_ARG;\n"
+      "    ASSERT_TICK_THREAD(c);\n"
+      "    c->bt_prio[p - c->paths] = (int8_t)(level > 0 ? 1 : level < 0 ? -1 : 0);\n"
+      "    bt_prio_sync(c);\n"
+      "    return MQVPN_OK;\n"
+      "}\n"
+      "\n"
+      "int\nmqvpn_client_tick(mqvpn_client_t *c)\n{\n",
+      "line priority: the phone tells the server")
+patch(CLI,
+      "    bt_ack_tick(&bt_acks, client_now_us(c), bt_acks_send, c); /* Bondtun 19 */\n",
+      "    bt_ack_tick(&bt_acks, client_now_us(c), bt_acks_send, c); /* Bondtun 19 */\n"
+      "    bt_prio_sync(c); /* Bondtun 21 */\n",
+      "line priority: also when a line comes up")
+patch("include/libmqvpn.h",
+      "MQVPN_API int mqvpn_client_bondtun_cc_echo(",
+      "/* Bondtun (tools/engine-patches.sh 21): a line's priority, -1 last, 0 normal,\n"
+      " * 1 first, for uploads and downloads. Engine thread. */\n"
+      "MQVPN_API int mqvpn_client_bondtun_set_path_priority(mqvpn_client_t *client,\n"
+      "                                                     mqvpn_path_handle_t path, int level);\n"
+      "MQVPN_API int mqvpn_client_bondtun_cc_echo(",
+      "line priority: for the apps")
+patch(SRV,
+      "/* CONNECT-IP stream body: capsule reassembly + ADDRESS_REQUEST handling. */\n",
+      PRIO_API +
+      "static void\n"
+      "bt_prio_told(mqvpn_server_t *s, svr_conn_t *conn, const uint8_t *body, size_t len)\n"
+      "{\n"
+      "    uint64_t ids[BT_PRIO_MAX];\n"
+      "    int8_t levels[BT_PRIO_MAX];\n"
+      "    if (len % 9 != 0 || len / 9 > BT_PRIO_MAX) return;\n"
+      "    size_t n = len / 9;\n"
+      "    for (size_t i = 0; i < n; i++) {\n"
+      "        ids[i] = 0;\n"
+      "        for (int b = 0; b < 8; b++) ids[i] = ids[i] << 8 | body[i * 9 + b];\n"
+      "        levels[i] = body[i * 9 + 8] == 2 ? 1 : body[i * 9 + 8] == 1 ? -1 : 0;\n"
+      "    }\n"
+      "    xqc_bondtun_set_priorities(xqc_h3_conn_get_xqc_conn(conn->h3_conn), ids, levels, n);\n"
+      "    LOG_I(s, \"line priority: %zu line(s) not normal (user=%s)\", n, conn->username);\n"
+      "}\n"
+      "\n"
+      "/* CONNECT-IP stream body: capsule reassembly + ADDRESS_REQUEST handling. */\n",
+      "line priority: the server reads it")
+patch(SRV,
+      "            if (xr != XQC_OK) break;\n"
+      "\n"
+      "            if (cap_type == XQC_H3_CAPSULE_ADDRESS_REQUEST && stream->conn &&\n",
+      "            if (xr != XQC_OK) break;\n"
+      "\n"
+      "            if (cap_type == BT_CAPSULE_PRIORITY && stream->conn && /* Bondtun 21 */\n"
+      "                stream->conn->tunnel_established)\n"
+      "                bt_prio_told(s, stream->conn, cap_payload, cap_len);\n"
+      "            if (cap_type == XQC_H3_CAPSULE_ADDRESS_REQUEST && stream->conn &&\n",
+      "line priority: the server follows it")
 PY

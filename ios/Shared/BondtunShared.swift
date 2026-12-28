@@ -122,6 +122,16 @@ struct LenderSnapshot: Codable, Hashable {
     var link: String? = nil
     /// Its lines are in use over another link; this one takes over if that stops.
     var backup: Bool? = nil
+    /// It was told not to lend to this device.
+    var refusesUs: Bool? = nil
+}
+
+/// A device using this one's cellular now, and how much since sharing began.
+/// Up: sent by that device. Name "": a version that doesn't say.
+struct BorrowerSnapshot: Codable, Hashable {
+    let name: String
+    let upBytes: UInt64
+    let downBytes: UInt64
 }
 
 /// This device lending its own cellular line.
@@ -132,6 +142,8 @@ struct SharingSnapshot: Codable, Equatable {
     let upBytes: UInt64
     let downBytes: UInt64
     let refusedKeys: UInt64
+    /// nil from a tunnel built before it was sent.
+    var borrowers: [BorrowerSnapshot]? = nil
 }
 
 /// Extra data riding along with the engine's TunnelSnapshot.

@@ -108,6 +108,7 @@ object Tunnel {
         scope.launch {
             var lending: String? = null
             ProfileStore.profile.collect { p ->
+                Borrowing.deviceName = p.values.deviceName
                 applyIfRunning()
                 // a new team key, name or share setting restarts line sharing
                 val now = lendingKey(p.values)

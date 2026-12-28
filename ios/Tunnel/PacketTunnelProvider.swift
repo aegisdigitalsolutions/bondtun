@@ -256,6 +256,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             // line, not the Wi-Fi: no carrier-counted hotspot data.
             binder.holdsBluetooth = { [weak relays] name in relays?.holdsBluetooth(interface: name) ?? false }
             binder.holdsWifi = { [weak relays] gw in relays?.holdsWifi(gateway: gw) ?? false }
+            binder.setPriorities { picks.priority($0.rawValue) }
             relays.wifiGateway = { [weak binder] in binder?.wifiGateway }
             snapshot.directRoutes = directCount
             snapshot.resolveNote = resolveNote
@@ -726,7 +727,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // A link switched on or off by hand; kept for the next start too.
         if let picks = LinkPicks.decodeMessage(messageData) {
             picks.save()
-            let ok = engine?.perform { [weak self] in self?.relays?.setPicks(picks) } ?? false
+            let ok = engine?.perform { [weak self] in
+                self?.binder?.setPriorities { picks.priority($0.rawValue) }
+                self?.relays?.setPicks(picks)
+            } ?? false
             completionHandler?(ok ? Data("ok".utf8) : nil)
             return
         }

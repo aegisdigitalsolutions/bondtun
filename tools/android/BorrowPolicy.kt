@@ -162,6 +162,8 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
         private fun ownLink(key: String) = '%' in key
 
         const val CELLULAR = 1
+        /** In a lender's offer: it was told not to lend to this phone (BT_OFFER_NOT_YOU). */
+        const val NOT_YOU = 0x80
         private const val STATUS_DOWN = 0
         private const val STATUS_BAD_TOKEN = 2
         private const val SILENT_MS = 8000L

@@ -34,6 +34,7 @@ final class RelayManager {
         var firstSeen: UInt64
         var lastSeen: UInt64
         var refusedKey: Bool
+        var refusesUs = false        // told not to lend to this device
     }
     private struct Slot {
         var handle: mqvpn_path_handle_t
@@ -100,6 +101,7 @@ final class RelayManager {
     /// Starts discovery / sharing. Call once, any thread.
     func start() {
         guard token != nil else { return }   // no team key: nothing to share or borrow
+        bt_relay_set_name(LinkPicks.wireName(config.deviceName))
         engine.perform { [weak self] in
             guard let self, !self.stopped else { return }
             self.started = Self.nowMs()
@@ -261,6 +263,11 @@ final class RelayManager {
     func setPicks(_ new: LinkPicks) {
         guard !stopped, new != picks else { return }
         picks = new
+        for link in links.values { bt_lender_set_blocked(link.lender, picks.notLentTo) }
+        for (key, slot) in slots {
+            guard let l = lenders[key.place] else { continue }
+            engine.setPriority(slot.handle, picks.priority(LinkPicks.device(l.name)))
+        }
         for (place, l) in lenders {
             guard let kind = links[place.link]?.info.kind, !picks.uses(l.name, kind) else { continue }
             for key in slots.keys where key.place == place {
@@ -411,7 +418,7 @@ final class RelayManager {
             let addr = UInt32(bigEndian: from.sin_addr.s_addr)
             let shown = String(cString: said)
             // this device's own lender, reached around some corner
-            if shown == config.deviceName, links.values.contains(where: { $0.info.ip == addr && $0.info.name != name }) { continue }
+            if shown == LinkPicks.wireName(config.deviceName), links.values.contains(where: { $0.info.ip == addr && $0.info.name != name }) { continue }
             let place = Place(link: name, address: addr)
             let now = Self.nowMs()
             if lenders[place] == nil {
@@ -419,7 +426,8 @@ final class RelayManager {
             }
             var l = lenders[place] ?? Lender(name: shown, mask: 0, firstSeen: now, lastSeen: 0, refusedKey: false)
             l.name = shown.isEmpty ? Self.ipString(addr) : shown
-            l.mask = LocalLinks.borrowable(mask, on: link.info.kind)
+            l.refusesUs = mask & UInt8(BT_OFFER_NOT_YOU) != 0
+            l.mask = LocalLinks.borrowable(mask & 3, on: link.info.kind)
             l.lastSeen = now
             lenders[place] = l
             for u in 0..<UInt8(BT_UPLINKS) where l.mask & (1 << u) != 0 { ensureSlot(place, uplink: u, name: l.name) }
@@ -476,6 +484,7 @@ final class RelayManager {
         source.resume()
         let now = Self.nowMs()
         slots[key] = Slot(handle: handle, fd: fd, source: source, created: now, lastHello: now, label: label)
+        engine.setPriority(handle, picks.priority(LinkPicks.device(name)))
         log.notice("[relay] added \(label, privacy: .public) over \(place.link, privacy: .public) handle=\(handle) outcome=\(outcome.rawValue)")
     }
 
@@ -497,9 +506,10 @@ final class RelayManager {
                 o.listen_fd = fd
                 withUnsafeMutableBytes(of: &o.token) { dst in token.withUnsafeBytes { dst.copyBytes(from: $0.prefix(8)) } }
                 withUnsafeMutableBytes(of: &o.name) { dst in
-                    config.deviceName.utf8CString.withUnsafeBytes { dst.copyBytes(from: $0.prefix(dst.count - 1)) }
+                    LinkPicks.wireName(config.deviceName).utf8CString.withUnsafeBytes { dst.copyBytes(from: $0.prefix(dst.count - 1)) }
                 }
                 guard let l = bt_lender_start(&o) else { close(fd); continue }
+                bt_lender_set_blocked(l, picks.notLentTo)
                 link.lender = l
                 link.lenderFD = fd
                 log.notice("[share] lending this device's cellular on \(name, privacy: .public) port \(BT_RELAY_PORT)")
@@ -553,10 +563,11 @@ final class RelayManager {
             x.lenders.append(LenderSnapshot(name: l.name, address: Self.ipString(place.address), lines: names,
                                             linesInUse: inUse, refusedKey: l.refusedKey,
                                             link: links[place.link]?.info.kind.rawValue,
-                                            backup: inUse == 0 && elsewhere))
+                                            backup: inUse == 0 && elsewhere, refusesUs: l.refusesUs))
         }
         if config.shareCellular {
             var clients: UInt64 = 0, up: UInt64 = 0, down: UInt64 = 0, refused: UInt64 = 0
+            var using: [String: (up: UInt64, down: UInt64)] = [:]
             for link in links.values {
                 guard let l = link.lender else { continue }
                 var st = bt_lender_stats_t()
@@ -565,10 +576,20 @@ final class RelayManager {
                 up += st.up_bytes.0 &+ st.up_bytes.1
                 down += st.down_bytes.0 &+ st.down_bytes.1
                 refused += st.bad_token
+                var who = [bt_borrower_t](repeating: bt_borrower_t(), count: 32)
+                let n = Int(bt_lender_borrowers(l, &who, Int32(who.count)))
+                for b in who.prefix(n) {
+                    let name = withUnsafeBytes(of: b.name) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
+                    let had = using[name] ?? (0, 0)
+                    using[name] = (had.up &+ b.up_bytes, had.down &+ b.down_bytes)
+                }
             }
             let lending = links.values.filter { $0.lender != nil }
             x.sharing = SharingSnapshot(on: !lending.isEmpty, cellularReady: lending.contains { $0.lenderCellIndex > 0 },
-                                        devices: clients, upBytes: up, downBytes: down, refusedKeys: refused)
+                                        devices: clients, upBytes: up, downBytes: down, refusedKeys: refused,
+                                        borrowers: using.keys.sorted().map {
+                                            BorrowerSnapshot(name: $0, upBytes: using[$0]!.up, downBytes: using[$0]!.down)
+                                        })
         }
         lineNames.value = x.lines.map(\.name)
         x.network = networkDevices
@@ -579,10 +600,7 @@ final class RelayManager {
     // MARK: helpers
 
     private static func pathLabel(_ name: String, _ uplink: UInt8) -> String {
-        let suffix = uplink == UInt8(BT_UPLINK_CELL) ? " cell" : " wifi"
-        var base = name
-        while (base + suffix).utf8.count > 15 && !base.isEmpty { base.removeLast() }
-        return base + suffix
+        LinkPicks.pathLabel(name, cellular: uplink == UInt8(BT_UPLINK_CELL))
     }
 
     static func ipString(_ a: UInt32) -> String {

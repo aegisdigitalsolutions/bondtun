@@ -866,6 +866,10 @@ patch(BRIDGE,
       "    external fun bondtunResetCcValues()\n\n"
       "    /** Borrowed lines (tools/android/relay_jni.c): a socket for one, or for the search; -1: none. Any thread. */\n"
       "    external fun relaySocket(): Int\n\n"
+      "    /** This phone's name in UTF-8, sent to every lender from now on. Any thread. */\n"
+      "    external fun relaySetName(name: ByteArray)\n\n"
+      "    /** Fill this line first (1) or last (-1); 0 normal (tools/engine-patches.sh 21). */\n"
+      "    external fun clientSetPathPriority(client: Long, handle: Long, level: Int): Int\n\n"
       "    /** Asks the device at [ip] (4 bytes) which lines it lends. */\n"
       "    external fun relayProbe(fd: Int, ip: ByteArray, token: ByteArray): Int\n\n"
       "    /** The next answer: 4 bytes of address, the lines (1 cellular, 2 Wi-Fi), the name in UTF-8; null: none waiting. */\n"
@@ -885,6 +889,8 @@ patch(TUNNEL,
       "            reactorHandle, it, fd, name.toByteArray(), ip, token, if (backup) NativeBridge.PATH_FLAG_BACKUP else 0,\n"
       "        )\n"
       "    }\n\n"
+      "    internal fun setPathPriority(pathHandle: Long, level: Int): Int =\n"
+      "        live(ERR_INVALID_STATE) { NativeBridge.clientSetPathPriority(it, pathHandle, level) }\n\n"
       "    internal fun relayHello(pathHandle: Long): Int =\n"
       "        live(ERR_INVALID_STATE) { NativeBridge.relayHello(reactorHandle, pathHandle) }\n\n"
       "    internal fun relayStatus(pathHandle: Long): LongArray? =\n"
@@ -902,7 +908,7 @@ patch(CONFIG,
 import os
 BORROW = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/borrow"
 os.makedirs(BORROW, exist_ok=True)
-for f in ("BorrowPolicy.kt", "BorrowedLines.kt", "LinkPicks.kt"):
+for f in ("BorrowPolicy.kt", "BorrowedLines.kt", "LinkPicks.kt", "LinePriority.kt"):
     shutil.copy(f"{TOOLS}/android/{f}", f"{BORROW}/{f}")
 patch(SESSION,
       "    private var bridge: TunnelBridge? = null\n",
@@ -912,6 +918,7 @@ patch(SESSION,
 patch(SESSION,
       "            pathManager = pm\n",
       "            pathManager = pm\n"
+      "            com.mqvpn.sdk.core.borrow.LinePriority(executor, t).start(scope) // Bondtun\n"
       "            // Bondtun: other devices' cellular, once this phone's own lines have the tunnel up\n"
       "            com.mqvpn.sdk.core.borrow.BorrowPolicy.token(config.borrowTeamKey)?.let { token ->\n"
       "                borrowed = com.mqvpn.sdk.core.borrow.BorrowedLines(\n"

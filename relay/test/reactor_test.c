@@ -173,6 +173,28 @@ lend(int fd)
     return l;
 }
 
+/* What the lender offers this device now. */
+static int
+offer(const struct sockaddr_in *lender)
+{
+    int fd = udp(0);
+    uint8_t buf[256], mask = 0;
+    char name[40];
+    CHECK(bt_relay_probe_send(fd, (const struct sockaddr *)lender, sizeof(*lender), TOKEN) == 0);
+    for (int i = 0; i < 100; i++) {
+        ssize_t n = recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
+        if (n > 0) {
+            CHECK(bt_relay_parse_offer(buf, (size_t)n, &mask, name, sizeof(name)) == 1);
+            CHECK(strcmp(name, "iPhone") == 0);
+            close(fd);
+            return mask;
+        }
+        usleep(10000);
+    }
+    CHECK(!"no offer");
+    return -1;
+}
+
 static mqvpn_path_handle_t
 borrow(int fd, const struct sockaddr_in *lender, const struct sockaddr_in *server,
        const uint8_t *token)
@@ -278,6 +300,7 @@ main(int argc, char **argv)
     int lender_fd = udp(0);
     struct sockaddr_in lender = name_of(lender_fd);
     bt_lender_t *l = lend(lender_fd);
+    bt_relay_set_name("S26");
 
     /* a different team key: refused, and it says so */
     int fd = udp(0);
@@ -310,6 +333,24 @@ main(int argc, char **argv)
     CHECK(b1.bytes_tx - b0.bytes_tx > 200000 && b1.bytes_rx - b0.bytes_rx > 200000);
     CHECK(o1.bytes_tx - o0.bytes_tx > 200000 && o1.bytes_rx - o0.bytes_rx > 200000);
     CHECK((g_echoed - e0) * 100 >= (g_sent - s0) * 98);
+
+    /* the lender knows who that was, and leaves one out by name */
+    bt_borrower_t who[4];
+    CHECK(bt_lender_borrowers(l, who, 4) == 1);
+    CHECK(strcmp(who[0].name, "S26") == 0);
+    CHECK(who[0].up_bytes > 200000 && who[0].down_bytes > 200000);
+    bt_lender_set_blocked(l, "iPad\nS2\nS26 Ultra");
+    CHECK(offer(&lender) == 1);
+    run(2500, 0, h);
+    CHECK(mqvpn_android_reactor_relay_status(g_r, h, &st) == 0 && st.last_status == BT_ACK_UP);
+    bt_lender_set_blocked(l, "iPad\nS26");
+    CHECK(offer(&lender) == BT_OFFER_NOT_YOU);
+    run(2500, 0, h);
+    CHECK(mqvpn_android_reactor_relay_status(g_r, h, &st) == 0 && st.last_status == BT_ACK_DOWN);
+    bt_lender_set_blocked(l, "");
+    run(2500, 0, h);
+    CHECK(mqvpn_android_reactor_relay_status(g_r, h, &st) == 0 && st.last_status == BT_ACK_UP);
+    printf("left out by name and let back in\n");
 
     /* the iPhone walks off: its port stays, nobody answers */
     bt_lender_stop(l);

@@ -92,6 +92,9 @@ jobs:
           }
           build "$RUNNER_TEMP/line_return_test" tools/engine/line_return_test.c
           "$RUNNER_TEMP/line_return_test"
+          # line priority (engine-patches.sh 21)
+          build "$RUNNER_TEMP/line_priority_test" tools/engine/line_priority_test.c
+          "$RUNNER_TEMP/line_priority_test"
           # the Bluetooth line (engine-patches.sh 15): uploads only, no calls
           build "$RUNNER_TEMP/bluetooth_line_test" tools/engine/bluetooth_line_test.c
           "$RUNNER_TEMP/bluetooth_line_test"

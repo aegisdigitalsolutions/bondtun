@@ -165,8 +165,22 @@ S26 (Samsung settings):
   the S26 share: turn its Bluetooth tethering on first, then connect each
   device. Give every device its own name (Lines → This device's name), or two
   count as one.
+- Who pulls from whom: Links has a direction for each device, Both ways (the
+  default), Only pull, Only lend or Neither, and shows what each side pulls from
+  the other right now. One device can set both ends: it stops pulling itself, and
+  it turns the other one away. Both devices need this version for the second
+  part. The two main switches above it (pull from my other devices, lend this
+  one's lines) go first: with one off, that direction is off for every device.
+  On iPhone and iPad lending is off until you turn it on.
+- Which line gets pulled from more: Links → Priority, First, Normal or Last for
+  each line. First lines are filled before the others, and what doesn't fit goes
+  on to the next. A change applies at once. Each device keeps its own, outside
+  the profile, so a new profile doesn't change it. It orders uploads by itself;
+  downloads follow once the server runs this version's engine. It needs
+  scheduler wlb or wlb-udp-pin and no main line. Bluetooth internet stays an
+  extra line and calls keep their own line (call-line) whatever the order.
 - An iPhone's cellular as one more line for the S26: Profile → Lines →
-  borrow-cellular on (or the first switch in Links). On the iPhone: join the
+  borrow-cellular on (or Pull from my other devices in Links). On the iPhone: join the
   S26's Wi-Fi hotspot (or share its own hotspot or Bluetooth with the S26),
   connect Bondtun, Lines → Share this device's cellular (same team key). It uses
   the iPhone's data. Home shows the line by the iPhone's name; when the iPhone

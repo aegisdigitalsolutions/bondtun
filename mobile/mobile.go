@@ -32,7 +32,8 @@ func (l *Lender) Close() { l.l.Close() }
 
 // StatsJson is the same as Stats, as JSON: addr, name, uplinks (bit 0
 // cellular, bit 1 Wi-Fi), devices, flows, cellUp, cellDown, wifiUp, wifiDown
-// (bytes) and refused (hellos with the wrong team key).
+// (bytes), refused (hellos with the wrong team key) and borrowers (name, up,
+// down: the devices using this phone's lines now).
 func (l *Lender) StatsJson() string { return l.l.StatsJson() }
 
 // UplinkChanged tells the lender that the network behind uplink (0 cellular,
@@ -40,3 +41,10 @@ func (l *Lender) StatsJson() string { return l.l.StatsJson() }
 // none is left. Lines on it move to the new one, or their devices are told
 // they are down. Returns how many lines moved.
 func (l *Lender) UplinkChanged(uplink int) int { return l.l.UplinkChanged(uplink) }
+
+// SetBlocked says which devices not to lend to, by name as they are listed,
+// one per line. It holds from their next hello, within two seconds.
+func (l *Lender) SetBlocked(names string) { l.l.SetBlocked(names) }
+
+// CutName is a device name as the other devices see it: at most 31 bytes.
+func CutName(name string) string { return core.CutName(name) }

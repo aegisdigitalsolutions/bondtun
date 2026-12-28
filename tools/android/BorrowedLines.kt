@@ -63,7 +63,7 @@ internal class BorrowedLines(
     )
 
     /** A device that answered, for the Links tab. */
-    private class Seen(val device: String, val kind: LinkKind, val shares: Boolean, val atMs: Long)
+    private class Seen(val device: String, val kind: LinkKind, val shares: Boolean, val refusesUs: Boolean, val atMs: Long)
 
     private val policy = BorrowPolicy(lagLimitMs, SystemClock.uptimeMillis())
     private val lines = LinkedHashMap<String, Line>() // BorrowPolicy.key -> its line
@@ -74,6 +74,7 @@ internal class BorrowedLines(
     private val searches = HashMap<Network?, Search>()
     private val seen = HashMap<String, Seen>() // BorrowPolicy.key -> its last answer
     private var picks = Borrowing.picks
+    private var name: String? = null
     private var closed = false
 
     fun start(scope: CoroutineScope) {
@@ -141,6 +142,11 @@ internal class BorrowedLines(
     /** Looks after the lines there are; the ones to add now come back. */
     private fun tick(targets: Map<Network?, Map<String, LinkKind>>): List<Wanted> {
         val now = SystemClock.uptimeMillis()
+        if (name != Borrowing.deviceName) {
+            // sent with every question and hello, so a lender can say who borrows and leave one out
+            name = Borrowing.deviceName
+            NativeBridge.relaySetName(LinkPicks.wireName(Borrowing.deviceName).toByteArray())
+        }
         if (picks != Borrowing.picks) {
             picks = Borrowing.picks
             for ((key, line) in lines.entries.toList()) {
@@ -195,7 +201,7 @@ internal class BorrowedLines(
                 val key = BorrowPolicy.key(address, network?.networkHandle ?: 0L.takeIf { kind.slow })
                 val name = String(o, 5, o.size - 5, Charsets.UTF_8)
                 val device = name.trim().ifEmpty { address }
-                seen[key] = Seen(device, kind, o[4].toInt() and BorrowPolicy.CELLULAR != 0, now)
+                seen[key] = Seen(device, kind, o[4].toInt() and BorrowPolicy.CELLULAR != 0, o[4].toInt() and BorrowPolicy.NOT_YOU != 0, now)
                 if (wanted.any { it.key == key } || !picks.uses(device, kind)) continue
                 if (picks.role(LinkPicks.device(device)) == LineRole.OFF) continue
                 policy.replaces(key, name, o[4].toInt(), now)?.let { drop(it, "its device is on a better link now") }
@@ -211,7 +217,7 @@ internal class BorrowedLines(
     private fun show(now: Long) {
         seen.values.removeAll { now - it.atMs > SEEN_MS }
         Borrowing.foundState.value = seen.entries.groupBy { it.value.device to it.value.kind }.map { (at, all) ->
-            FoundLink(at.first, at.second, shares = all.any { it.value.shares }, inUse = all.any { it.key in lines })
+            FoundLink(at.first, at.second, shares = all.any { it.value.shares }, inUse = all.any { it.key in lines }, refusesUs = all.any { it.value.refusesUs })
         }
     }
 
@@ -236,6 +242,7 @@ internal class BorrowedLines(
             log(2, "borrowing: ${w.label} at ${w.address} could not be added")
             return false
         }
+        tunnel.setPathPriority(handle, picks.priorityOf(w.label))
         lines[w.key] = Line(handle, fd, w.label, w.device, w.kind)
         policy.added(w.key, w.label, now)
         log(1, "borrowing: added ${w.label} (${w.address}, over ${w.kind.shown})")
@@ -330,6 +337,9 @@ object Borrowing {
 
     /** The links chosen by hand; a change applies within a second or two. */
     @Volatile var picks = LinkPicks()
+
+    /** This phone's name, as the devices it borrows from show it. */
+    @Volatile var deviceName = ""
 
     internal val foundState = MutableStateFlow<List<FoundLink>>(emptyList())
 

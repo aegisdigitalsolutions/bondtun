@@ -14,9 +14,12 @@ import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.ShareService
 import com.faxe.bondtun.Tunnel
 import com.faxe.bondtun.borrowCellular
+import com.faxe.bondtun.deviceName
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.teamKey
+import com.mqvpn.sdk.core.borrow.BorrowPolicy
 import com.mqvpn.sdk.core.borrow.Borrowing
+import com.mqvpn.sdk.core.borrow.Direction
 import com.mqvpn.sdk.core.borrow.FoundLink
 import com.mqvpn.sdk.core.borrow.LinkKind
 import com.mqvpn.sdk.core.borrow.LinkPicks
@@ -59,13 +62,23 @@ fun LinksScreen(openProfile: () -> Unit) {
                 }
             }
         }
-        Panel(footer = "Turning the first switch on or off reconnects once. Links apply without reconnecting. Bluetooth and cables always wait for you to switch them on.") {
+        Panel(
+            "Direction",
+            footer = "The two main switches. Pulling reconnects once when it changes. Set the direction for each device below.",
+        ) {
             ToggleRow(
-                "Use my other devices' lines",
+                "Pull from my other devices",
                 "Their cellular joins this phone's own lines.",
                 checked = values.borrowCellular,
             ) { ProfileStore.set(K.borrowCellular, if (it) "true" else null) }
             RowDivider()
+            ToggleRow(
+                "Lend this phone's lines",
+                "Your other devices may use this phone's cellular.",
+                checked = values.bool(K.share),
+            ) { ProfileStore.set(K.share, if (it) "true" else "false") }
+        }
+        Panel(footer = "Links apply without reconnecting. Bluetooth and cables always wait for you to switch them on.") {
             ToggleRow(
                 "Use new links by themselves",
                 "Off: only the links you switch on below.",
@@ -77,10 +90,12 @@ fun LinksScreen(openProfile: () -> Unit) {
             }
         }
 
-        val devices = rows(found, picks).groupBy { it.device }.toSortedMap()
+        val links = rows(found, picks).groupBy { it.device }
+        // and those that only pull from this phone, or have a direction set
+        val devices = (links.keys + share.borrowing.keys + picks.directions.keys - "").sorted()
         val lines = (
-            listOf(LinkPicks.WIFI, LinkPicks.CELLULAR) + devices.keys.map { LinkPicks.device(it) } +
-                listOfNotNull(picks.main, picks.backup)
+            listOf(LinkPicks.WIFI, LinkPicks.CELLULAR) + links.keys.sorted().map { LinkPicks.device(it) } +
+                listOfNotNull(picks.main, picks.backup) + picks.priorities.keys.sorted()
             ).distinct()
         Panel(
             "Main line",
@@ -104,6 +119,26 @@ fun LinksScreen(openProfile: () -> Unit) {
             }
         }
 
+        if (picks.main == null) {
+            Panel(
+                "Priority",
+                footer = "Which line gets pulled from more, for downloads and uploads. A line on First is filled before the others, and what doesn't fit goes on to the next. All on Normal: Bondtun spreads by speed. No reconnect. Each device sets its own. Bluetooth keeps to its own job, and so does the line for calls.",
+            ) {
+                if (!values.string(K.scheduler).startsWith("wlb")) {
+                    ActionRow("Not used now", "Priority needs scheduler wlb or wlb-udp-pin in the profile.", titleColor = Warn, onClick = openProfile)
+                    RowDivider()
+                }
+                lines.forEachIndexed { i, line ->
+                    if (i > 0) RowDivider()
+                    PickRow(
+                        lineTitle(line),
+                        choices = listOf(1 to "First", 0 to "Normal", -1 to "Last"),
+                        selected = picks.priority(line),
+                    ) { level -> Links.change { it.withPriority(line, level) } }
+                }
+            }
+        }
+
         if (borrowing && found.isEmpty()) {
             Panel {
                 if (state is MqvpnState.Connected) {
@@ -113,11 +148,49 @@ fun LinksScreen(openProfile: () -> Unit) {
                 }
             }
         }
-        for ((device, links) in devices) {
+        for (device in devices) {
+            val way = picks.direction(device)
+            val refused = links[device].orEmpty().any { it.found?.refusesUs == true }
+            val lane = live.lanes.firstOrNull { it.isBorrowed && it.name == BorrowPolicy.label(device, device) }
             Panel(device) {
-                links.forEachIndexed { i, l ->
-                    if (i > 0) RowDivider()
-                    ToggleRow(title(l.kind), detail(l, picks, links), checked = picks.uses(l.device, l.kind)) { on ->
+                PickRow(
+                    "Direction",
+                    choices = listOf(
+                        Direction.BOTH to "Both ways",
+                        Direction.PULL to "Only pull",
+                        Direction.LEND to "Only lend",
+                        Direction.OFF to "Neither",
+                    ),
+                    selected = way,
+                ) { new -> Links.change { it.with(device, new) } }
+                RowDivider()
+                ActionRow(
+                    when {
+                        !way.pulls -> "This phone doesn't pull from $device"
+                        !borrowing -> "This phone pulls from nobody: its switch is off"
+                        refused -> "$device is set not to lend to this phone"
+                        lane == null -> "This phone pulls nothing from $device now"
+                        else -> "This phone pulls from $device"
+                    },
+                    lane?.takeIf { way.pulls }?.let { "↓ ${formatBps(it.downBps)}   ↑ ${formatBps(it.upBps)}" },
+                )
+                RowDivider()
+                val pulls = share.borrowing[device]
+                ActionRow(
+                    when {
+                        !way.lends -> "$device can't pull from this phone"
+                        !share.running -> "This phone lends to nobody: sharing is off"
+                        pulls == null -> "$device pulls nothing from this phone now"
+                        else -> "$device pulls from this phone"
+                    },
+                    pulls?.takeIf { way.lends }?.let { (down, up) -> "↓ ${formatBps(down)}   ↑ ${formatBps(up)}" },
+                )
+                for (l in links[device].orEmpty()) {
+                    RowDivider()
+                    ToggleRow(
+                        title(l.kind), detail(l, picks, links[device].orEmpty()),
+                        checked = picks.isOn(l.device, l.kind), enabled = way.pulls,
+                    ) { on ->
                         Links.change { it.with(l.device, l.kind, on) }
                     }
                     if (l.found == null) {
@@ -127,6 +200,12 @@ fun LinksScreen(openProfile: () -> Unit) {
             }
         }
 
+        Panel(
+            "How direction works",
+            footer = "It works from this phone alone: it stops pulling, and it turns the other device away. Turning one away needs this version of Bondtun on both, and goes by the device's name, so give each its own.",
+        ) {
+            ActionRow("This phone's name", values.deviceName)
+        }
         Panel(
             "Step 1: Bluetooth",
             footer = "Turn on Bluetooth tethering here first, then connect each device to this phone in its Bluetooth settings. Bluetooth is slow and can hold back downloads.",
@@ -163,6 +242,7 @@ private fun title(kind: LinkKind) = when (kind) {
 
 private fun detail(l: LinkRow, picks: LinkPicks, all: List<LinkRow>): String = when {
     l.found == null -> "Not here now"
+    l.found.refusesUs -> "Here, but set not to lend to this phone"
     !picks.uses(l.device, l.kind) -> "Here, not used"
     l.found.inUse -> "In use"
     !l.found.shares -> "Here, but shares no cellular right now"

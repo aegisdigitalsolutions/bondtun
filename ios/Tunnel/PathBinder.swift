@@ -73,6 +73,20 @@ final class PathBinder {
     /// adding an interface type cannot desynchronize them (D8).
     var isStopped: Bool { monitors.isEmpty }
 
+    /// Lines → Links: which of this device's own lines to fill first or last
+    /// (LinkPicks.priority). Tick thread.
+    func setPriorities(_ of: @escaping (TransportKind) -> Int) {
+        priority = of
+        for (type, slot) in slots { prioritize(type, slot.handle) }
+    }
+    private var priority: (TransportKind) -> Int = { _ in 0 }
+
+    /// Bluetooth internet has none: it is an extra line of its own.
+    private func prioritize(_ type: NWInterface.InterfaceType, _ handle: mqvpn_path_handle_t) {
+        guard let kind = TransportKind(interfaceType: type) else { return }
+        engine.setPriority(handle, priority(kind))
+    }
+
     func start() {
         // One monitor per interface type: a single default NWPathMonitor only
         // reports the preferred path, so WiFi+cellular can never be held
@@ -378,6 +392,7 @@ final class PathBinder {
             released: { [engine] in engine.pathReleased(handle) })
         source.resume()
         slots[type] = PathSlot(handle: handle, fd: fd, source: source, ifname: iface.name)
+        prioritize(type, handle)
         log.notice("path added type=\(String(describing: type), privacy: .public) fd=\(fd) handle=\(handle)")
     }
 

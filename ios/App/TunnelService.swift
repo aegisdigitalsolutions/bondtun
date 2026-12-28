@@ -67,6 +67,9 @@ final class TunnelService: ObservableObject {
     private var loss = LossWindow()
     /// What the devices using this one's cellular send and get now, Mbit/s; nil: not sharing.
     @Published private(set) var lent: (down: Double, up: Double)?
+    /// The same for each of them, by name: a device that pulls from this one.
+    @Published private(set) var borrowers: [String: (down: Double, up: Double)] = [:]
+    private var previousBorrowed: (time: Double, by: [String: BorrowerSnapshot])?
     private var previousLent: (time: Double, down: UInt64, up: UInt64)?
 
     var isRunning: Bool { status == .connected || status == .connecting || status == .reasserting }
@@ -137,6 +140,8 @@ final class TunnelService: ObservableObject {
             lines = []
             lent = nil
             previousLent = nil
+            borrowers = [:]
+            previousBorrowed = nil
             totalDownMbps = 0
             totalUpMbps = 0
         }
@@ -509,9 +514,19 @@ final class TunnelService: ObservableObject {
             }
             lent = r
             previousLent = (time: now, down: s.downBytes, up: s.upBytes)
+            let by = Dictionary((s.borrowers ?? []).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+            borrowers = by.mapValues { b in
+                guard let last = previousBorrowed, now > last.time, let p = last.by[b.name],
+                      b.downBytes >= p.downBytes, b.upBytes >= p.upBytes else { return (0, 0) }
+                let mbit = 8 / 1e6 / (now - last.time)
+                return (Double(b.downBytes - p.downBytes) * mbit, Double(b.upBytes - p.upBytes) * mbit)
+            }
+            previousBorrowed = (time: now, by: by)
         } else {
             lent = nil
             previousLent = nil
+            borrowers = [:]
+            previousBorrowed = nil
         }
         totalDownMbps = down
         totalUpMbps = up

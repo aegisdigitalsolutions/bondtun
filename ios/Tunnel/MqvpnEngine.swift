@@ -592,6 +592,13 @@ final class MqvpnEngine: NSObject {
         guard let c = client else { return }
         mqvpn_client_remove_path(c, handle)
     }
+    /// Fill this line first (1) or last (-1); 0 normal. Uploads by this device,
+    /// downloads by the server, which is told (tools/engine-patches.sh 21).
+    /// Saying the same again changes nothing. Tick thread.
+    func setPriority(_ handle: mqvpn_path_handle_t, _ level: Int) {
+        guard let c = client else { return }
+        _ = mqvpn_client_bondtun_set_path_priority(c, handle, Int32(level))
+    }
     /// How long the phone has refused every send on this line, ms: 0 if its
     /// last send went through, -1 if there is no such line. While other lines
     /// are up, the engine keeps a refused line's waiting data on it (retrying

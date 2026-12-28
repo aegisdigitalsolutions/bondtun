@@ -26,6 +26,20 @@ enum class LinkKind(val shown: String) {
 /** What a line is for, with a main line picked ([LinkPicks.role]). */
 enum class LineRole { TOGETHER, MAIN, BACKUP, OFF }
 
+/**
+ * Who pulls from whom, between this phone and another device. Each device keeps
+ * its own: a line is lent only while the other one wants it too.
+ */
+enum class Direction(val pulls: Boolean, val lends: Boolean) {
+    /** Each may use the other's lines. */
+    BOTH(true, true),
+    /** Only this phone uses the other's. */
+    PULL(true, false),
+    /** Only the other one uses this phone's. */
+    LEND(false, true),
+    OFF(false, false),
+}
+
 /** Another device found on a link, and whether its line is in use there. */
 data class FoundLink(
     val device: String,
@@ -33,6 +47,8 @@ data class FoundLink(
     /** It has cellular to share right now. */
     val shares: Boolean,
     val inUse: Boolean,
+    /** It was told not to lend to this phone. */
+    val refusesUs: Boolean = false,
 )
 
 /**
@@ -48,13 +64,44 @@ data class LinkPicks(
     val main: String? = null,
     /** The line that waits for it to fail; null: every other line does. */
     val backup: String? = null,
+    /** Who pulls from whom, by device name; one that isn't here: both ways. */
+    val directions: Map<String, Direction> = emptyMap(),
+    /** Lines to fill first (1) or last (-1) while all work together (a line name, as in [main]); one that isn't here: normal. */
+    val priorities: Map<String, Int> = emptyMap(),
 ) {
     /**
-     * Bluetooth is not borrowed over by itself: its internet joins as a line of
+     * The switch on one link. Bluetooth is not borrowed over by itself: its internet joins as a line of
      * its own already ([Lines] bluetooth), without the other phone's app.
      */
-    fun uses(device: String, kind: LinkKind): Boolean =
+    fun isOn(device: String, kind: LinkKind): Boolean =
         choices[key(device, kind)] ?: (auto && !kind.slow)
+
+    /** Whether this phone may pull from [device] over this link. */
+    fun uses(device: String, kind: LinkKind): Boolean = direction(device).pulls && isOn(device, kind)
+
+    fun direction(device: String): Direction = directions[device] ?: Direction.BOTH
+
+    fun with(device: String, way: Direction): LinkPicks =
+        copy(directions = if (way == Direction.BOTH) directions - device else directions + (device to way))
+
+    /** The devices this phone's lines are not lent to, one per line (core.Lender.SetBlocked). */
+    val notLentTo: String
+        get() = directions.filterValues { !it.lends }.keys.map(::wireName).sorted().joinToString("\n")
+
+    /** 1 first, 0 normal, -1 last. Only while all lines work together: with a main line that one carries everything. */
+    fun priority(line: String): Int = if (main == null) priorities[line] ?: 0 else 0
+
+    fun withPriority(line: String, level: Int): LinkPicks =
+        copy(priorities = if (level == 0) priorities - line else priorities + (line to level))
+
+    /** The same for the engine's line [iface] ("wifi-123", "cellular-456", "iPhone cell"). Bluetooth internet has none: it is an extra line of its own. */
+    fun priorityOf(iface: String): Int = when {
+        BorrowPolicy.isBorrowed(iface) -> priorities.keys
+            .firstOrNull { line -> deviceOf(line)?.let { BorrowPolicy.label(it, it) } == iface }?.let(::priority) ?: 0
+        iface.startsWith("wifi") -> priority(WIFI)
+        iface.startsWith("cell") -> priority(CELLULAR)
+        else -> 0
+    }
 
     fun with(device: String, kind: LinkKind, on: Boolean): LinkPicks =
         copy(choices = choices + (key(device, kind) to on))
@@ -92,6 +139,19 @@ data class LinkPicks(
         fun deviceOf(line: String): String? = if (line.startsWith(DEVICE)) line.removePrefix(DEVICE) else null
 
         private fun own(line: String) = deviceOf(line) == null
+
+        /** A device name as it goes over the wire: at most 31 bytes, whole characters (LinkPicks.swift and core.CutName). */
+        fun wireName(name: String): String {
+            val out = StringBuilder()
+            var bytes = 0
+            for (c in name.trim().codePoints()) {
+                val s = String(Character.toChars(c))
+                bytes += s.toByteArray().size
+                if (bytes > 31) break
+                out.append(s)
+            }
+            return out.toString()
+        }
 
         fun key(device: String, kind: LinkKind) = "${kind.name}|$device"
     }

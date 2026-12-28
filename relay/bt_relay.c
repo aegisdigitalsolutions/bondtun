@@ -7,6 +7,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -29,6 +30,29 @@ now_ms(void)
 }
 
 /* ─────────────────────────── bonding side ─────────────────────────── */
+
+static pthread_mutex_t g_name_mu = PTHREAD_MUTEX_INITIALIZER;
+static char g_name[BT_NAME_MAX + 1];
+
+void
+bt_relay_set_name(const char *name)
+{
+    pthread_mutex_lock(&g_name_mu);
+    snprintf(g_name, sizeof(g_name), "%s", name ? name : "");
+    pthread_mutex_unlock(&g_name_mu);
+}
+
+/* Writes "who" (at most 1 + BT_NAME_MAX bytes) and returns its length. */
+static size_t
+put_name(uint8_t *out)
+{
+    pthread_mutex_lock(&g_name_mu);
+    size_t n = strlen(g_name);
+    out[0] = (uint8_t)n;
+    memcpy(out + 1, g_name, n);
+    pthread_mutex_unlock(&g_name_mu);
+    return n ? n + 1 : 0;
+}
 
 typedef struct {
     int fd;
@@ -130,7 +154,7 @@ bt_relay_path_hello(void *ctx)
 {
     relay_path_t *p = (relay_path_t *)ctx;
     if (!p) return -1;
-    uint8_t m[3 + 8 + 2 + 16 + 2];
+    uint8_t m[3 + 8 + 2 + 16 + 2 + 1 + BT_NAME_MAX];
     size_t n = 0;
     m[n++] = 0x00;
     m[n++] = 'H';
@@ -153,6 +177,7 @@ bt_relay_path_hello(void *ctx)
         memcpy(m + n, &a->sin6_port, 2);
         n += 2;
     }
+    n += put_name(m + n);
     p->st.hello_ms = now_ms();
     return sendto(p->fd, m, n, 0, (struct sockaddr *)&p->relay, p->relay_len) < 0 ? -1 : 0;
 }
@@ -212,9 +237,10 @@ int
 bt_relay_probe_send(int fd, const struct sockaddr *addr, socklen_t addr_len,
                     const uint8_t token[8])
 {
-    uint8_t m[11] = {0x00, 'P', BT_RELAY_VER};
+    uint8_t m[11 + 1 + BT_NAME_MAX] = {0x00, 'P', BT_RELAY_VER};
     memcpy(m + 3, token, 8);
-    return sendto(fd, m, sizeof(m), 0, addr, addr_len) < 0 ? -1 : 0;
+    size_t n = 11 + put_name(m + 11);
+    return sendto(fd, m, n, 0, addr, addr_len) < 0 ? -1 : 0;
 }
 
 int
@@ -237,6 +263,7 @@ bt_relay_parse_offer(const uint8_t *buf, size_t len, uint8_t *uplink_mask, char 
 
 #define LENDER_MAX_CLIENTS 32
 #define LENDER_IDLE_MS 90000
+#define LENDER_NOW_MS 10000 /* a borrower says hello every 2 s */
 
 typedef struct {
     int used;
@@ -246,6 +273,7 @@ typedef struct {
     socklen_t target_len;
     uint8_t uplink;
     int up_fd; /* socket pinned to the uplink, sends to target */
+    int who;   /* index in bt_lender_s.b */
     uint64_t last_ms;
 } lender_client_t;
 
@@ -253,10 +281,63 @@ struct bt_lender_s {
     bt_lender_opts_t o;
     pthread_t th;
     int stop_pipe[2];
-    pthread_mutex_t mu; /* guards o.uplink_* and stats */
+    pthread_mutex_t mu; /* guards o.uplink_*, stats, blocked and b */
     lender_client_t c[LENDER_MAX_CLIENTS];
     bt_lender_stats_t stats;
+    char *blocked; /* names, one per line, or NULL */
+    struct {
+        bt_borrower_t s;
+        uint64_t last_ms; /* 0: free */
+    } b[LENDER_MAX_CLIENTS];
 };
+
+/* The name in a probe or hello, from at on; "" when there is none. */
+static void
+get_name(const uint8_t *b, size_t n, size_t at, char out[BT_NAME_MAX + 1])
+{
+    size_t len = at < n ? b[at] : 0;
+    if (len > BT_NAME_MAX || at + 1 + len > n || memchr(b + at + 1, 0, len)) len = 0;
+    memcpy(out, b + at + 1, len);
+    out[len] = 0;
+}
+
+static int
+is_blocked(bt_lender_t *l, const char *name)
+{
+    size_t n = strlen(name);
+    int hit = 0;
+    pthread_mutex_lock(&l->mu);
+    for (const char *p = l->blocked; n && p && *p && !hit;) {
+        const char *end = strchr(p, '\n');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        hit = len == n && memcmp(p, name, n) == 0;
+        p = end ? end + 1 : NULL;
+    }
+    pthread_mutex_unlock(&l->mu);
+    return hit;
+}
+
+/* The borrower's row, new or the one it had. */
+static int
+borrower(bt_lender_t *l, const char *name)
+{
+    int pick = 0;
+    pthread_mutex_lock(&l->mu);
+    for (int i = 0; i < LENDER_MAX_CLIENTS; i++) {
+        if (l->b[i].last_ms && strcmp(l->b[i].s.name, name) == 0) {
+            pick = i;
+            break;
+        }
+        if (l->b[i].last_ms < l->b[pick].last_ms) pick = i;
+    }
+    if (!l->b[pick].last_ms || strcmp(l->b[pick].s.name, name) != 0) {
+        memset(&l->b[pick], 0, sizeof(l->b[pick]));
+        snprintf(l->b[pick].s.name, sizeof(l->b[pick].s.name), "%s", name);
+    }
+    l->b[pick].last_ms = now_ms();
+    pthread_mutex_unlock(&l->mu);
+    return pick;
+}
 
 static int
 same_addr(const struct sockaddr_storage *a, const struct sockaddr_storage *b)
@@ -315,7 +396,7 @@ lender_send_ack(bt_lender_t *l, const struct sockaddr_storage *to, socklen_t tol
 }
 
 static void
-lender_send_offer(bt_lender_t *l, const struct sockaddr_storage *to, socklen_t tolen)
+lender_send_offer(bt_lender_t *l, const struct sockaddr_storage *to, socklen_t tolen, int blocked)
 {
     uint8_t m[5 + 32];
     uint8_t mask = 0;
@@ -324,6 +405,7 @@ lender_send_offer(bt_lender_t *l, const struct sockaddr_storage *to, socklen_t t
         if (uplink_offered(l, u)) mask |= (uint8_t)(1u << u);
     size_t nl = strnlen(l->o.name, sizeof(l->o.name));
     pthread_mutex_unlock(&l->mu);
+    if (blocked) mask = BT_OFFER_NOT_YOU;
     if (nl > 32) nl = 32;
     m[0] = 0x00;
     m[1] = 'O';
@@ -359,6 +441,8 @@ handle_hello(bt_lender_t *l, const uint8_t *b, size_t n, const struct sockaddr_s
     if (uplink >= BT_UPLINKS) return;
     struct sockaddr_storage target;
     socklen_t tlen;
+    char name[BT_NAME_MAX + 1];
+    get_name(b, n, b[12] == 4 ? 19 : 31, name);
     memset(&target, 0, sizeof(target));
     if (b[12] == 4 && n >= 13 + 4 + 2) {
         struct sockaddr_in *a = (struct sockaddr_in *)&target;
@@ -385,7 +469,7 @@ handle_hello(bt_lender_t *l, const uint8_t *b, size_t n, const struct sockaddr_s
     memcpy(ifname, l->o.uplink_ifname[uplink], sizeof(ifname));
     pthread_mutex_unlock(&l->mu);
     lender_client_t *c = find_client(l, from);
-    if (!offered) {
+    if (!offered || is_blocked(l, name)) {
         if (c) close_client(c);
         lender_send_ack(l, from, flen, uplink, BT_ACK_DOWN);
         return;
@@ -432,6 +516,7 @@ handle_hello(bt_lender_t *l, const uint8_t *b, size_t n, const struct sockaddr_s
         pthread_mutex_unlock(&l->mu);
     }
     c->last_ms = now_ms();
+    c->who = borrower(l, name);
     lender_send_ack(l, from, flen, uplink, BT_ACK_UP);
 }
 
@@ -443,7 +528,9 @@ handle_from_client(bt_lender_t *l, uint8_t *b, size_t n, const struct sockaddr_s
     if (b[0] == 0x00) {
         if (n >= 3 && b[2] != BT_RELAY_VER) return;
         if (n >= 11 && b[1] == 'P') {
-            if (memcmp(b + 3, l->o.token, 8) == 0) lender_send_offer(l, from, flen);
+            char name[BT_NAME_MAX + 1];
+            get_name(b, n, 11, name);
+            if (memcmp(b + 3, l->o.token, 8) == 0) lender_send_offer(l, from, flen, is_blocked(l, name));
             return;
         }
         if (b[1] == 'H') handle_hello(l, b, n, from, flen);
@@ -461,6 +548,7 @@ handle_from_client(bt_lender_t *l, uint8_t *b, size_t n, const struct sockaddr_s
     if (send(c->up_fd, b + 1, n - 1, 0) > 0) {
         pthread_mutex_lock(&l->mu);
         l->stats.up_bytes[c->uplink] += n - 1;
+        l->b[c->who].s.up_bytes += n - 1;
         pthread_mutex_unlock(&l->mu);
     }
 }
@@ -510,6 +598,7 @@ lender_main(void *arg)
                            c->client_len);
                     pthread_mutex_lock(&l->mu);
                     l->stats.down_bytes[c->uplink] += (uint64_t)m;
+                    l->b[c->who].s.down_bytes += (uint64_t)m;
                     pthread_mutex_unlock(&l->mu);
                 }
             }
@@ -571,6 +660,31 @@ bt_lender_get_stats(bt_lender_t *l, bt_lender_stats_t *out)
 }
 
 void
+bt_lender_set_blocked(bt_lender_t *l, const char *names)
+{
+    if (!l) return;
+    char *copy = names && *names ? strdup(names) : NULL;
+    pthread_mutex_lock(&l->mu);
+    char *old = l->blocked;
+    l->blocked = copy;
+    pthread_mutex_unlock(&l->mu);
+    free(old);
+}
+
+int
+bt_lender_borrowers(bt_lender_t *l, bt_borrower_t *out, int cap)
+{
+    if (!l || !out) return 0;
+    int n = 0;
+    uint64_t now = now_ms();
+    pthread_mutex_lock(&l->mu);
+    for (int i = 0; i < LENDER_MAX_CLIENTS && n < cap; i++)
+        if (l->b[i].last_ms && now - l->b[i].last_ms < LENDER_NOW_MS) out[n++] = l->b[i].s;
+    pthread_mutex_unlock(&l->mu);
+    return n;
+}
+
+void
 bt_lender_stop(bt_lender_t *l)
 {
     if (!l) return;
@@ -580,5 +694,6 @@ bt_lender_stop(bt_lender_t *l)
     close(l->stop_pipe[0]);
     close(l->stop_pipe[1]);
     pthread_mutex_destroy(&l->mu);
+    free(l->blocked);
     free(l);
 }

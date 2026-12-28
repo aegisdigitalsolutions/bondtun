@@ -913,6 +913,39 @@ do {
           && LinkPicks.decodeMessage(SnapshotRequest.encode(cursor: (sinceSeq: 1, bootId: 2))) == nil, "and pass for nothing else")
 }
 
+// Who pulls from whom, and which line is filled first.
+do {
+    var p = LinkPicks()
+    check(p.direction("S26") == .both && p.notLentTo == "" && p.uses("S26", .hotspot), "both ways until set")
+    p.set("S26", .lend)
+    check(!p.uses("S26", .hotspot) && p.isOn("S26", .hotspot) && p.notLentTo == "", "only lend: this device stops pulling, the link's switch stays")
+    p.set("S26", .pull)
+    p.set("iPad", .off)
+    check(p.uses("S26", .hotspot) && !p.uses("iPad", .hotspot) && p.notLentTo == "S26\niPad", "not lent to: \(p.notLentTo)")
+    p.set("iPad", .both)
+    check(p.notLentTo == "S26" && p.directions.count == 1, "back to both ways leaves nothing behind")
+
+    let s26 = LinkPicks.device("S26")
+    p.set(s26, priority: -1)
+    p.set("cellular", priority: 1)
+    check(p.priority(s26) == -1 && p.priority("cellular") == 1 && p.priority("wifi") == 0, "priorities")
+    check(LinkPicks.decodeMessage(p.encodeMessage()) == p, "direction and priority go to the tunnel and back")
+    p.main = "wifi"
+    check(p.priority("cellular") == 0, "with a main line there is no order")
+    p.main = nil
+    p.set("cellular", priority: 0)
+    check(p.priorities == [s26: -1], "normal leaves nothing behind")
+
+    let old = Data(#"{"auto":false,"choices":{"wifi|S26":true},"main":"wifi","changed":7}"#.utf8)
+    let was = try? JSONDecoder().decode(LinkPicks.self, from: old)
+    check(was?.auto == false && was?.main == "wifi" && was?.changed == 7 && was?.choices == ["wifi|S26": true]
+          && was?.directions == [:] && was?.priorities == [:], "links kept by the version before are read")
+
+    check(LinkPicks.wireName(" S26 ") == "S26" && LinkPicks.wireName(String(repeating: "é", count: 20)) == String(repeating: "é", count: 15),
+          "a long name is cut at a whole character, 31 bytes")
+    check(LinkPicks.pathLabel("Damaged iPhone") == "Damaged iP cell" && LinkPicks.pathLabel("S26", cellular: false) == "S26 wifi", "line names hold 15 bytes")
+}
+
 // A main line and a backup line picked by hand.
 do {
     let s26 = LinkPicks.device("S26"), ipad = LinkPicks.device("iPad")

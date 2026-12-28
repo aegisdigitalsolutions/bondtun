@@ -3,6 +3,7 @@ package com.faxe.bondtun
 
 import com.faxe.bondtun.profile.ProfileValues
 import com.mqvpn.sdk.core.borrow.BorrowPolicy
+import com.mqvpn.sdk.core.borrow.Direction
 import com.mqvpn.sdk.core.borrow.LineRole
 import com.mqvpn.sdk.core.borrow.LinkKind
 import com.mqvpn.sdk.core.borrow.LinkPicks
@@ -72,6 +73,42 @@ class LinkPicksTest {
         p.added(bluetooth, p.offer(bluetooth, "iPhone", 1, 0)!!, 0)
         assertNull(p.replaces("192.168.43.20", "iPhone", 1, 1000))
         assertEquals(bluetooth, p.replaces("192.168.43.20", "iPhone", 1, 11_000))
+    }
+
+    @Test
+    fun whoPullsFromWhom() {
+        val p = LinkPicks()
+        assertEquals("", p.notLentTo)
+        val lend = p.with("iPad", Direction.LEND)
+        assertFalse(lend.uses("iPad", LinkKind.HOTSPOT))
+        assertTrue(lend.isOn("iPad", LinkKind.HOTSPOT)) // the link's own switch stays
+        assertEquals("", lend.notLentTo)
+        val pull = p.with("iPad", Direction.PULL).with("iPhone", Direction.OFF)
+        assertTrue(pull.uses("iPad", LinkKind.HOTSPOT))
+        assertFalse(pull.uses("iPhone", LinkKind.HOTSPOT))
+        assertEquals("iPad\niPhone", pull.notLentTo)
+        assertEquals(p, pull.with("iPad", Direction.BOTH).with("iPhone", Direction.BOTH))
+    }
+
+    @Test
+    fun whichLineIsFilledFirst() {
+        val phone = LinkPicks.device("Damaged iPhone")
+        val p = LinkPicks().withPriority(phone, -1).withPriority(LinkPicks.CELLULAR, 1)
+        assertEquals(-1, p.priorityOf(BorrowPolicy.label("Damaged iPhone", "")))
+        assertEquals(1, p.priorityOf("cellular-456"))
+        assertEquals(0, p.priorityOf("wifi-123"))
+        assertEquals(0, p.priorityOf("bluetooth-9"))
+        assertEquals(0, p.priorityOf("iPad cell"))
+        // with a main line there is no order
+        assertEquals(0, p.copy(main = LinkPicks.WIFI).priorityOf("cellular-456"))
+        assertEquals(0, p.copy(main = LinkPicks.WIFI).priority(phone))
+        assertEquals(LinkPicks(), p.withPriority(phone, 0).withPriority(LinkPicks.CELLULAR, 0))
+    }
+
+    @Test
+    fun namesAreCutLikeTheIPhones() {
+        assertEquals("S26", LinkPicks.wireName(" S26 "))
+        assertEquals("é".repeat(15), LinkPicks.wireName("é".repeat(20)))
     }
 
     @Test

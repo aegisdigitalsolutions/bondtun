@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // Lender shares this phone's lines (its cellular, its Wi-Fi uplink) with
@@ -21,12 +22,14 @@ import (
 //
 //	bonding device -> lender
 //	  data  : 0xB7 | engine datagram
-//	  hello : 0x00 'H' 1 | token[8] | uplink | fam | addr | port
-//	  probe : 0x00 'P' 1 | token[8]
+//	  hello : 0x00 'H' 1 | token[8] | uplink | fam | addr | port | who
+//	  probe : 0x00 'P' 1 | token[8] | who
 //	lender -> bonding device
 //	  data  : engine datagram unchanged
 //	  ack   : 0x00 'A' 1 | uplink | status
 //	  offer : 0x00 'O' 1 | uplink mask | name len | name
+//
+// who = name length | name of the bonding device; versions before it send none.
 //
 // The engine datagrams are QUIC packets, encrypted end to end between the
 // bonding device and its exit server; the lender only forwards them.
@@ -42,6 +45,9 @@ const (
 	ackBadToken  = 2
 	lendIdle     = 90 * time.Second
 	lendMaxPeers = 32
+	lendNow      = 10 * time.Second // a borrower says hello every 2 s
+	lendNameMax  = 31
+	offerNotYou  = 0x80 // in an offer's uplink mask: not lending to you
 )
 
 // LendToken is the first 8 bytes of SHA-256("bondtun-relay|" + teamKey).
@@ -64,8 +70,16 @@ type lendPeer struct {
 	target *net.UDPAddr
 	uplink int
 	up     *net.UDPConn // pinned to the uplink's network when it was opened
+	who    *borrower
 	last   time.Time
 	moved  time.Time // when up was last reopened (moveLine)
+}
+
+// borrower is a device using this phone's lines, by name ("": an older
+// version, which doesn't say).
+type borrower struct {
+	up, down uint64
+	last     time.Time // its last hello
 }
 
 type Lender struct {
@@ -77,6 +91,8 @@ type Lender struct {
 	mu       sync.Mutex
 	peers    map[string]*lendPeer
 	moveMu   sync.Mutex // one moveLine at a time
+	who      map[string]*borrower
+	blocked  map[string]bool // devices not to lend to, by name
 	upB      [2]uint64
 	downB    [2]uint64
 	badToken uint64
@@ -99,13 +115,65 @@ func StartLender(listen, teamKey, name string, host LenderHost) (*Lender, error)
 	}
 	_ = ln.SetReadBuffer(8 << 20)
 	_ = ln.SetWriteBuffer(8 << 20)
-	if len(name) > 32 {
-		name = name[:32]
-	}
-	l := &Lender{ln: ln, token: LendToken(teamKey), name: name, host: host, peers: map[string]*lendPeer{}}
+	name = CutName(name)
+	l := &Lender{ln: ln, token: LendToken(teamKey), name: name, host: host, peers: map[string]*lendPeer{}, who: map[string]*borrower{}}
 	l.spawn("read", l.readLoop)
 	l.spawn("janitor", l.janitor)
 	return l, nil
+}
+
+// CutName is a device name as it goes over the wire: at most 31 bytes, whole
+// characters. The iPhone cuts its own the same way (LinkPicks.wireName).
+func CutName(name string) string {
+	name = strings.TrimSpace(name)
+	if len(name) <= lendNameMax {
+		return name
+	}
+	n := lendNameMax
+	for n > 0 && !utf8.RuneStart(name[n]) {
+		n--
+	}
+	return name[:n]
+}
+
+// nameAt is the name in a probe or hello, from at on; "" when there is none.
+func nameAt(b []byte, at int) string {
+	if at >= len(b) || int(b[at]) > lendNameMax || at+1+int(b[at]) > len(b) {
+		return ""
+	}
+	return string(b[at+1 : at+1+int(b[at])])
+}
+
+// SetBlocked says which devices not to lend to, by name, one per line; the
+// rest may borrow. One that is borrowing is told its line is down with its
+// next hello.
+func (l *Lender) SetBlocked(names string) {
+	m := map[string]bool{}
+	for _, n := range strings.Split(names, "\n") {
+		if n != "" {
+			m[n] = true
+		}
+	}
+	l.mu.Lock()
+	l.blocked = m
+	l.mu.Unlock()
+}
+
+func (l *Lender) isBlocked(name string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.blocked[name]
+}
+
+// borrower finds name's row or makes one, and notes that it said hello. l.mu held.
+func (l *Lender) borrower(name string) *borrower {
+	b := l.who[name]
+	if b == nil {
+		b = &borrower{}
+		l.who[name] = b
+	}
+	b.last = time.Now()
+	return b
 }
 
 // spawn runs f on its own goroutine, and a panic in it stays there. The
@@ -162,7 +230,7 @@ func (l *Lender) readLoop() {
 			switch {
 			case n >= 11 && b[1] == 'P':
 				if bytes.Equal(b[3:11], l.token[:]) {
-					l.sendOffer(from)
+					l.sendOffer(from, l.isBlocked(nameAt(b, 11)))
 				}
 			case b[1] == 'H':
 				l.hello(b, from)
@@ -186,6 +254,7 @@ func (l *Lender) readLoop() {
 		if _, err := up.Write(b[1:]); err == nil {
 			l.mu.Lock()
 			l.upB[u] += uint64(n - 1)
+			p.who.up += uint64(n - 1)
 			l.mu.Unlock()
 		} else if !errors.Is(err, syscall.ECONNREFUSED) {
 			// Refused is the exit's answer to an earlier packet (see
@@ -199,8 +268,12 @@ func (l *Lender) sendAck(to *net.UDPAddr, uplink, status byte) {
 	_, _ = l.ln.WriteToUDP([]byte{0x00, 'A', lendVer, uplink, status}, to)
 }
 
-func (l *Lender) sendOffer(to *net.UDPAddr) {
-	m := []byte{0x00, 'O', lendVer, byte(l.uplinks() & 3), byte(len(l.name))}
+func (l *Lender) sendOffer(to *net.UDPAddr, blocked bool) {
+	mask := byte(l.uplinks() & 3)
+	if blocked {
+		mask = offerNotYou
+	}
+	m := []byte{0x00, 'O', lendVer, mask, byte(len(l.name))}
 	m = append(m, l.name...)
 	_, _ = l.ln.WriteToUDP(m, to)
 }
@@ -221,16 +294,19 @@ func (l *Lender) hello(b []byte, from *net.UDPAddr) {
 		return
 	}
 	var target *net.UDPAddr
+	name := ""
 	switch {
 	case b[12] == 4 && len(b) >= 19:
 		target = &net.UDPAddr{IP: net.IP(append([]byte{}, b[13:17]...)), Port: int(binary.BigEndian.Uint16(b[17:19]))}
+		name = nameAt(b, 19)
 	case b[12] == 6 && len(b) >= 31:
 		target = &net.UDPAddr{IP: net.IP(append([]byte{}, b[13:29]...)), Port: int(binary.BigEndian.Uint16(b[29:31]))}
+		name = nameAt(b, 31)
 	default:
 		return
 	}
 	key := from.String()
-	if l.uplinks()&(1<<uplink) == 0 {
+	if l.uplinks()&(1<<uplink) == 0 || l.isBlocked(name) {
 		l.drop(key)
 		l.sendAck(from, uplink, ackDown)
 		return
@@ -244,6 +320,7 @@ func (l *Lender) hello(b []byte, from *net.UDPAddr) {
 	}
 	if p != nil {
 		p.last = time.Now()
+		p.who = l.borrower(name)
 		l.mu.Unlock()
 		l.sendAck(from, uplink, ackUp)
 		return
@@ -271,6 +348,7 @@ func (l *Lender) hello(b []byte, from *net.UDPAddr) {
 	if old := l.peers[key]; old != nil {
 		old.up.Close()
 	}
+	p.who = l.borrower(name)
 	l.peers[key] = p
 	l.mu.Unlock()
 	l.spawn("down", func() { l.downLoop(p, up) })
@@ -328,6 +406,7 @@ func (l *Lender) downLoop(p *lendPeer, up *net.UDPConn) {
 		if _, err := l.ln.WriteToUDP(buf[:n], p.client); err == nil {
 			l.mu.Lock()
 			l.downB[p.uplink] += uint64(n)
+			p.who.down += uint64(n)
 			l.mu.Unlock()
 		}
 	}
@@ -428,6 +507,11 @@ func (l *Lender) janitor() {
 				delete(l.peers, k)
 			}
 		}
+		for n, b := range l.who {
+			if time.Since(b.last) > 10*lendIdle {
+				delete(l.who, n)
+			}
+		}
 		l.mu.Unlock()
 	}
 }
@@ -474,9 +558,19 @@ type LenderStats struct {
 	WifiUp   uint64   `json:"wifiUp"`
 	WifiDown uint64   `json:"wifiDown"`
 	Refused  uint64   `json:"refused"` // hellos with the wrong team key
+	// The devices using this phone's lines now, by name.
+	Borrowers []LenderBorrower `json:"borrowers"`
 	// Crashes inside the lender that were caught (spawn), and the last one.
 	Panics    uint64 `json:"panics,omitempty"`
 	LastPanic string `json:"lastPanic,omitempty"`
+}
+
+// LenderBorrower is one of them: what it sent and got, in bytes, since it was
+// first seen. Name "": a version that doesn't say.
+type LenderBorrower struct {
+	Name string `json:"name"`
+	Up   uint64 `json:"up"`
+	Down uint64 `json:"down"`
 }
 
 // StatsJson is Stats as JSON (LenderStats), for apps that draw their own screen.
@@ -496,6 +590,12 @@ func (l *Lender) StatsJson() string {
 		Refused:   l.badToken,
 		Panics:    l.panics,
 		LastPanic: l.lastPanic,
+		Borrowers: []LenderBorrower{},
+	}
+	for n, b := range l.who {
+		if time.Since(b.last) < lendNow {
+			s.Borrowers = append(s.Borrowers, LenderBorrower{Name: n, Up: b.up, Down: b.down})
+		}
 	}
 	seen := map[string]bool{}
 	for _, p := range l.peers {
@@ -507,6 +607,7 @@ func (l *Lender) StatsJson() string {
 	}
 	l.mu.Unlock()
 	sort.Strings(s.Devices)
+	sort.Slice(s.Borrowers, func(i, k int) bool { return s.Borrowers[i].Name < s.Borrowers[k].Name })
 	b, _ := json.Marshal(s)
 	return string(b)
 }

@@ -44,7 +44,12 @@ data class LenderStats(
     val wifiUp: Long = 0,
     val wifiDown: Long = 0,
     val refused: Long = 0,
+    val borrowers: List<Borrower> = emptyList(),
 )
+
+/** A device using this phone's lines now, and its bytes since it was first seen (Go: core.LenderBorrower). [name] "": a version that doesn't say. */
+@Serializable
+data class Borrower(val name: String = "", val up: Long = 0, val down: Long = 0)
 
 data class ShareStatus(
     val running: Boolean = false,
@@ -55,6 +60,8 @@ data class ShareStatus(
     /** What the devices using this phone's lines get and send now, bits per second. */
     val lentDownBps: Double = 0.0,
     val lentUpBps: Double = 0.0,
+    /** The same for each of them, by name: down, up. */
+    val borrowing: Map<String, Pair<Double, Double>> = emptyMap(),
     /** [Lines] pause-on-calls: this phone is on a call, so nothing is lent (CallPause.kt). */
     val pausedForCall: Boolean = false,
 )
@@ -97,6 +104,8 @@ class ShareService : Service() {
                 acquire()
             }
         audio = getSystemService(AudioManager::class.java)
+        // a direction set in the Links tab applies without restarting sharing
+        scope.launch { Links.picks.collect { lender?.setBlocked(it.notLentTo) } }
         scope.launch {
             while (isActive) {
                 publish()
@@ -133,6 +142,7 @@ class ShareService : Service() {
             lender = null
             try {
                 lender = Mobile.startLender("0.0.0.0:$PORT", team, name.ifEmpty { "Android" }, host)
+                lender?.setBlocked(Links.picks.value.notLentTo)
                 lenderKey = key
                 status.value = status.value.copy(running = true, error = null)
                 EventLog.add("Sharing: listening on UDP $PORT as $name")
@@ -286,6 +296,7 @@ class ShareService : Service() {
 
     /** When the lent bytes were last counted: time, down, up. */
     private var lentAt = Triple(0L, 0L, 0L)
+    private var borrowed = emptyMap<String, Borrower>()
 
     private fun publish() {
         val l = lender
@@ -300,7 +311,20 @@ class ShareService : Service() {
         if (now - since >= 900) {
             val counted = since > 0 && down >= oldDown && up >= oldUp
             fun rate(new: Long, old: Long) = if (counted) (new - old) * 8000.0 / (now - since) else 0.0
-            status.value = status.value.copy(lentDownBps = rate(down, oldDown), lentUpBps = rate(up, oldUp))
+            status.value = status.value.copy(
+                lentDownBps = rate(down, oldDown),
+                lentUpBps = rate(up, oldUp),
+                borrowing = stats?.borrowers.orEmpty().associate { b ->
+                    val had = borrowed[b.name]
+                    val known = since > 0 && had != null && b.down >= had.down && b.up >= had.up
+                    b.name to if (known && had != null) {
+                        Pair((b.down - had.down) * 8000.0 / (now - since), (b.up - had.up) * 8000.0 / (now - since))
+                    } else {
+                        Pair(0.0, 0.0)
+                    }
+                },
+            )
+            borrowed = stats?.borrowers.orEmpty().associateBy { it.name }
             lentAt = Triple(now, down, up)
         }
         status.value = status.value.copy(

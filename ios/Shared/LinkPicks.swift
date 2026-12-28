@@ -14,15 +14,26 @@ struct LinkPicks: Codable, Equatable {
     var main: String?
     /// The line that waits for it to fail; nil: every other line does.
     var backup: String?
+    /// Who pulls from whom, by device name; one that isn't here: both.
+    var directions: [String: Direction] = [:]
+    /// Lines to fill first (1) or last (-1) while all work together (a line
+    /// name, as in `main`); one that isn't here: normal.
+    var priorities: [String: Int] = [:]
     /// When they last changed (seconds since 1970): the newer set wins.
     var changed: Double = 0
 
     static func key(_ device: String, _ kind: LinkKind) -> String { "\(kind.rawValue)|\(device)" }
 
-    /// Bluetooth is not borrowed over by itself: its internet joins as a line
-    /// of its own already ([Lines] bluetooth), without the other phone's app.
-    func uses(_ device: String, _ kind: LinkKind) -> Bool {
+    /// The switch on one link. Bluetooth is not borrowed over by itself: its
+    /// internet joins as a line of its own already ([Lines] bluetooth), without
+    /// the other phone's app.
+    func isOn(_ device: String, _ kind: LinkKind) -> Bool {
         choices[Self.key(device, kind)] ?? (auto && kind != .other)
+    }
+
+    /// Whether this device may pull from `device` over this link.
+    func uses(_ device: String, _ kind: LinkKind) -> Bool {
+        direction(device).pulls && isOn(device, kind)
     }
 
     mutating func set(_ device: String, _ kind: LinkKind, _ on: Bool, now: Double) {
@@ -37,6 +48,61 @@ struct LinkPicks: Codable, Equatable {
             guard p.count == 2, let kind = LinkKind(rawValue: String(p[0])) else { return nil }
             return (String(p[1]), kind)
         }
+    }
+
+    // MARK: direction
+
+    /// Between this device and another one. Each device keeps its own: a line is
+    /// lent only while the other one wants it too.
+    enum Direction: String, Codable, CaseIterable {
+        case both       // each may use the other's lines
+        case pull       // only this device uses the other's
+        case lend       // only the other one uses this device's
+        case off        // neither
+
+        var pulls: Bool { self == .both || self == .pull }
+        var lends: Bool { self == .both || self == .lend }
+    }
+
+    func direction(_ device: String) -> Direction { directions[device] ?? .both }
+
+    mutating func set(_ device: String, _ way: Direction) {
+        directions[device] = way == .both ? nil : way
+    }
+
+    /// The devices this one's lines are not lent to, as the lender takes them
+    /// (bt_lender_set_blocked).
+    var notLentTo: String {
+        directions.filter { !$0.value.lends }.keys.map(Self.wireName).sorted().joined(separator: "\n")
+    }
+
+    /// A device name as it goes over the wire: at most 31 bytes (BT_NAME_MAX),
+    /// whole characters. The S26 cuts its own the same way (core.CutName).
+    static func wireName(_ name: String) -> String {
+        var out = ""
+        for c in name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars {
+            guard out.utf8.count + String(c).utf8.count <= 31 else { break }
+            out.unicodeScalars.append(c)
+        }
+        return out
+    }
+
+    // MARK: which line is filled first
+
+    /// 1 first, 0 normal, -1 last. Only while all lines work together: with a
+    /// main line that one carries everything.
+    func priority(_ line: String) -> Int { main == nil ? priorities[line] ?? 0 : 0 }
+
+    mutating func set(_ line: String, priority: Int) {
+        priorities[line] = priority == 0 ? nil : priority
+    }
+
+    /// The engine's name for the line borrowed from `device`: it holds 15 bytes.
+    static func pathLabel(_ device: String, cellular: Bool = true) -> String {
+        let suffix = cellular ? " cell" : " wifi"
+        var base = device
+        while (base + suffix).utf8.count > 15 && !base.isEmpty { base.removeLast() }
+        return base + suffix
     }
 
     // MARK: main and backup line
@@ -117,5 +183,19 @@ struct LinkPicks: Codable, Equatable {
     static func decodeMessage(_ data: Data) -> LinkPicks? {
         guard !data.isEmpty else { return nil }
         return (try? JSONDecoder().decode(Wire.self, from: data))?.bondtunLinkPicks
+    }
+}
+
+/// Settings kept by an earlier version lack what came later: that is then as it was.
+extension LinkPicks {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        auto = try c.decode(Bool.self, forKey: .auto)
+        choices = try c.decode([String: Bool].self, forKey: .choices)
+        main = try c.decodeIfPresent(String.self, forKey: .main)
+        backup = try c.decodeIfPresent(String.self, forKey: .backup)
+        changed = try c.decode(Double.self, forKey: .changed)
+        directions = try c.decodeIfPresent([String: Direction].self, forKey: .directions) ?? [:]
+        priorities = try c.decodeIfPresent([String: Int].self, forKey: .priorities) ?? [:]
     }
 }
