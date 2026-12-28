@@ -48,6 +48,9 @@ void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 void mqvpn_bondtun_set_dead_after(uint32_t ms);
 /* Added to the engine by tools/engine-patches.sh section 17: a call's home line. */
 void mqvpn_bondtun_set_call_line(int line);
+/* Sections 16 and 19: rescue-uploads and thin-confirmations. */
+void xqc_bondtun_set_rescue_uploads(int on);
+void xqc_bondtun_set_thin_acks(int on);
 /* Added to the engine by tools/engine-patches.sh: BBR2 / BBR numbers (tools/engine/cc_knobs.tsv). */
 int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
 void mqvpn_bondtun_reset_cc_values(void);
@@ -158,6 +161,15 @@ JNI_FN(bondtunSetCallLine)(JNIEnv *env, jobject thiz, jint line)
     mqvpn_bondtun_set_call_line(line);
 }
 
+JNIEXPORT void JNICALL
+JNI_FN(bondtunSetUplinkHelp)(JNIEnv *env, jobject thiz, jboolean rescue_uploads, jboolean thin_acks)
+{
+    (void)env;
+    (void)thiz;
+    xqc_bondtun_set_rescue_uploads(rescue_uploads);
+    xqc_bondtun_set_thin_acks(thin_acks);
+}
+
 JNIEXPORT jint JNICALL
 JNI_FN(bondtunSetCcValue)(JNIEnv *env, jobject thiz, jstring algo, jstring name, jdouble value)
 {
@@ -244,8 +256,11 @@ patch(BRIDGE, anchor, anchor + """
     /** Silence before the connection counts as dead, ms (engine-patches.sh section 11), process-wide; 0 keeps stock (120 s). */
     external fun bondtunSetDeadAfter(ms: Int)
 
-    /** The line calls run on (engine-patches.sh section 17), process-wide: 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed. */
+    /** The line calls run on (engine-patches.sh section 17), process-wide: 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed, 4 off. */
     external fun bondtunSetCallLine(line: Int)
+
+    /** rescue-uploads and thin-confirmations (engine-patches.sh sections 16 and 19), process-wide. */
+    external fun bondtunSetUplinkHelp(rescueUploads: Boolean, thinAcks: Boolean)
 
     /** One BBR2 / BBR number (engine-patches.sh, tools/engine/cc_knobs.tsv): 0 set, -1 unknown, -2 out of range. */
     external fun bondtunSetCcValue(algo: String, name: String, value: Double): Int
@@ -290,8 +305,11 @@ patch(CONFIG, "    val serverPin: String? = null,\n) : Parcelable {\n",
     val holdPackets: Int = 0,
     /** Dead-after (engine-patches.sh section 11): ms of silence before the connection counts as dead; 0 keeps stock. */
     val deadAfterMs: Int = 0,
-    /** The line calls run on (engine-patches.sh section 17): 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed. */
+    /** The line calls run on (engine-patches.sh section 17): 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed, 4 off. */
     val callLine: Int = 1,
+    /** rescue-uploads and thin-confirmations (engine-patches.sh sections 16 and 19). */
+    val rescueUploads: Boolean = true,
+    val thinConfirmations: Boolean = true,
     /** BBR2 / BBR numbers ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double> = emptyMap(),
     /** Upload limit and follow-% (engine-patches.sh section 6); 0 turns each off. */
@@ -351,6 +369,7 @@ patch(TUNNEL,
             NativeBridge.bondtunSetHoldLimit(config.holdPackets)
             NativeBridge.bondtunSetDeadAfter(config.deadAfterMs)
             NativeBridge.bondtunSetCallLine(config.callLine)
+            NativeBridge.bondtunSetUplinkHelp(config.rescueUploads, config.thinConfirmations)
             // BBR2 / BBR numbers: the protocol's first, then the profile's
             NativeBridge.bondtunResetCcValues()
             for ((k, v) in config.ccValues.toSortedMap()) {
@@ -880,7 +899,7 @@ patch(CONFIG,
 import os
 BORROW = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/borrow"
 os.makedirs(BORROW, exist_ok=True)
-for f in ("BorrowPolicy.kt", "BorrowedLines.kt"):
+for f in ("BorrowPolicy.kt", "BorrowedLines.kt", "LinkPicks.kt"):
     shutil.copy(f"{TOOLS}/android/{f}", f"{BORROW}/{f}")
 patch(SESSION,
       "    private var bridge: TunnelBridge? = null\n",
@@ -936,7 +955,11 @@ patch(SESSION,
       "            m.start { event -> scope.launch(Dispatchers.IO) { pm.handleEvent(event) } }\n"
       "            // Bondtun: lines given up on while Bluetooth keeps the tunnel up\n"
       "            if (config.bluetoothPathEnabled) {\n"
-      "                com.mqvpn.sdk.core.bluetooth.BluetoothCompanion(executor, t, m, pm, log = service::onLog).start(scope)\n"
+      "                com.mqvpn.sdk.core.bluetooth.BluetoothCompanion(\n"
+      "                    executor, t, m, pm,\n"
+      "                    covered = { network -> borrowed?.covers(network) == true },\n"
+      "                    log = service::onLog,\n"
+      "                ).start(scope)\n"
       "            }\n",
       "Session: opens given-up lines again next to Bluetooth")
 PY

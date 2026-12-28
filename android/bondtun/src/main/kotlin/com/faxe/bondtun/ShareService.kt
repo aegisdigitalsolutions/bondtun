@@ -52,6 +52,9 @@ data class ShareStatus(
     val haveCell: Boolean = false,
     val haveWifi: Boolean = false,
     val stats: LenderStats = LenderStats(),
+    /** What the devices using this phone's lines get and send now, bits per second. */
+    val lentDownBps: Double = 0.0,
+    val lentUpBps: Double = 0.0,
     /** [Lines] pause-on-calls: this phone is on a call, so nothing is lent (CallPause.kt). */
     val pausedForCall: Boolean = false,
 )
@@ -281,10 +284,24 @@ class ShareService : Service() {
         }
     }
 
+    /** When the lent bytes were last counted: time, down, up. */
+    private var lentAt = Triple(0L, 0L, 0L)
+
     private fun publish() {
         val l = lender
         val stats = l?.let {
             runCatching { ConfigStore.json.decodeFromString(LenderStats.serializer(), it.statsJson()) }.getOrNull()
+        }
+        val now = SystemClock.elapsedRealtime()
+        val down = stats?.let { it.cellDown + it.wifiDown } ?: 0
+        val up = stats?.let { it.cellUp + it.wifiUp } ?: 0
+        val (since, oldDown, oldUp) = lentAt
+        // also called between the regular updates: too short to measure
+        if (now - since >= 900) {
+            val counted = since > 0 && down >= oldDown && up >= oldUp
+            fun rate(new: Long, old: Long) = if (counted) (new - old) * 8000.0 / (now - since) else 0.0
+            status.value = status.value.copy(lentDownBps = rate(down, oldDown), lentUpBps = rate(up, oldUp))
+            lentAt = Triple(now, down, up)
         }
         status.value = status.value.copy(
             running = l != null,

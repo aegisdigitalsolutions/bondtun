@@ -48,6 +48,10 @@ final class PathBinder {
     /// own, so nothing goes out as carrier-counted hotspot data. Tick thread.
     var holdsWifi: ((UInt32) -> Bool)?
     private var wifiHeld = false
+    /// Set by the provider: true while the Bluetooth internet on this interface
+    /// comes from a device whose cellular is already borrowed. Tick thread.
+    var holdsBluetooth: ((String) -> Bool)?
+    private var bluetoothHeld = false
     /// What iOS calls Wi-Fi but isn't the phone's own (en0). Tick thread.
     private var wifiOther: [NWInterface] = []
 
@@ -148,7 +152,7 @@ final class PathBinder {
         guard !isStopped, bluetooth != nil else { return }
         // A removed line stays listed as closed for a while: only one that
         // still has its socket here was given up on.
-        let closed = slots[Self.bluetoothType] == nil ? [] : engine.paths().filter { p in
+        let closed = slots[Self.bluetoothType] == nil && !bluetoothHeld ? [] : engine.paths().filter { p in
             p.status == MQVPN_PATH_CLOSED && slots.values.contains { $0.handle == p.handle }
         }.map { Int64($0.handle) }
         for id in bluetooth?.renew(now: Self.nowMs(), closed: closed) ?? [] {
@@ -185,7 +189,13 @@ final class PathBinder {
     private func applyBluetooth(_ seen: [NWInterface]) {
         guard !isStopped else { return }
         let type = Self.bluetoothType
-        let up = seen.filter { BluetoothLine.usable($0.name) }
+        let there = seen.filter { BluetoothLine.usable($0.name) }
+        let up = there.filter { !(holdsBluetooth?($0.name) ?? false) }
+        let held = up.count < there.count
+        if held != bluetoothHeld {
+            bluetoothHeld = held
+            log.notice("bluetooth: \(held ? "that device's cellular is already borrowed: no second line on it" : "its line allowed", privacy: .public)")
+        }
         switch LineBinding.step(bound: slots[type]?.ifname, available: up.map(\.name)) {
         case .keep:
             break

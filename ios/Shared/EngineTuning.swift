@@ -44,8 +44,12 @@ struct EngineTuning: Equatable, ProviderConfigSection {
     /// 20 to 120; nil = the engine's own 120.
     var deadAfterSec: Int?
     /// The line calls run on (engine-patches.sh 17): 0 the least delay, 1 the
-    /// phone's own cellular, 2 its own Wi-Fi, 3 a borrowed one.
+    /// phone's own cellular, 2 its own Wi-Fi, 3 a borrowed one, 4 off.
     var callLine = 1
+    /// Uploads stuck on a line that can barely send go again on a better one (engine-patches.sh 16).
+    var rescueUploads = true
+    /// Fewer download confirmations on the uplink (engine-patches.sh 19).
+    var thinConfirmations = true
     /// iOS ends a packet tunnel past 50 MB; the engine's own hold is about 35.
     static let iPhoneHoldLimitMB = 16
     static let iPhoneMemoryGuardMB = 44
@@ -96,6 +100,7 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         static let faxeMTU = "tune.faxeMTU"
         static let holdLimit = "tune.holdLimitMB", memoryGuard = "tune.memoryGuardMB"
         static let deadAfter = "tune.deadAfterSec", callLine = "tune.callLine"
+        static let rescueUploads = "tune.rescueUploads", thinConfirmations = "tune.thinConfirmations"
         static let uploadLimit = "tune.uploadLimitBps", followPercent = "tune.followPercent"
         static let followWindow = "tune.followWindowMs", followStart = "tune.followStartBps"
         static let uploadBurst = "tune.uploadBurstBytes"
@@ -139,6 +144,8 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         holdLimitMB = int(Key.holdLimit)
         deadAfterSec = int(Key.deadAfter)
         callLine = int(Key.callLine) ?? 1
+        rescueUploads = bool(Key.rescueUploads) ?? true
+        thinConfirmations = bool(Key.thinConfirmations) ?? true
         memoryGuardMB = int(Key.memoryGuard)
         if let n = d?[Key.uploadLimit] as? NSNumber, !ReorderSettings.isBool(n), n.int64Value > 0 {
             uploadLimitBps = n.uint64Value
@@ -177,6 +184,8 @@ struct EngineTuning: Equatable, ProviderConfigSection {
         if let faxeMTU { d[Key.faxeMTU] = NSNumber(value: faxeMTU) }
         if let holdLimitMB { d[Key.holdLimit] = NSNumber(value: holdLimitMB) }
         d[Key.callLine] = NSNumber(value: callLine)
+        d[Key.rescueUploads] = NSNumber(value: rescueUploads)
+        d[Key.thinConfirmations] = NSNumber(value: thinConfirmations)
         if let deadAfterSec { d[Key.deadAfter] = NSNumber(value: deadAfterSec) }
         if let memoryGuardMB { d[Key.memoryGuard] = NSNumber(value: memoryGuardMB) }
         if let uploadLimitBps { d[Key.uploadLimit] = NSNumber(value: uploadLimitBps) }

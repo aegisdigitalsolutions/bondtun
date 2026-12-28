@@ -110,13 +110,18 @@ struct LineSnapshot: Codable, Equatable {
     var handle: Int64? = nil
 }
 
-/// A device on the local network that offers its lines.
-struct LenderSnapshot: Codable, Equatable {
+/// A device that offers its lines, on one of the links to it. A device on two
+/// links is listed twice.
+struct LenderSnapshot: Codable, Hashable {
     let name: String
     let address: String
     let lines: [String]       // "cellular", "wi-fi"
     let linesInUse: Int
     let refusedKey: Bool      // it answered, but with a different team key
+    /// LinkKind; nil from a tunnel built before it was sent.
+    var link: String? = nil
+    /// Its lines are in use over another link; this one takes over if that stops.
+    var backup: Bool? = nil
 }
 
 /// This device lending its own cellular line.

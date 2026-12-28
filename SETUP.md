@@ -100,10 +100,25 @@ S26 (Samsung settings):
 - Data saver off (or Bondtun allowed with it on).
 - The CA: Settings → Security and privacy → More security settings → Install
   from device storage → CA certificate → `bondtun-ca.crt`.
+- Several links between your devices at once: every device looks for the others
+  on its Wi-Fi, its own hotspot, Bluetooth and cables, and lends on all of
+  them. Links (its own tab on the S26, the first half of Lines on iPhone and
+  iPad) lists every device and every link to it, each with its own switch. New
+  Wi-Fi and hotspot links are used by themselves unless you turn that off;
+  Bluetooth and cables wait for their switch, because Bluetooth internet (below)
+  already joins by itself. Links also has a main line and a backup line for each
+  device: the main line carries everything, and the backup takes over when it
+  fails. All together (the default) bonds every line instead. A device reached
+  over two switched-on links is one line: it uses Wi-Fi or a hotspot first, and
+  Bluetooth or a cable when that stops. For several devices on Bluetooth, let
+  the S26 share: turn its Bluetooth tethering on first, then connect each
+  device. Give every device its own name (Lines → This device's name), or two
+  count as one.
 - An iPhone's cellular as one more line for the S26: Profile → Lines →
-  borrow-cellular on. On the iPhone: join the S26's Wi-Fi hotspot, connect
-  Bondtun, Lines → Share this device's cellular (same team key). It uses the
-  iPhone's data. Home shows the line by the iPhone's name; when the iPhone
+  borrow-cellular on (or the first switch in Links). On the iPhone: join the
+  S26's Wi-Fi hotspot (or share its own hotspot or Bluetooth with the S26),
+  connect Bondtun, Lines → Share this device's cellular (same team key). It uses
+  the iPhone's data. Home shows the line by the iPhone's name; when the iPhone
   leaves, the S26 drops it within about 10 seconds and carries on. Two iPhones
   need two different names (Lines → This device's name) to count as two lines.
 - Internet over Bluetooth (S26, iPhone and iPad): an extra line whenever it is
@@ -111,7 +126,17 @@ S26 (Samsung settings):
   faster lines, unless none of them works. Home shows it as Bluetooth, Extra.
   Uploads use it only in the TCP lane (`[Engine] tcp-lane = true`). Being
   paired is not enough: the other phone has to share its internet over
-  Bluetooth. `[Lines] bluetooth = off` never uses it.
+  Bluetooth. While that phone's cellular is already borrowed in Links, over any
+  link, its Bluetooth internet waits: both are the same SIM. With a main and a
+  backup line picked in Links, only those two are used.
+  `[Lines] bluetooth = off` never uses it.
+- If something got worse after an update, switch one piece off at a time
+  (Profile; it reconnects by itself, and stays off when the profile updates):
+  `[Lines] call-line = off` (calls on their own line), `[Lines] bluetooth = off`,
+  `[Engine] rescue-uploads = false` (uploads kept off a dying line),
+  `[Engine] thin-confirmations = false` (fewer download confirmations), and on
+  the iPhone `[General] on-demand = false` (stay connected). Links has a switch
+  for each link to another device.
 - Two SIMs (experimental): profile `[Lines] both-sims = true`, plus the
   "Both SIMs" paste below once. If the S26's modem can't run both SIMs' data
   at once, it won't work; a hotspot for the second SIM always does.

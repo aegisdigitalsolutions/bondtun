@@ -346,6 +346,15 @@ class ProfileTest {
         assertEquals(1, engine("[Lines]\ncall-line = cellular").callLine)
         assertEquals(2, engine("[Lines]\ncall-line = wifi").callLine)
         assertEquals(3, engine("[Lines]\ncall-line = borrowed").callLine)
+        assertEquals(4, engine("[Lines]\ncall-line = off").callLine)
+    }
+
+    @Test
+    fun uplinkHelpIsOnUnlessSwitchedOff() {
+        assertTrue(engine("").rescueUploads)
+        assertTrue(engine("").thinConfirmations)
+        assertFalse(engine("rescue-uploads = false").rescueUploads)
+        assertFalse(engine("thin-confirmations = false").thinConfirmations)
     }
 
     @Test
@@ -555,7 +564,7 @@ class ProfileTest {
             "engine.reorder-profile", "engine.reorder-max-wait-ms", "engine.tcp-lane", "engine.tcp-lane-mode",
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
             "engine.download-limit-mbps", "engine.multipath", "engine.path-mtu", "engine.pmtud", "engine.tun-mtu",
-            "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
+            "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.rescue-uploads", "engine.thin-confirmations", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
             "lines.wifi", "lines.cellular", "lines.bluetooth", "lines.call-line", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",

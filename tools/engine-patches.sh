@@ -1076,6 +1076,7 @@ patch("src/mqvpn_server.c",
 # how fast it passes on what it has. The TCP lane's uploads only: calls and
 # other packets are placed as before, and a server's sending is unchanged.
 # With reinjection set in the profile, that does the sending again instead.
+# Profile: rescue-uploads.
 # tools/engine/stuck_upload.c, stuck_upload_test.c.
 append("third_party/xquic/src/transport/xqc_reinjection.c",
        open(f"{TOOLS}/engine/stuck_upload.c").read(),
@@ -1150,6 +1151,12 @@ patch("third_party/xquic/src/transport/scheduler/xqc_scheduler_wlb.c",
       "    }\n"
       "    return best_path;\n",
       "stuck uploads: new data keeps off a slow line")
+
+patch("third_party/xquic/scripts/xquic.lds",
+      "        xqc_bondtun_bbr2_set;\n",
+      "        xqc_bondtun_bbr2_set;\n"
+      "        xqc_bondtun_set_rescue_uploads;\n",
+      "stuck uploads: the switch")
 
 # 14. A line that comes back. Stock, once any line has been lost, a line that
 # returns (or a new one) wipes every flow's place, and for a second each
@@ -1510,7 +1517,8 @@ patch(f"{XQ}/transport/xqc_conn.h",
       "    /* Bondtun 17: the line the datagram being delivered came on, and set\n"
       "     * while a call's datagram is being sent */\n"
       "    uint64_t                        bt_dgram_rx_path;\n"
-      "    xqc_bool_t                      bt_call_send;\n",
+      "    xqc_bool_t                      bt_call_send;\n"
+      "    xqc_bool_t                      bt_call_off; /* the phone's call-line is off */\n",
       "a call's line: on the connection")
 patch(f"{XQ}/transport/xqc_frame.c",
       "        conn->app_proto_cbs.dgram_cbs.datagram_read_notify(\n",
@@ -1564,11 +1572,14 @@ patch("third_party/xquic/scripts/xquic.lds",
       "        xqc_bondtun_bbr2_set;\n"
       "        xqc_bondtun_call_path;\n"
       "        xqc_bondtun_call_heard;\n"
+      "        xqc_bondtun_call_off;\n"
       "        xqc_bondtun_call_sending;\n",
       "a call's line: exported")
 
 # The setting: 0 the line with the least delay, 1 the phone's own cellular,
-# 2 its own Wi-Fi, 3 a borrowed one. Falls back to the least delay.
+# 2 its own Wi-Fi, 3 a borrowed one. Falls back to the least delay. 4: off, the
+# phone's calls go like any other packet, and a bondtun-call header asks the
+# server for the same. A backup path (Bluetooth, section 15) is never picked.
 patch("src/mqvpn_conn_settings.c",
       "uint32_t mqvpn_bondtun_dead_after_ms = 0;\n",
       "uint32_t mqvpn_bondtun_dead_after_ms = 0;\n"
@@ -1578,7 +1589,7 @@ patch("src/mqvpn_conn_settings.c",
       "void\n"
       "mqvpn_bondtun_set_call_line(int line)\n"
       "{\n"
-      "    mqvpn_bondtun_call_line = line >= 0 && line <= 3 ? line : 1;\n"
+      "    mqvpn_bondtun_call_line = line >= 0 && line <= 4 ? line : 1;\n"
       "}\n",
       "a call's line: setting")
 CALL_API = (
@@ -1624,11 +1635,12 @@ patch(CLI,
       "bt_call_line_for(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_t len)\n"
       "{\n"
       "    int kind = conn->test_send ? BT_CALL_NONE : bt_call_kind(pkt, len);\n"
-      "    if (kind == BT_CALL_NONE) return UINT64_MAX;\n"
+      "    if (kind == BT_CALL_NONE || mqvpn_bondtun_call_line == 4) return UINT64_MAX;\n"
       "    uint64_t prefer = UINT64_MAX;\n"
       "    for (int i = 0; mqvpn_bondtun_call_line && i < c->n_paths; i++) {\n"
       "        const path_entry_t *p = &c->paths[i];\n"
       "        if (p->xquic_path_live && p->state == PATH_LC_ACTIVE &&\n"
+      "            !(p->flags & MQVPN_PATH_FLAG_BACKUP) &&\n"
       "            bt_call_line_kind(p->name) == mqvpn_bondtun_call_line) {\n"
       "            prefer = p->xqc_path_id;\n"
       "            break;\n"
@@ -1656,7 +1668,47 @@ patch(CLI,
       "        xret = -XQC_EAGAIN; /* wait behind the packets already queued */\n",
       "a call's line: the phone sends on it")
 
+patch(CLI,
+      "    xqc_http_header_t hdrs[10] = {\n",
+      "    extern int mqvpn_bondtun_call_line; /* mqvpn_conn_settings.c */\n"
+      "    xqc_http_header_t hdrs[11] = {\n",
+      "a call's line: room for the header")
+patch(CLI,
+      "    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 10};\n",
+      "    if (mqvpn_bondtun_call_line == 4) { /* Bondtun 17: off, on the server too */\n"
+      "        hdrs[hdr_count].name = (struct iovec){.iov_base = \"bondtun-call\", .iov_len = 12};\n"
+      "        hdrs[hdr_count].value = (struct iovec){.iov_base = \"off\", .iov_len = 3};\n"
+      "        hdrs[hdr_count].flags = 0;\n"
+      "        hdr_count++;\n"
+      "    }\n"
+      "    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 11};\n",
+      "a call's line: off, told to the server")
+
 SRV = "src/mqvpn_server.c"
+patch(SVRI,
+      "    size_t bt_cc_len;\n",
+      "    size_t bt_cc_len;\n"
+      "    int bt_call_off; /* Bondtun 17: the phone's call-line is off */\n",
+      "a call's line: the request's header")
+patch(SRV,
+      "        if (h->name.iov_len == 10 && memcmp(h->name.iov_base, \"bondtun-cc\", 10) == 0) {\n",
+      "        if (h->name.iov_len == 12 && memcmp(h->name.iov_base, \"bondtun-call\", 12) == 0)\n"
+      "            out->bt_call_off = h->value.iov_len == 3 && memcmp(h->value.iov_base, \"off\", 3) == 0;\n"
+      "        if (h->name.iov_len == 10 && memcmp(h->name.iov_base, \"bondtun-cc\", 10) == 0) {\n",
+      "a call's line: the server reads the header")
+patch(SRV,
+      "    /* Bondtun 13: the phone's own BBR numbers, for its connection only */\n",
+      "    if (req_hdrs->bt_call_off) { /* Bondtun 17 */\n"
+      "        xqc_bondtun_call_off(xqc_h3_conn_get_xqc_conn(conn->h3_conn));\n"
+      "        LOG_I(s, \"calls go like any other packet (user=%s)\", conn->username);\n"
+      "    }\n"
+      "    /* Bondtun 13: the phone's own BBR numbers, for its connection only */\n",
+      "a call's line: the server leaves it alone")
+patch(SRV,
+      "/* Bondtun 13 (xquic, tools/engine/cc_conn.c). */\n",
+      "void xqc_bondtun_call_off(xqc_connection_t *conn); /* Bondtun 17 (call_line.c) */\n"
+      "/* Bondtun 13 (xquic, tools/engine/cc_conn.c). */\n",
+      "a call's line: the server's declaration")
 patch(SRV,
       "/*\n * forward_inner_ip — post-process one de-stamped inner IP packet received from a\n",
       CALL_API +
@@ -1699,7 +1751,7 @@ patch(SRV,
 # sooner (it promises the server 25), an app's (tools/engine/ack_thin.c) every
 # 50 ms or sooner. Ones that report a loss or carry data are not held, and
 # the TCP lane's (QUIC streams) stay as they were: thinned, simulated lane
-# downloads lost 15 to 35%.
+# downloads lost 15 to 35%. Profile: thin-confirmations.
 patch("third_party/xquic/src/transport/xqc_send_ctl.h",
       "    uint64_t                    ctl_ack_sent_cnt;\n",
       "    uint64_t                    ctl_ack_sent_cnt;\n"
@@ -1721,6 +1773,24 @@ if s.count(sent) != 3:
 open(ACKS, "w").write(s.replace(sent, sent +
       "    path->path_send_ctl->ctl_bt_ack_at = xqc_monotonic_timestamp();\n"))
 print("engine-patches: fewer confirmations: each one is timed")
+append("third_party/xquic/src/transport/xqc_recv_record.c",
+       "\n/* Bondtun 19: the profile's thin-confirmations. */\n"
+       "static int xqc_bt_thin_acks = 1;\n\n"
+       "void\nxqc_bondtun_set_thin_acks(int on)\n{\n    xqc_bt_thin_acks = on != 0;\n}\n\n"
+       "int\nxqc_bondtun_thin_acks(void)\n{\n    return xqc_bt_thin_acks;\n}\n",
+       "fewer confirmations: the switch")
+patch("third_party/xquic/src/transport/xqc_recv_record.h",
+      "void xqc_maybe_should_ack(",
+      "void xqc_bondtun_set_thin_acks(int on);\n"
+      "int xqc_bondtun_thin_acks(void);\n\n"
+      "void xqc_maybe_should_ack(",
+      "fewer confirmations: where it is asked")
+patch("third_party/xquic/scripts/xquic.lds",
+      "        xqc_bondtun_bbr2_set;\n",
+      "        xqc_bondtun_bbr2_set;\n"
+      "        xqc_bondtun_set_thin_acks;\n"
+      "        xqc_bondtun_thin_acks;\n",
+      "fewer confirmations: exported")
 patch("third_party/xquic/src/transport/xqc_recv_record.c",
       "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n",
       "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n"
@@ -1728,6 +1798,7 @@ patch("third_party/xquic/src/transport/xqc_recv_record.c",
       "    /* Bondtun (tools/engine-patches.sh 19): a phone confirms DATAGRAMs about four\n"
       "     * times a round trip, not every second one; the ACK timer sends the rest. */\n"
       "    if (pns == XQC_PNS_APP_DATA && conn->conn_type == XQC_CONN_TYPE_CLIENT && !out_of_order\n"
+      "        && xqc_bondtun_thin_acks()\n"
       "        && !send_ctl->ctl_bt_got_stream\n"
       "        && send_ctl->ctl_ack_eliciting_pkt[pns] >= ack_frequency)\n"
       "    {\n"
@@ -1752,6 +1823,7 @@ patch("third_party/xquic/src/transport/xqc_conn.c",
 patch("src/mqvpn_client.c",
       "static int\ncli_on_tun_packet_one(mqvpn_client_t *c,",
       open(f"{TOOLS}/engine/ack_thin.c").read() +
+      "\nint xqc_bondtun_thin_acks(void);\n"
       "\n/* One tunnel per app, so one table. */\n"
       "static bt_ack_thin_t bt_acks;\n"
       "\n"
@@ -1787,7 +1859,7 @@ patch("src/mqvpn_client.c",
       "fewer confirmations: the apps' TCP ones")
 patch("src/mqvpn_client.c",
       "    return tun_send_datagram(c, conn, pkt, len, do_stamp, &peek, redundant);\n}\n\ntypedef",
-      "    if (!do_stamp && !redundant && c->engine) { /* Bondtun 19 */\n"
+      "    if (!do_stamp && !redundant && c->engine && xqc_bondtun_thin_acks()) { /* Bondtun 19 */\n"
       "        uint64_t now = client_now_us(c);\n"
       "        if (bt_ack_offer(&bt_acks, pkt, len, now, bt_acks_gap(c, now), bt_acks_send, c))\n"
       "            return MQVPN_OK;\n"

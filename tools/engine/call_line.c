@@ -174,6 +174,21 @@ bt_call_sched(xqc_connection_t *conn)
            ? conn->scheduler : NULL;
 }
 
+/* The same for the other parts of the engine (section 16). */
+uint64_t
+xqc_bt_call_line_kept(xqc_connection_t *conn)
+{
+    xqc_wlb_scheduler_t *s = bt_call_sched(conn);
+    return s != NULL ? bt_call_reserved(s, conn, xqc_monotonic_timestamp()) : WLB_NO_PATH_ID;
+}
+
+/* The phone's call-line is off: its calls go like any other packet. */
+void
+xqc_bondtun_call_off(xqc_connection_t *conn)
+{
+    conn->bt_call_off = XQC_TRUE;
+}
+
 /* The line for a call's packet about to be sent (audio: 1, signalling: 0).
  * prefer is the line the phone's setting asks for, UINT64_MAX for none. Between
  * calls the home line goes back to it; during one it doesn't. UINT64_MAX: no
@@ -182,7 +197,7 @@ uint64_t
 xqc_bondtun_call_path(xqc_connection_t *conn, int audio, uint64_t prefer)
 {
     xqc_wlb_scheduler_t *s = bt_call_sched(conn);
-    if (s == NULL) {
+    if (s == NULL || conn->bt_call_off) {
         return UINT64_MAX;
     }
     wlb_bt_call_t *c = &s->bt_call;
@@ -231,7 +246,7 @@ void
 xqc_bondtun_call_heard(xqc_connection_t *conn, int audio)
 {
     xqc_wlb_scheduler_t *s = bt_call_sched(conn);
-    if (s == NULL) {
+    if (s == NULL || conn->bt_call_off) {
         return;
     }
     wlb_bt_call_t *c = &s->bt_call;

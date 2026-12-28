@@ -27,6 +27,15 @@ enum LenderHotspot {
         }
     }
 
+    /// The same for Bluetooth internet (PathBinder's Bluetooth line): it ends at
+    /// the cellular of the device on the other end. True while a borrowed line
+    /// from that device answers, over whichever link: then both would be one SIM.
+    /// `there`: the borrowed-line names of the devices that answer on that
+    /// Bluetooth link; `borrowed`: name and last answer of each borrowed line.
+    static func holdsBluetooth(there: Set<String>, borrowed: [(label: String, ackedMs: UInt64)], now: UInt64) -> Bool {
+        borrowed.contains { there.contains($0.label) && $0.ackedMs > 0 && now <= $0.ackedMs + answerMs }
+    }
+
     /// "172.20.10.1" -> host-order address; nil for anything else.
     static func ipv4(_ s: String) -> UInt32? {
         let p = s.split(separator: ".", omittingEmptySubsequences: false)

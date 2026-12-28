@@ -327,6 +327,10 @@ final class MqvpnEngine: NSObject {
         log.notice("[bondtun] dead after \(deadAfter, privacy: .public)")
         // call-line (engine-patches.sh 17).
         mqvpn_bondtun_set_call_line(Int32(clamping: tuning.callLine))
+        // rescue-uploads (16) and thin-confirmations (19).
+        xqc_bondtun_set_rescue_uploads(tuning.rescueUploads ? 1 : 0)
+        xqc_bondtun_set_thin_acks(tuning.thinConfirmations ? 1 : 0)
+        log.notice("[bondtun] call line \(tuning.callLine, privacy: .public), rescue uploads \(tuning.rescueUploads, privacy: .public), thin confirmations \(tuning.thinConfirmations, privacy: .public)")
         // [BBR2] / [BBR] numbers and the upload limit and follow-% (engine-patches.sh).
         applyLive(TestModeMessage(tuning))
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is

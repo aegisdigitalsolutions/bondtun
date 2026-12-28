@@ -22,6 +22,21 @@
  * to leave it, so the time is counted as this many times shorter. */
 #define XQC_BT_DIP 4
 
+/* [Engine] rescue-uploads in the profile; off: uploads go as in the stock engine. */
+static int xqc_bt_rescue_on = 1;
+
+void xqc_bondtun_set_rescue_uploads(int on);
+
+void
+xqc_bondtun_set_rescue_uploads(int on)
+{
+    xqc_bt_rescue_on = on != 0;
+}
+
+/* The line a running call has to itself (section 17), UINT64_MAX for none:
+ * no data goes there, so other lines aren't measured against it. */
+uint64_t xqc_bt_call_line_kept(xqc_connection_t *conn);
+
 /* How long the line needs for what it has, from how much it passed on in the
  * last second: a line that stops passing data on shows here within a second or
  * two, and in its answers only once the queue in front of them has gone. */
@@ -87,7 +102,7 @@ xqc_bt_path_slow(xqc_path_ctx_t *path, xqc_path_ctx_t *best, uint64_t times,
 xqc_bool_t
 xqc_bt_keep_upload_off(xqc_connection_t *conn, xqc_path_ctx_t *path, xqc_path_ctx_t *best)
 {
-    return conn->conn_type == XQC_CONN_TYPE_CLIENT && best != NULL
+    return xqc_bt_rescue_on && conn->conn_type == XQC_CONN_TYPE_CLIENT && best != NULL
            && path->path_send_ctl->ctl_bytes_in_flight + path->path_schedule_bytes != 0
            && xqc_bt_path_slow(path, best, XQC_BT_SLOW_TIMES, XQC_BT_SLOW_US);
 }
@@ -97,7 +112,7 @@ xqc_bt_keep_upload_off(xqc_connection_t *conn, xqc_path_ctx_t *path, xqc_path_ct
 void
 xqc_bt_rescue_stuck_upload(xqc_connection_t *conn)
 {
-    if (conn->conn_type != XQC_CONN_TYPE_CLIENT
+    if (!xqc_bt_rescue_on || conn->conn_type != XQC_CONN_TYPE_CLIENT
         /* a connection has its own copy of the scheduler's table */
         || conn->scheduler_callback->xqc_scheduler_get_path
            != xqc_wlb_scheduler_cb.xqc_scheduler_get_path
@@ -108,11 +123,14 @@ xqc_bt_rescue_stuck_upload(xqc_connection_t *conn)
     xqc_usec_t now = xqc_monotonic_timestamp();
     xqc_list_head_t *pos, *next;
     xqc_path_ctx_t *path, *best = NULL;
+    uint64_t call_line = xqc_bt_call_line_kept(conn);
     xqc_list_for_each_safe(pos, next, &conn->conn_paths_list) {
         path = xqc_list_entry(pos, xqc_path_ctx_t, path_list);
         if (path->path_send_ctl != NULL) {
             xqc_bt_watch_drain(path->path_send_ctl, now);
-            best = xqc_bt_better_path(best, path);
+            if (path->path_id != call_line) {
+                best = xqc_bt_better_path(best, path);
+            }
         }
     }
     if (best == NULL) {

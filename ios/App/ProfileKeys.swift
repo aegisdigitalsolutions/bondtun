@@ -200,6 +200,8 @@ enum K {
     static let fairQueueKB = "engine.upload-fair-queue-kb"
     static let holdLimit = "engine.hold-limit"
     static let deadAfter = "engine.dead-after"
+    static let rescueUploads = "engine.rescue-uploads"
+    static let thinConfirmations = "engine.thin-confirmations"
     static let memoryGuard = "engine.memory-guard"
 
     static let wifi = "lines.wifi"
@@ -335,6 +337,10 @@ enum ProfileKeys {
                    note: "Most memory (MB) for upload packets the tunnel holds: waiting, or sent and not yet confirmed. At the limit, apps wait for room instead of piling more in. The iPhone's tunnel has 50 MB in all, so keep this well under it; the engine's own limit is about 35."),
         ProfileKey(section: "Engine", name: "dead-after", kind: .int(20...120, zero: false), defaultValue: "20",
                    note: "Seconds without hearing from your server before the connection counts as dead and reconnects. Default 20, so a phone whose carrier changes its address (T-Mobile does) reconnects in seconds instead of sitting dead for 2 minutes. Lower finds a dead server or dead lines sooner; the phone then sends a tiny keepalive every 15 s so a quiet connection isn't taken for dead. 20 to 120."),
+        ProfileKey(section: "Engine", name: "rescue-uploads", kind: .bool, defaultValue: "true",
+                   note: "When one line can barely send, an upload stuck on it is sent again on a better line, and new uploads keep off it until it recovers. Off: uploads go as they did before this was added."),
+        ProfileKey(section: "Engine", name: "thin-confirmations", kind: .bool, defaultValue: "true",
+                   note: "Confirm downloads about four times a round trip instead of every second packet, so they don't fill a weak upload. Off: as it was before this was added."),
         ProfileKey(section: "Engine", name: "memory-guard", kind: .int(16...48, zero: true),
                    defaultValue: String(EngineTuning.iPhoneMemoryGuardMB),
                    note: "When the tunnel's memory reaches this (MB) and is still climbing, it stops taking new packets for a moment instead of letting iOS end it. Left out: 6 MB under the limit iOS gives the tunnel (50 MB, so 44, unless the tunnel has more). 0: off."),
@@ -489,8 +495,8 @@ enum ProfileKeys {
                    note: "Use this phone's cellular as a line. backup: as for wifi."),
         ProfileKey(section: "Lines", name: "bluetooth", kind: .choice(["on", "off"]), defaultValue: "on",
                    note: "Internet over Bluetooth as an extra line, whenever it is connected. It adds to uploads; downloads and calls stay on the faster lines, unless none of them works."),
-        ProfileKey(section: "Lines", name: "call-line", kind: .choice(["cellular", "wifi", "borrowed", "auto"]), defaultValue: "cellular",
-                   note: "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
+        ProfileKey(section: "Lines", name: "call-line", kind: .choice(["cellular", "wifi", "borrowed", "auto", "off"]), defaultValue: "cellular",
+                   note: "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. off: a call is placed like any other traffic. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",
                    note: "Use lines your other devices share (same team key, same Wi-Fi)."),
         ProfileKey(section: "Lines", name: "borrowed-lines", kind: .choice(["on", "backup"]), defaultValue: "on",

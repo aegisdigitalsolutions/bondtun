@@ -48,14 +48,23 @@ final class TunnelService: ObservableObject {
     /// Kept for the Lines view's status line; the extension owns the hello now.
     @Published private(set) var networkNote: String?
 
+    /// The links to other devices chosen by hand (LinksView).
+    @Published private(set) var linkPicks = LinkPicks.saved()
+
     private var applyTask: Task<Void, Never>?
     private static let appliedKey = "bondtun.applied.v5"
+    /// The main and backup line the running tunnel was started with.
+    private static let appliedOrderKey = "bondtun.applied.lineOrder"
+    private var order: [String] { [linkPicks.main ?? "", linkPicks.backup ?? ""] }
 
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
     private var poller: Task<Void, Never>?
     private var previous: (time: Double, counts: [String: LineCount])?
     private var loss = LossWindow()
+    /// What the devices using this one's cellular send and get now, Mbit/s; nil: not sharing.
+    @Published private(set) var lent: (down: Double, up: Double)?
+    private var previousLent: (time: Double, down: UInt64, up: UInt64)?
 
     var isRunning: Bool { status == .connected || status == .connecting || status == .reasserting }
     var isConnected: Bool { status == .connected }
@@ -108,11 +117,14 @@ final class TunnelService: ObservableObject {
         if s == .connected || s == .connecting { lastError = nil }
         if s == .disconnected { fetchDisconnectError() }
         if s == .connected || s == .reasserting {
+            sendLinks()
             startPolling()
         } else if s == .disconnected || s == .invalid {
             stopPolling()
             snapshot = nil
             lines = []
+            lent = nil
+            previousLent = nil
             totalDownMbps = 0
             totalUpMbps = 0
         }
@@ -154,6 +166,7 @@ final class TunnelService: ObservableObject {
         busy = true
         defer { busy = false }
         do {
+            let order = self.order
             try await save(config, exit: exit)
             guard let m = manager else { return }
             if isRunning {
@@ -168,6 +181,7 @@ final class TunnelService: ObservableObject {
                 try m.connection.startVPNTunnel()
             }
             appliedConfig = config
+            UserDefaults.standard.set(order, forKey: Self.appliedOrderKey)
             if let data = try? JSONEncoder().encode(config) {
                 UserDefaults.standard.set(data, forKey: Self.appliedKey)
             }
@@ -205,7 +219,8 @@ final class TunnelService: ObservableObject {
     /// True when the running tunnel was started with different settings.
     func isStale(_ config: AppConfig) -> Bool {
         guard isRunning, let applied = appliedConfig else { return false }
-        return Self.tunnelSettings(applied) != Self.tunnelSettings(config)
+        let ran = UserDefaults.standard.stringArray(forKey: Self.appliedOrderKey) ?? ["", ""]
+        return ran != order || Self.tunnelSettings(applied) != Self.tunnelSettings(config)
     }
 
     /// Changes apply on their own: while connected, a change the tunnel uses
@@ -234,7 +249,9 @@ final class TunnelService: ObservableObject {
         let proto = (m.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
         proto.serverAddress = exit.host
-        proto.providerConfiguration = config.providerConfiguration(for: exit)
+        var settings = config.providerConfiguration(for: exit)
+        linkPicks.merged(into: &settings)
+        proto.providerConfiguration = settings
         let oldRef = proto.passwordReference
         let newRef = try PSKStore.add(exit.key)
         proto.passwordReference = newRef
@@ -337,6 +354,23 @@ final class TunnelService: ObservableObject {
     /// Test mode: what was tried went into the profile.
     func testKept() { testValues = [:] }
 
+    /// Changes the links and applies it at once, without reconnecting.
+    func changeLinks(_ change: (inout LinkPicks) -> Void) {
+        var next = linkPicks
+        change(&next)
+        next.changed = Date().timeIntervalSince1970
+        linkPicks = next
+        next.save()
+        sendLinks()
+    }
+
+    /// Also on connecting: a change made while the VPN was off.
+    private func sendLinks() {
+        guard linkPicks.changed > 0, let session = manager?.connection as? NETunnelProviderSession,
+              session.status == .connected || session.status == .reasserting else { return }
+        try? session.sendProviderMessage(linkPicks.encodeMessage())
+    }
+
     private func sendLive(_ message: TestModeMessage) async -> Bool {
         guard let session = manager?.connection as? NETunnelProviderSession,
               session.status == .connected || session.status == .reasserting else { return false }
@@ -384,6 +418,18 @@ final class TunnelService: ObservableObject {
         }
         previous = (time: now, counts: LineRates.counts(current))
         lines = rates
+        if let s = snap.extras?.sharing, s.on {
+            var r = (down: 0.0, up: 0.0)
+            if let p = previousLent, now > p.time, s.downBytes >= p.down, s.upBytes >= p.up {
+                let mbit = 8 / 1e6 / (now - p.time)
+                r = (down: Double(s.downBytes - p.down) * mbit, up: Double(s.upBytes - p.up) * mbit)
+            }
+            lent = r
+            previousLent = (time: now, down: s.downBytes, up: s.upBytes)
+        } else {
+            lent = nil
+            previousLent = nil
+        }
         totalDownMbps = down
         totalUpMbps = up
         network = snap.extras?.network ?? []

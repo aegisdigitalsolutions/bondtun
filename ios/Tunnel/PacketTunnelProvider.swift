@@ -165,14 +165,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             // (2) Locals, not properties (D6 rule 4): nothing below reads
             // self.engine & co. until the publish in (3).
             let engine = MqvpnEngine()
+            let picks = LinkPicks.atStart(providerConfig)
             let binder = PathBinder(engine: engine, policy: policy, usesBackupPaths: split.usesBackupPaths,
-                                    bluetooth: bt.bluetooth)
+                                    bluetooth: bt.bluetooth && picks.usesOtherLines)
             let metrics = GateMetrics(engine: engine, binder: binder)
             let snapshot = SnapshotCache(engine: engine, binder: binder)
-            let relays = RelayManager(engine: engine, config: bt, borrowedAsBackup: split.usesBackupPaths)
+            let relays = RelayManager(engine: engine, config: bt, picks: picks,
+                                      borrowedAsBackup: split.usesBackupPaths)
             snapshot.relays = relays
             // On a lender's hotspot (the S26's), traffic rides the borrowed
             // line, not the Wi-Fi: no carrier-counted hotspot data.
+            binder.holdsBluetooth = { [weak relays] name in relays?.holdsBluetooth(interface: name) ?? false }
             binder.holdsWifi = { [weak relays] gw in relays?.holdsWifi(gateway: gw) ?? false }
             relays.wifiGateway = { [weak binder] in binder?.wifiGateway }
             snapshot.directRoutes = directCount
@@ -497,6 +500,13 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             completionHandler?(Data("ok".utf8))
+            return
+        }
+        // A link switched on or off by hand; kept for the next start too.
+        if let picks = LinkPicks.decodeMessage(messageData) {
+            picks.save()
+            let ok = engine?.perform { [weak self] in self?.relays?.setPicks(picks) } ?? false
+            completionHandler?(ok ? Data("ok".utf8) : nil)
             return
         }
         // The super-network hello now runs inside this extension (see
