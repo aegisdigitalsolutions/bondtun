@@ -18,6 +18,12 @@ struct MoreView: View {
                 }
 
                 Section {
+                    NavigationLink("Drops and reconnects") { DropsView() }
+                } footer: {
+                    Text("When Bondtun went down on this device, and why.")
+                }
+
+                Section {
                     NavigationLink("Licenses") { LicensesView() }
                     HStack {
                         Text("Version")

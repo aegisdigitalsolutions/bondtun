@@ -72,6 +72,12 @@ private struct PowerSection: View {
                 }
             }
             .padding(.vertical, 6)
+            Toggle("Stay connected", isOn: Binding(
+                get: { store.config.bool(K.onDemand) },
+                set: { store.config.set(K.onDemand, $0 ? "true" : "false") }))
+            Text("iOS brings Bondtun back by itself after a drop, a restart or an app update. To turn Bondtun off, use the switch above: turned off in iOS Settings, it comes straight back.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
             // Bond Tun / Faxe Tun: changes apply on their own while connected.
             Picker("Mode", selection: Binding(
                 get: { faxe },
@@ -83,6 +89,12 @@ private struct PowerSection: View {
             Text(modeNote)
                 .font(.footnote)
                 .foregroundColor(.secondary)
+            if let p = tunnel.snapshot?.extras?.startProblem {
+                Label("Not in the tunnel, trying every half minute: " + TunnelService.explain(p),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundColor(.btWarn)
+            }
             if let err = tunnel.lastError {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)

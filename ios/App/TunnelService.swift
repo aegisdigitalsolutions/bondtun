@@ -3,6 +3,7 @@
 import Foundation
 import NetworkExtension
 import UIKit
+import WidgetKit
 
 struct LineRate: Identifiable, Equatable {
     /// LineRates.key: the line's own handle, so two lines with the same
@@ -47,6 +48,8 @@ final class TunnelService: ObservableObject {
     @Published private(set) var networkSelfID: String?
     /// Kept for the Lines view's status line; the extension owns the hello now.
     @Published private(set) var networkNote: String?
+    /// Drops and reconnects, from the tunnel's own log (oldest first).
+    @Published private(set) var events: [TunnelEvent] = []
 
     /// The links to other devices chosen by hand (LinksView).
     @Published private(set) var linkPicks = LinkPicks.saved()
@@ -99,6 +102,14 @@ final class TunnelService: ObservableObject {
         }
     }
 
+    /// Back in front: the widget or Settings may have changed the VPN
+    /// configuration since; saving over an old copy fails.
+    func refresh() async {
+        guard let m = manager else { return }
+        try? await m.loadFromPreferences()
+        setStatus(m.connection.status)
+    }
+
     private func watch() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         guard let m = manager else { return }
@@ -113,6 +124,7 @@ final class TunnelService: ObservableObject {
     }
 
     private func setStatus(_ s: NEVPNStatus) {
+        if s != status { WidgetCenter.shared.reloadAllTimelines() }
         status = s
         if s == .connected || s == .connecting { lastError = nil }
         if s == .disconnected { fetchDisconnectError() }
@@ -148,7 +160,10 @@ final class TunnelService: ObservableObject {
         if ns.domain == "org.mqvpn.app" && ns.code == -1 {
             return "The tunnel refused this packet size because your server hands out IPv6. Run the server update (tools/exit-server.sh), or set path-mtu back to 0 in your profile (Profile → Engine)."
         }
-        let msg = err.localizedDescription
+        return explain(err.localizedDescription)
+    }
+
+    static func explain(_ msg: String) -> String {
         if msg.contains("TLS") { return "The server's certificate didn't match the pin. Check the location's pin, or paste its link again." }
         if msg.contains("unresolved") { return "Couldn't find the server address. Check the location's address." }
         if msg.contains("access key") { return "The device is locked, so the server key can't be read yet. Unlock and connect again." }
@@ -178,7 +193,7 @@ final class TunnelService: ObservableObject {
             // with on-demand on, iOS may already be bringing it back up with the new settings
             let st = m.connection.status
             if st != .connecting && st != .connected && st != .reasserting {
-                try m.connection.startVPNTunnel()
+                try m.connection.startVPNTunnel(options: TunnelStart.options)
             }
             appliedConfig = config
             UserDefaults.standard.set(order, forKey: Self.appliedOrderKey)
@@ -194,16 +209,70 @@ final class TunnelService: ObservableObject {
         applyTask?.cancel()
         testValues = [:]
         guard let m = manager else { return }
-        // With on-demand (Always on) iOS would bring the tunnel straight back:
-        // switch it off first. Connecting again turns it back on.
-        if m.isOnDemandEnabled {
-            m.isOnDemandEnabled = false
-            Task {
-                try? await m.saveToPreferences()
-                m.connection.stopVPNTunnel()
+        // With on-demand (Stay connected) iOS would bring the tunnel straight
+        // back: switch it off first. Connecting again turns it back on.
+        Task {
+            do {
+                // a fresh copy: the widget may have switched it on since
+                try await m.loadFromPreferences()
+                if m.isOnDemandEnabled {
+                    m.isOnDemandEnabled = false
+                    try await m.saveToPreferences()
+                }
+            } catch {
+                lastError = "iOS may turn Bondtun back on: it didn't save the change (\(error.localizedDescription)). To stop it, go to Settings → General → VPN & Device Management → VPN → Bondtun ⓘ → Connect On Demand off."
             }
-        } else {
             m.connection.stopVPNTunnel()
+        }
+    }
+
+    /// iOS's rules for Stay connected: off on the listed Wi-Fi, and on
+    /// cellular if asked, connect everywhere else (iOS uses the first rule
+    /// that matches). nil: not on.
+    private static func onDemandRules(_ sys: AppConfig.SystemOptions) -> [NEOnDemandRule]? {
+        guard sys.onDemand else { return nil }
+        var rules: [NEOnDemandRule] = []
+        if !sys.pauseOnWifi.isEmpty {
+            let r = NEOnDemandRuleDisconnect()
+            r.interfaceTypeMatch = .wiFi
+            r.ssidMatch = sys.pauseOnWifi
+            rules.append(r)
+        }
+        if sys.pauseOnCellular {
+            let r = NEOnDemandRuleDisconnect()
+            r.interfaceTypeMatch = .cellular
+            rules.append(r)
+        }
+        let connect = NEOnDemandRuleConnect()
+        connect.interfaceTypeMatch = .any
+        rules.append(connect)
+        return rules
+    }
+
+    private static func describe(_ rules: [NEOnDemandRule]?) -> [String] {
+        (rules ?? []).map { "\($0.action.rawValue) \($0.interfaceTypeMatch.rawValue) \($0.ssidMatch ?? [])" }
+    }
+
+    /// Stay connected switched on or off, or its pauses changed: iOS gets the
+    /// new rules at once, without a reconnect. Switching it off always
+    /// reaches iOS, running or not; switching it on waits for the next
+    /// connect when Bondtun is off.
+    func syncOnDemand(_ config: AppConfig) async {
+        // a reconnect under way saves the configuration too: after it
+        for _ in 0..<50 where busy { try? await Task.sleep(nanoseconds: 200_000_000) }
+        guard let m = manager else { return }
+        let rules = Self.onDemandRules(config.systemOptions)
+        try? await m.loadFromPreferences()
+        let running = [.connected, .connecting, .reasserting].contains(m.connection.status)
+        guard rules == nil || running else { return }
+        guard m.isOnDemandEnabled != (rules != nil) || Self.describe(m.onDemandRules) != Self.describe(rules) else { return }
+        m.onDemandRules = rules
+        m.isOnDemandEnabled = rules != nil
+        do {
+            try await m.saveToPreferences()
+            try await m.loadFromPreferences()
+        } catch {
+            lastError = "Couldn't change Stay connected: \(error.localizedDescription)"
         }
     }
 
@@ -212,7 +281,12 @@ final class TunnelService: ObservableObject {
         guard let exit = config.currentExit else { return NSDictionary() }
         var d = config.providerConfiguration(for: exit)
         d["bondtun.exit"] = exit.address
-        d["bondtun.system"] = String(describing: config.systemOptions)
+        // on-demand is changed without a reconnect (syncOnDemand)
+        var sys = config.systemOptions
+        sys.onDemand = false
+        sys.pauseOnWifi = []
+        sys.pauseOnCellular = false
+        d["bondtun.system"] = String(describing: sys)
         return d as NSDictionary
     }
 
@@ -246,6 +320,8 @@ final class TunnelService: ObservableObject {
 
     private func save(_ config: AppConfig, exit: Exit) async throws {
         let m = manager ?? NETunnelProviderManager()
+        // the widget may have saved since; iOS refuses to save over an old copy
+        if manager != nil { try? await m.loadFromPreferences() }
         let proto = (m.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
         proto.serverAddress = exit.host
@@ -273,30 +349,9 @@ final class TunnelService: ObservableObject {
         proto.enforceRoutes = sys.enforceRoutes
         proto.disconnectOnSleep = sys.disconnectOnSleep
         m.protocolConfiguration = proto
-        // on-demand (Always on): stay off on the listed Wi-Fi, and on cellular
-        // if asked, connect everywhere else (iOS uses the first rule that matches)
-        if sys.onDemand {
-            var rules: [NEOnDemandRule] = []
-            if !sys.pauseOnWifi.isEmpty {
-                let r = NEOnDemandRuleDisconnect()
-                r.interfaceTypeMatch = .wiFi
-                r.ssidMatch = sys.pauseOnWifi
-                rules.append(r)
-            }
-            if sys.pauseOnCellular {
-                let r = NEOnDemandRuleDisconnect()
-                r.interfaceTypeMatch = .cellular
-                rules.append(r)
-            }
-            let connect = NEOnDemandRuleConnect()
-            connect.interfaceTypeMatch = .any
-            rules.append(connect)
-            m.onDemandRules = rules
-            m.isOnDemandEnabled = true
-        } else {
-            m.onDemandRules = nil
-            m.isOnDemandEnabled = false
-        }
+        let rules = Self.onDemandRules(sys)
+        m.onDemandRules = rules
+        m.isOnDemandEnabled = rules != nil
         m.localizedDescription = "Bondtun"
         m.isEnabled = true
         do {
@@ -434,5 +489,6 @@ final class TunnelService: ObservableObject {
         totalUpMbps = up
         network = snap.extras?.network ?? []
         networkSelfID = snap.extras?.networkSelfID
+        if let e = snap.extras?.events, e != events { events = e }
     }
 }

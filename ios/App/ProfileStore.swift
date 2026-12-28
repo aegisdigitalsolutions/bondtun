@@ -29,6 +29,7 @@ final class ConfigStore: ObservableObject {
     private let fm = FileManager.default
     private static let activeKey = "bondtun.profile.active"
     private static let updatedKey = "bondtun.profile.updated"
+    private static let onDemandKey = "bondtun.ondemand.default.on"
     private static let legacyKey = "bondtun.config.v4"
 
     var folder: URL { fm.urls(for: .documentDirectory, in: .userDomainMask)[0] }
@@ -54,6 +55,7 @@ final class ConfigStore: ObservableObject {
             reloadList()
         }
         dropCappedWifi()
+        dropOldOnDemandDefault()
         let wanted = UserDefaults.standard.string(forKey: Self.activeKey) ?? "Default"
         open(profiles.contains { $0.name == wanted } ? wanted : (profiles.first?.name ?? "Default"))
     }
@@ -66,6 +68,19 @@ final class ConfigStore: ObservableObject {
                 if plain != t { write(plain, to: p.name) }
             }
         }
+    }
+
+    /// Once per phone: "on-demand = false" from before it was on by default
+    /// (ProfileCodec.dropOldOnDemandDefault).
+    private func dropOldOnDemandDefault() {
+        guard !UserDefaults.standard.bool(forKey: Self.onDemandKey) else { return }
+        for p in profiles {
+            if let t = read(p.name) {
+                let new = ProfileCodec.dropOldOnDemandDefault(t)
+                if new != t { write(new, to: p.name) }
+            }
+        }
+        UserDefaults.standard.set(true, forKey: Self.onDemandKey)
     }
 
     // MARK: files

@@ -11,13 +11,20 @@ struct BondtunApp: App {
             RootView()
                 .environmentObject(store)
                 .environmentObject(tunnel)
-                .task { await tunnel.load() }
+                .task {
+                    await tunnel.load()
+                    await tunnel.syncOnDemand(store.config)
+                }
                 // settings apply on their own while connected (see TunnelService.applyIfRunning)
-                .onChange(of: store.config) { tunnel.applyIfRunning($0) }
+                .onChange(of: store.config) { config in
+                    tunnel.applyIfRunning(config)
+                    Task { await tunnel.syncOnDemand(config) }
+                }
                 .onChange(of: phase) { p in
                     guard p == .active else { return }
                     // profiles dropped into Files → On My iPhone → Bondtun, and ones from a link
                     store.rescan()
+                    Task { await tunnel.refresh() }
                     Task { await store.refreshManaged(force: false) }
                 }
                 .onOpenURL { url in

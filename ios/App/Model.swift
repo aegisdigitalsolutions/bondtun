@@ -400,7 +400,7 @@ struct AppConfig: Codable, Equatable {
         var excludeDeviceCommunication = true
         var enforceRoutes = false
         var disconnectOnSleep = false
-        var onDemand = false
+        var onDemand = true
         var pauseOnWifi: [String] = []
         var pauseOnCellular = false
     }

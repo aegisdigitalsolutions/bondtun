@@ -383,17 +383,18 @@ enum ProfileCodec {
     // MARK: Profiles from a link
 
     /// Settings that belong to this phone rather than to a shared profile,
-    /// including its Bond Tun / Faxe Tun choice.
+    /// including its Bond Tun / Faxe Tun and Stay connected choices.
     static let deviceKeys = [K.location, K.teamKey, K.deviceName, K.peers, K.mode, K.faxeMTU,
-                             K.holdLimit, K.memoryGuard,
+                             K.holdLimit, K.memoryGuard, K.onDemand,
                              K.callLine, K.bluetooth, K.rescueUploads, K.thinConfirmations]
         + ProfileKeys.keys(in: "BBR2").map(\.id) + ProfileKeys.keys(in: "BBR").map(\.id)
 
     /// A profile downloaded from a link keeps this phone's own parts where the
     /// download leaves them out (or empty): its [Location] lines, and the
     /// location in use, team key, device name, peers, Bond Tun / Faxe Tun,
-    /// hold-limit, memory-guard, the off switches (call-line, bluetooth,
-    /// rescue-uploads, thin-confirmations) and its [BBR2] / [BBR] numbers.
+    /// hold-limit, memory-guard, the switches that turn a part off (on-demand,
+    /// call-line, bluetooth, rescue-uploads, thin-confirmations) and its
+    /// [BBR2] / [BBR] numbers.
     /// Profiles kept at a link therefore never need to hold server keys.
     static func keepLocal(remote: String, local: String) -> String {
         let r = parse(remote).config
@@ -410,6 +411,18 @@ enum ProfileCodec {
             }
         }
         return doc.text
+    }
+
+    /// Profiles written before on-demand was on by default list it as "false"
+    /// because every setting was listed, not because anyone chose it. That
+    /// line goes back to the default, once (ProfileStore); a choice made
+    /// after that stays.
+    static func dropOldOnDemandDefault(_ text: String) -> String {
+        let old = parse(text).config
+        guard old.isSet(K.onDemand), !old.bool(K.onDemand) else { return text }
+        var new = old
+        new.set(K.onDemand, nil)
+        return write(config: new, previous: old, into: text)
     }
 
     // MARK: The full default profile
