@@ -427,7 +427,7 @@ private fun ModeButton(title: String, selected: Boolean, modifier: Modifier, onC
 }
 
 @Composable
-private fun LaneRow(lane: LaneLive, share: Float) {
+internal fun LaneRow(lane: LaneLive, share: Float) {
     val statusColor = when (lane.status) {
         1 -> Accent
         3 -> Sky

@@ -59,6 +59,9 @@ final class TunnelService: ObservableObject {
     private var poller: Task<Void, Never>?
     private var previous: (time: Double, counts: [String: LineCount])?
     private var loss = LossWindow()
+    /// What the devices using this one's cellular send and get now, Mbit/s; nil: not sharing.
+    @Published private(set) var lent: (down: Double, up: Double)?
+    private var previousLent: (time: Double, down: UInt64, up: UInt64)?
 
     var isRunning: Bool { status == .connected || status == .connecting || status == .reasserting }
     var isConnected: Bool { status == .connected }
@@ -117,6 +120,8 @@ final class TunnelService: ObservableObject {
             stopPolling()
             snapshot = nil
             lines = []
+            lent = nil
+            previousLent = nil
             totalDownMbps = 0
             totalUpMbps = 0
         }
@@ -410,6 +415,18 @@ final class TunnelService: ObservableObject {
         }
         previous = (time: now, counts: LineRates.counts(current))
         lines = rates
+        if let s = snap.extras?.sharing, s.on {
+            var r = (down: 0.0, up: 0.0)
+            if let p = previousLent, now > p.time, s.downBytes >= p.down, s.upBytes >= p.up {
+                let mbit = 8 / 1e6 / (now - p.time)
+                r = (down: Double(s.downBytes - p.down) * mbit, up: Double(s.upBytes - p.up) * mbit)
+            }
+            lent = r
+            previousLent = (time: now, down: s.downBytes, up: s.upBytes)
+        } else {
+            lent = nil
+            previousLent = nil
+        }
         totalDownMbps = down
         totalUpMbps = up
         network = snap.extras?.network ?? []

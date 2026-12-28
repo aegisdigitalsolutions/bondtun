@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import com.faxe.bondtun.Links
 import com.faxe.bondtun.ProfileStore
+import com.faxe.bondtun.ShareService
 import com.faxe.bondtun.Tunnel
 import com.faxe.bondtun.borrowCellular
 import com.faxe.bondtun.profile.K
@@ -31,6 +32,8 @@ fun LinksScreen(openProfile: () -> Unit) {
     val picks by Links.picks.collectAsState()
     val found by Borrowing.found.collectAsState()
     val state by Tunnel.state.collectAsState()
+    val live by Tunnel.live.collectAsState()
+    val share by ShareService.state.collectAsState()
     val values = profile.values
     val borrowing = values.borrowCellular && values.teamKey.isNotBlank()
 
@@ -43,6 +46,19 @@ fun LinksScreen(openProfile: () -> Unit) {
     }
 
     Screen("Links", "Your other devices, and which of their lines this phone uses.") {
+        if (live.lanes.isNotEmpty() || share.running) {
+            Panel("Now") {
+                val total = live.lanes.sumOf { it.downBps + it.upBps }
+                live.lanes.forEachIndexed { i, lane ->
+                    if (i > 0) RowDivider()
+                    LaneRow(lane, if (total > 0) ((lane.downBps + lane.upBps) / total).toFloat() else 0f)
+                }
+                if (share.running) {
+                    if (live.lanes.isNotEmpty()) RowDivider()
+                    ActionRow("Lent to other devices", "↓ ${formatBps(share.lentDownBps)}   ↑ ${formatBps(share.lentUpBps)}")
+                }
+            }
+        }
         Panel(footer = "Turning the first switch on or off reconnects once. Links apply without reconnecting. Bluetooth and cables always wait for you to switch them on.") {
             ToggleRow(
                 "Use my other devices' lines",

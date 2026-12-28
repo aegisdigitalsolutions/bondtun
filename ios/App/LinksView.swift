@@ -36,6 +36,20 @@ struct LinksSections: View {
     }
 
     var body: some View {
+        if tunnel.isRunning {
+            let total = max(tunnel.lines.reduce(0) { $0 + $1.downMbps + $1.upMbps }, 0.001)
+            Section {
+                if tunnel.lines.isEmpty { Text("Waiting for lines…").foregroundColor(.secondary) }
+                ForEach(tunnel.lines) { LineRow(line: $0, share: ($0.downMbps + $0.upMbps) / total) }
+                if let lent = tunnel.lent {
+                    Label("Lent to other devices: ↓ \(lent.down, specifier: "%.1f")  ↑ \(lent.up, specifier: "%.1f") Mb/s",
+                          systemImage: "square.and.arrow.up.on.square").font(.caption.monospacedDigit())
+                }
+            } header: {
+                Text("Now")
+            }
+        }
+
         Section {
             Toggle(isOn: Binding(get: { tunnel.linkPicks.auto }, set: { on in
                 tunnel.changeLinks { $0.auto = on }
