@@ -107,7 +107,7 @@ actor AwareLinkTest {
                 try await NetworkListener(for: .wifiAware(.connecting(to: service, from: .allPairedDevices)),
                                           using: Self.parameters())
                     .onStateUpdate { _, state in
-                        Task { await self.note("Being found: \(state)") }
+                        Task { await self.note("Being found: \(Self.words(state))") }
                     }
                     .run { connection in
                         // the other device's pings: send each one back
@@ -116,7 +116,7 @@ actor AwareLinkTest {
                         }
                     }
             } catch {
-                if !Task.isCancelled { note("Being found failed: \(error)") }
+                if !Task.isCancelled { note("Being found failed: \(Self.words(error))") }
             }
             try? await Task.sleep(for: .seconds(5))
         }
@@ -127,13 +127,13 @@ actor AwareLinkTest {
             do {
                 let browser = NetworkBrowser(for: .wifiAware(.connecting(to: .allPairedDevices, from: service)))
                     .onStateUpdate { _, state in
-                        Task { await self.note("Looking: \(state)") }
+                        Task { await self.note("Looking: \(Self.words(state))") }
                     }
                 try await browser.run { (found: [WAEndpoint]) in
                     for endpoint in found { await self.link(to: endpoint) }
                 }
             } catch {
-                if !Task.isCancelled { note("Looking failed: \(error)") }
+                if !Task.isCancelled { note("Looking failed: \(Self.words(error))") }
             }
             try? await Task.sleep(for: .seconds(5))
         }
@@ -151,7 +151,7 @@ actor AwareLinkTest {
             do {
                 try await self.ping(endpoint, id: id, name: name)
             } catch {
-                if !Task.isCancelled { self.note("\(name): \(error)") }
+                if !Task.isCancelled { self.note("\(name): \(Self.words(error))") }
             }
             try? await Task.sleep(for: .seconds(3))
             self.unlinked(id, endpoint)
@@ -170,7 +170,7 @@ actor AwareLinkTest {
     private func ping(_ endpoint: WAEndpoint, id: WAPairedDevice.ID, name: String) async throws {
         let connection = NetworkConnection(to: endpoint, using: Self.parameters())
             .onStateUpdate { _, state in
-                Task { await self.note("\(name): \(state)") }
+                Task { await self.note("\(name): \(Self.words(state))") }
             }
         let sentAt = LockedValue<[Int: ContinuousClock.Instant]>([:])
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -204,6 +204,28 @@ actor AwareLinkTest {
     private func sent(_ id: WAPairedDevice.ID) { peers[id]?.sent += 1 }
     private func heard(_ id: WAPairedDevice.ID, rttMs: Double) { peers[id]?.heard(at: Date(), rttMs: rttMs) }
     private func signal(_ id: WAPairedDevice.ID, _ value: Double?) { peers[id]?.signal = value }
+
+    /// Apple prints only the number ("-11993: Wi-Fi Aware"); its name says what happened.
+    private static func words(_ what: Any) -> String {
+        let text = "\(what)"
+        guard let match = text.firstMatch(of: /-119\d\d/), let code = Int32(match.output),
+              let error = NWError.wifiAware(code).wifiAware else { return text }
+        let name: String
+        switch error {
+        case .serviceAlreadyPublishing, .serviceAlreadySubscribing:
+            name = "something on this device already uses it: the other half of this test, or pairing. "
+                + "Stop both; if it stays, restart the device"
+        case .entitlementMissing: name = "no Wi-Fi Aware permission in this part of the app"
+        case .noRadioResources: name = "the radio is busy"
+        case .noPairedDevices: name = "no paired devices"
+        case .publisherTimeout, .subscriberTimeout: name = "timed out"
+        case .connectionFailed: name = "couldn't connect"
+        case .connectionIdleTimeout: name = "closed for being idle"
+        case .connectionTerminated: name = "the link was ended"
+        default: name = String("\(error)".prefix { $0 != "(" })
+        }
+        return text + " (" + name + ")"
+    }
 
     private static func label(_ d: WAPairedDevice) -> String {
         d.name ?? d.pairingInfo?.pairingName ?? "device \(d.id)"

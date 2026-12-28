@@ -81,13 +81,16 @@ struct AwareReport: Codable, Equatable {
     var events: [String] = []
 
     static let maxEvents = 60
+    /// The start is kept too: what went wrong first says more than its repeats.
+    static let firstEvents = 20
 
     mutating func note(_ text: String, at now: Date = Date()) {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm:ss"
         events.append(f.string(from: now) + " " + text)
-        if events.count > Self.maxEvents { events.removeFirst(events.count - Self.maxEvents) }
+        let over = events.count - Self.maxEvents
+        if over > 0 { events.removeSubrange(Self.firstEvents..<(Self.firstEvents + over)) }
     }
 
     func encode() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
