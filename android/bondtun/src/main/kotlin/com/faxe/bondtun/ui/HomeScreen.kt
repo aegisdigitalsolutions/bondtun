@@ -129,11 +129,12 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
     val connected = state is MqvpnState.Connected
     val starting = busy || state is MqvpnState.Connecting || state is MqvpnState.Reconnecting
     val on = connected || starting
-    val exit = config.currentExit
+    val onBackup by Tunnel.onBackup.collectAsState()
+    val exit = config.backup?.takeIf { onBackup } ?: config.currentExit
 
     val subtitle = when (val s = state) {
         is MqvpnState.Connected -> {
-            val up = live.lanes.count { it.status == 1 }
+            val up = live.lanes.count { it.inUse }
             val since = s.tunnelInfo.connectedAtMs
             val time = if (since > 0) " · " + formatDuration(System.currentTimeMillis() - since) else ""
             "Bonding $up ${if (up == 1) "line" else "lines"} through ${exit?.name ?: "your exit"}$time"
@@ -187,6 +188,15 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                     )
                 }
             }
+        }
+        if (onBackup && on) {
+            val main = config.currentExit?.name ?: "your server"
+            Banner(
+                if (connected) "On your backup server, ${exit?.name}: $main didn't answer."
+                else "$main didn't answer: trying your backup server, ${exit?.name}.",
+                action = "Go back",
+                color = Warn,
+            ) { Tunnel.reconnect("Going back to $main…") }
         }
         // MARK: Bond Tun / Faxe Tun
         val faxe = profile.string(K.mode).lowercase() == "faxe-tun"
@@ -283,7 +293,7 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                     } else {
                         ActionRow(
                             "No iPhone cellular to borrow yet",
-                            "On the iPhone: join this phone's Wi-Fi hotspot, connect Bondtun, and turn on Lines → Share this device's cellular.",
+                            "On the iPhone: join this phone's Wi-Fi hotspot, connect Bondtun, and turn on Lines → Share this device's cellular. The Links tab shows what was found.",
                         )
                     }
                 }
@@ -427,7 +437,7 @@ private fun ModeButton(title: String, selected: Boolean, modifier: Modifier, onC
 }
 
 @Composable
-private fun LaneRow(lane: LaneLive, share: Float) {
+internal fun LaneRow(lane: LaneLive, share: Float) {
     val statusColor = when (lane.status) {
         1 -> Accent
         3 -> Sky

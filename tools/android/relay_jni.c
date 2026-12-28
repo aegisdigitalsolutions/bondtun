@@ -65,6 +65,30 @@ RELAY_FN(relaySocket)(JNIEnv *env, jobject thiz)
     return fd;
 }
 
+/* relaySetName(name in UTF-8): this phone's name, sent with every probe and
+ * hello from now on. Any thread. */
+JNIEXPORT void JNICALL
+RELAY_FN(relaySetName)(JNIEnv *env, jobject thiz, jbyteArray name)
+{
+    (void)thiz;
+    char buf[BT_NAME_MAX + 1] = {0};
+    jsize n = name ? (*env)->GetArrayLength(env, name) : 0;
+    if (n > BT_NAME_MAX) n = BT_NAME_MAX;
+    if (n > 0) (*env)->GetByteArrayRegion(env, name, 0, n, (jbyte *)buf);
+    bt_relay_set_name(buf);
+}
+
+/* clientSetPathPriority(client, handle, level) -> 0 or an error: 1 fill this
+ * line first, -1 last, 0 normal (engine-patches.sh 21). Not only borrowed ones. */
+JNIEXPORT jint JNICALL
+RELAY_FN(clientSetPathPriority)(JNIEnv *env, jobject thiz, jlong client, jlong handle, jint level)
+{
+    (void)env;
+    (void)thiz;
+    return mqvpn_client_bondtun_set_path_priority((mqvpn_client_t *)(intptr_t)client,
+                                                  (mqvpn_path_handle_t)handle, level);
+}
+
 /* relayProbe(fd, lender ip, token) -> 0 or -1: asks an address for its lines. */
 JNIEXPORT jint JNICALL
 RELAY_FN(relayProbe)(JNIEnv *env, jobject thiz, jint fd, jbyteArray ip, jbyteArray token)

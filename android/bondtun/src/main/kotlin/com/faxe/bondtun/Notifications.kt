@@ -67,6 +67,7 @@ class BondtunApplication : Application() {
         ConfigStore.init(this)
         // after ConfigStore: the first profile is made from the settings saved there
         ProfileStore.init(this)
+        ServerControl.init(this)
         Notifications.ensureChannels(this)
         Tunnel.init(this)
         SuperNetwork.init(this, Tunnel.appScope)

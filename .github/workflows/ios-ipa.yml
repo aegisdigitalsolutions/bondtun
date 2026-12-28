@@ -7,9 +7,10 @@ on:
   push:
     # Everything the iPhone app is built from: its own code, the C relay it
     # compiles in (relay/bt_relay.*), the pinned engine and Bondtun's engine
-    # patches, and this workflow. The Go lender (core/, mobile/) is Android
-    # only, so Go-only changes never send a new build to TestFlight.
-    paths: ['ios/**', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', '.github/workflows/ios-ipa.yml']
+    # patches, the server control's Go part and terminal page, and this
+    # workflow. The Go lender (core/, mobile/) is Android only, so changes to
+    # it never send a new build to TestFlight.
+    paths: ['ios/**', 'serverctl/**', 'terminal/terminal.html', 'relay/*.c', 'relay/*.h', 'engine.lock', 'tools/engine-patches.sh', 'tools/engine/**', '.github/workflows/ios-ipa.yml']
 
 jobs:
   ipa:
@@ -72,6 +73,24 @@ jobs:
           cd engine/mqvpn && ./ios/build-ios.sh all
           ls -la ios/build
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      # Go on a copy: gomobile adds itself to go.mod, which stays as committed.
+      - name: Server control library (Go → Serverctl.xcframework)
+        run: |
+          W="$RUNNER_TEMP/serverctl"; mkdir -p "$W"
+          cp -R go.mod go.sum serverctl "$W/"
+          cd "$W"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          go get golang.org/x/mobile/bind@latest
+          gomobile init
+          gomobile bind -target=ios -iosversion 16.0 -o "$GITHUB_WORKSPACE/ios/Frameworks/Serverctl.xcframework" ./serverctl
+
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -118,6 +137,7 @@ jobs:
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
           PROFILE_APP_B64: ${{ secrets.PROFILE_APP_B64 }}
           PROFILE_TUNNEL_B64: ${{ secrets.PROFILE_TUNNEL_B64 }}
+          PROFILE_WIDGET_B64: ${{ secrets.PROFILE_WIDGET_B64 }}
         run: |
           set -euo pipefail
           W="$RUNNER_TEMP/sign"; mkdir -p "$W"
@@ -154,9 +174,10 @@ jobs:
               'application-identifier': appid,
               'com.apple.developer.team-identifier': team,
               'com.apple.developer.networking.networkextension': ['packet-tunnel-provider'],
-              'keychain-access-groups': [f"{team}.{base}"],
               'get-task-allow': ent.get('get-task-allow', False),
           }
+          if not want.endswith('.widget'):
+              out['keychain-access-groups'] = [f"{team}.{base}"]
           if ent.get('beta-reports-active'):
               out['beta-reports-active'] = True
           # More memory for the tunnel, only when its own App ID has the
@@ -169,8 +190,18 @@ jobs:
                   print('::notice::Tunnel signed WITH increased-memory-limit (Home shows what iOS actually allows)')
               else:
                   print('::warning::Tunnel profile has no Increased Memory Limit: the tunnel keeps 50 MB')
+          # Wi-Fi Aware (More → Switches → Wi-Fi Aware test), only where the profile has
+          # it. Without it the test says so and everything else is the same.
+          aware = 'com.apple.developer.wifi-aware'
+          if want == base or want.endswith('.tunnel'):
+              part = 'Tunnel' if want.endswith('.tunnel') else 'App'
+              if ent.get(aware):
+                  out[aware] = ent[aware]
+                  print(f'::notice::{part} signed WITH Wi-Fi Aware')
+              else:
+                  print(f'::warning::{part} profile has no Wi-Fi Aware: its half of the Wi-Fi Aware test is off')
           plistlib.dump(out, open(sys.argv[2], 'wb'))
-          print(want, '->', prof['Name'], '| keychain group', out['keychain-access-groups'][0])
+          print(want, '->', prof['Name'], '| keychain group', out.get('keychain-access-groups', ['none'])[0])
           PYEOF
           }
           mkent "$W/app.mobileprovision" "$W/app.ent" "$APP_ID"
@@ -180,10 +211,25 @@ jobs:
           EXT="$APP/PlugIns/BondtunTunnel.appex"
           cp "$W/tunnel.mobileprovision" "$EXT/embedded.mobileprovision"
           cp "$W/app.mobileprovision" "$APP/embedded.mobileprovision"
+          # The widget needs its own App ID and profile. Without them it is
+          # left out, and the rest ships as before.
+          WID="$APP/PlugIns/BondtunWidget.appex"
+          if [ -n "${PROFILE_WIDGET_B64:-}" ]; then
+            echo "$PROFILE_WIDGET_B64" | base64 -D > "$W/widget.mobileprovision"
+            mkent "$W/widget.mobileprovision" "$W/widget.ent" "$APP_ID.widget"
+            cp "$W/widget.mobileprovision" "$WID/embedded.mobileprovision"
+          else
+            echo "::warning::No PROFILE_WIDGET_B64 secret: this build has no Home Screen widget"
+            rm -rf "$WID"
+          fi
           rm -rf "$EXT/_CodeSignature" "$APP/_CodeSignature"
           find "$APP" \( -name "*.dylib" -o -name "*.framework" \) | while read -r f; do
             codesign -f -s "$IDENT" --keychain "$KC" "$f"; done
           codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/tunnel.ent" "$EXT"
+          if [ -d "$WID" ]; then
+            rm -rf "$WID/_CodeSignature"
+            codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/widget.ent" "$WID"
+          fi
           codesign -f -s "$IDENT" --keychain "$KC" --generate-entitlement-der --entitlements "$W/app.ent" "$APP"
           codesign --verify --deep --strict "$APP"
 

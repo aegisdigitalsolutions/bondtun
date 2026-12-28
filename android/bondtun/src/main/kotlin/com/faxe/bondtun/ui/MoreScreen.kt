@@ -32,12 +32,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.faxe.bondtun.AwareTest
+import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.Fix
 import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.Reliability
+import com.faxe.bondtun.ServerControl
 import com.faxe.bondtun.VpnFlags
+import com.faxe.bondtun.bluetooth
 import com.faxe.bondtun.goDirectAfterSec
+import com.faxe.bondtun.profile.K
 import com.mqvpn.sdk.core.MqvpnSdk
 
 private fun startScreen(ctx: Context, intent: Intent) {
@@ -67,10 +72,89 @@ fun MoreScreen() {
     var showLicenses by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     val log by EventLog.entries.collectAsState()
+    val profile by ProfileStore.profile.collectAsState()
+    val values = profile.values
+    val config by ConfigStore.config.collectAsState()
     val unrestricted =
         ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
-    Screen("More", "Battery, Android's VPN settings, the log and versions. Every Bondtun setting is in Profile.") {
+    Screen("More", "Switches, battery, Android's VPN settings, the log and versions. Every other Bondtun setting is in Profile.") {
+        // The parts of Bondtun that act by themselves, each with its own
+        // switch: the same ones, in the same order, as in the iPhone app.
+        Panel(
+            "Switches",
+            footer = "For this phone, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test and the two server ones don't). " +
+                "Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.",
+        ) {
+            ToggleRow(
+                "Stay connected",
+                "Bondtun comes back by itself after a drop. After a restart, that is Android's Always-on VPN, below.",
+                checked = values.bool(K.autoReconnect),
+            ) { ProfileStore.set(K.autoReconnect, if (it) null else "false") }
+            RowDivider()
+            ToggleRow(
+                "Internet over Bluetooth",
+                "An extra line for uploads while a phone shares its internet over Bluetooth.",
+                checked = values.bluetooth,
+            ) { ProfileStore.set(K.bluetooth, if (it) null else "off") }
+            RowDivider()
+            ToggleRow(
+                "Calls on their own line",
+                "While you talk on a SIP call, everything else uses the other lines.",
+                checked = values.string(K.callLine) != "off",
+            ) { ProfileStore.set(K.callLine, if (it) null else "off") }
+            RowDivider()
+            ToggleRow(
+                "Move uploads off a weak line",
+                "When a line can barely send, uploads go on a better one.",
+                checked = values.bool(K.rescueUploads),
+            ) { ProfileStore.set(K.rescueUploads, if (it) null else "false") }
+            RowDivider()
+            ToggleRow(
+                "Lighter download confirmations",
+                "Keeps downloads fast when the upload is weak.",
+                checked = values.bool(K.thinConfirmations),
+            ) { ProfileStore.set(K.thinConfirmations, if (it) null else "false") }
+            RowDivider()
+            ToggleRow(
+                "Switch to the backup server by itself",
+                config.backup?.let { "To ${it.name}, when your server doesn't answer for 20 seconds. You go back by hand." }
+                    ?: "When your server doesn't answer for 20 seconds. Pick a backup server in Location first.",
+                checked = values.bool(K.autoSwitch),
+            ) { ProfileStore.set(K.autoSwitch, if (it) "true" else null) }
+            RowDivider()
+            ToggleRow(
+                "Wi-Fi Aware test",
+                "Try linking your devices with no hotspot. Test only: no line uses it yet.",
+                checked = values.bool(K.wifiAware),
+            ) {
+                ProfileStore.set(K.wifiAware, if (it) "true" else null)
+                if (!it) AwareTest.stop()
+            }
+            if (values.bool(K.wifiAware)) {
+                RowDivider()
+                AwareTestRow()
+            }
+            // kept on this phone only, never in the profile: a profile can't turn them on
+            val server by ServerControl.state.collectAsState()
+            RowDivider()
+            ToggleRow(
+                "Server buttons",
+                "Your server's status, log, restart and update, from here.",
+                checked = server.buttonsOn,
+            ) { ServerControl.setSwitches(buttons = it) }
+            RowDivider()
+            ToggleRow(
+                "Server terminal",
+                "Type anything on your server, like Termius.",
+                checked = server.terminalOn,
+            ) { ServerControl.setSwitches(terminal = it) }
+            if (server.buttonsOn || server.terminalOn) {
+                RowDivider()
+                ActionRow("Open Server", value = "Open", onClick = { ctx.startActivity(Intent(ctx, ServerActivity::class.java)) })
+            }
+        }
+
         val checks = Reliability.checks(
             unrestricted = unrestricted,
             backgroundRestricted = ctx.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true,
@@ -158,8 +242,8 @@ fun MoreScreen() {
 }
 
 private fun licenseText(ctx: Context): String {
-    val head = "Bondtun uses the mqvpn engine (Apache-2.0), xquic (Apache-2.0), BoringSSL, lwIP (BSD) " +
-        "and the Go runtime (BSD). Full texts:\n\n"
+    val head = "Bondtun uses the mqvpn engine (Apache-2.0), xquic (Apache-2.0), BoringSSL, lwIP (BSD), " +
+        "the Go runtime and x/crypto (BSD), and xterm.js (MIT). Full texts:\n\n"
     val files = runCatching { ctx.assets.list("licenses")?.sorted() }.getOrNull().orEmpty()
     if (files.isEmpty()) return head + "(not included in this build)"
     return head + files.joinToString("\n\n") { f ->

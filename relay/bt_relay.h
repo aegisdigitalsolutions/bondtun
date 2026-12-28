@@ -11,12 +11,16 @@
  *
  *   bonding device -> lender
  *     data    : 0xB7 | engine datagram
- *     hello   : 0x00 'H' ver | token[8] | uplink | fam(4|6) | addr | port(BE16)
- *     probe   : 0x00 'P' ver | token[8]
+ *     hello   : 0x00 'H' ver | token[8] | uplink | fam(4|6) | addr | port(BE16) | who
+ *     probe   : 0x00 'P' ver | token[8] | who
  *   lender -> bonding device
  *     data    : engine datagram, unchanged (QUIC packets never start with 0x00)
  *     ack     : 0x00 'A' ver | uplink | status
  *     offer   : 0x00 'O' ver | uplink mask | name length | name
+ *
+ * who = name length | name: the bonding device's own name, so the lender can
+ * leave one out by name and say who uses its lines. Optional: older versions
+ * don't send it, and older lenders ignore it.
  *
  * token = first 8 bytes of SHA-256("bondtun-relay|" + team key), computed by
  * the caller (CryptoKit / Go crypto/sha256): only devices
@@ -47,6 +51,11 @@ extern "C" {
 #define BT_ACK_DOWN 0      /* that uplink is not connected on the lender right now */
 #define BT_ACK_BADTOKEN 2  /* team key mismatch */
 
+/* Longest device name, in bytes; the app cuts at a character. */
+#define BT_NAME_MAX 31
+/* In an offer's uplink mask: this lender was told not to lend to you. */
+#define BT_OFFER_NOT_YOU 0x80
+
 /* ── bonding side: one relay path = one borrowed line ── */
 
 typedef struct {
@@ -56,6 +65,9 @@ typedef struct {
     uint64_t tx_datagrams, rx_datagrams, tx_bytes, rx_bytes;
 } bt_relay_status_t;
 
+/* This device's name, sent with every probe and hello from now on. */
+void bt_relay_set_name(const char *name);
+
 /* fd: a UDP socket the caller created, made non-blocking and bound to the
  * local-network interface (the caller owns and closes it). relay = the
  * lender's address; target = the exit server; uplink = which of the lender's
@@ -64,6 +76,9 @@ int bt_relay_path_new(int fd, const struct sockaddr *relay, socklen_t relay_len,
                       const struct sockaddr *target, socklen_t target_len, uint8_t uplink,
                       const uint8_t token[8], void **out_ctx);
 const mqvpn_path_ops_t *bt_relay_path_ops(void);
+/* Another exit server for this line: the lender hears of it in a hello right
+ * away. Engine thread. */
+int bt_relay_path_set_target(void *ctx, const struct sockaddr *target, socklen_t target_len);
 void bt_relay_path_free(void *ctx);  /* = ops.release; never closes the fd */
 
 /* Sends a hello (call every couple of seconds from the engine thread). */
@@ -116,6 +131,17 @@ bt_lender_t *bt_lender_start(const bt_lender_opts_t *opts);
 /* Marks an uplink usable or not (e.g. cellular went away). */
 void bt_lender_set_uplink(bt_lender_t *l, int uplink, int ifindex, const char *ifname);
 void bt_lender_get_stats(bt_lender_t *l, bt_lender_stats_t *out);
+/* The devices not to lend to, by name, one per line; the rest may borrow.
+ * One that is borrowing is told its line is down with its next hello. */
+void bt_lender_set_blocked(bt_lender_t *l, const char *names);
+
+typedef struct {
+    char name[BT_NAME_MAX + 1]; /* "": a version that doesn't say */
+    uint64_t up_bytes, down_bytes; /* since the lender started */
+} bt_borrower_t;
+
+/* The devices using this lender's lines now. Returns how many were filled in. */
+int bt_lender_borrowers(bt_lender_t *l, bt_borrower_t *out, int cap);
 /* Stops the thread and closes the upstream sockets (not listen_fd). */
 void bt_lender_stop(bt_lender_t *l);
 

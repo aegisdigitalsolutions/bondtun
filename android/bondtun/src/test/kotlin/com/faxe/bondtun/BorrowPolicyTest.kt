@@ -166,4 +166,85 @@ class BorrowPolicyTest {
         assertEquals("81eb1dd69b339e40", BorrowPolicy.token(" team ")!!.joinToString("") { "%02x".format(it) })
         assertNull(BorrowPolicy.token("  "))
     }
+
+    @Test
+    fun everyIphonesHotspotHasTheSameAddress() {
+        val p = BorrowPolicy(1000, 0)
+        val wifi = BorrowPolicy.key("172.20.10.1", null)
+        val bluetooth = BorrowPolicy.key("172.20.10.1", 7)
+        p.added(wifi, p.offer(wifi, "Jeffrey", 1, 0)!!, 0)
+        assertEquals("AT&T cell", p.offer(bluetooth, "AT&T", 1, 0))
+        // but the same device over both is one line
+        assertNull(p.offer(bluetooth, "Jeffrey", 1, 0))
+        assertEquals("172.20.10. cell", p.offer(bluetooth, "", 1, 0))
+    }
+
+    @Test
+    fun movesFromBluetoothToWifiOnceItSettles() {
+        val p = BorrowPolicy(1000, 0)
+        val slow = BorrowPolicy.key("172.20.10.1", 7)
+        val fast = "192.168.43.20"
+        assertNull(p.replaces(fast, "iPhone", 1, 0)) // no line yet
+        p.added(slow, p.offer(slow, "iPhone", 1, 0)!!, 0)
+        assertNull(p.replaces(slow, "iPhone", 1, 1000))
+        assertNull(p.replaces(fast, "iPhone", 1, 5000))
+        assertNull(p.replaces(fast, "iPad", 1, 14_000)) // another device
+        assertEquals(slow, p.replaces(fast, "iPhone", 1, 15_000))
+        p.removed(slow)
+        assertEquals("iPhone cell", p.offer(fast, "iPhone", 1, 15_000))
+        p.added(fast, "iPhone cell", 15_000)
+        assertNull(p.replaces(slow, "iPhone", 1, 60_000)) // never back while Wi-Fi works
+    }
+
+    @Test
+    fun aLinkThatComesAndGoesIsNotFollowed() {
+        val p = BorrowPolicy(1000, 0)
+        val slow = BorrowPolicy.key("172.20.10.1", 7)
+        p.added(slow, p.offer(slow, "iPhone", 1, 0)!!, 0)
+        assertNull(p.replaces("192.168.43.20", "iPhone", 1, 5000))
+        assertNull(p.replaces("192.168.43.20", "iPhone", 1, 60_000))
+        assertEquals(slow, p.replaces("192.168.43.20", "iPhone", 1, 70_000))
+    }
+
+    @Test
+    fun aSilentLinkIsLeftForAnother() {
+        val p = BorrowPolicy(1000, 0)
+        val bluetooth = BorrowPolicy.key("172.20.10.1", 7)
+        p.added(phone, p.offer(phone, "iPhone", 1, 30_000)!!, 30_000)
+        assertTrue(p.probeDue(38_000))
+        assertNotNull(p.check(phone, 39_000, good.copy(ackedAgoMs = 9000)))
+        p.removed(phone)
+        assertTrue(p.probeDue(39_100)) // asks at once
+        assertNull(p.offer(phone, "iPhone", 1, 39_200))
+        assertEquals("iPhone cell", p.offer(bluetooth, "iPhone", 1, 39_200))
+    }
+
+    @Test
+    fun aLaggyLineRestsOnEveryLink() {
+        val p = borrowing()
+        val slow = good.copy(srttMs = 3000)
+        assertNull(p.check(phone, 6000, slow))
+        assertNotNull(p.check(phone, 11_000, slow))
+        p.removed(phone)
+        assertNull(p.offer(BorrowPolicy.key("172.20.10.1", 7), "iPhone", 1, 12_000))
+    }
+
+    @Test
+    fun whoIsOnALink() {
+        assertTrue(LocalLinks.sameNet("172.20.10.1", "172.20.10.4", 28))
+        assertFalse(LocalLinks.sameNet("172.20.10.17", "172.20.10.4", 28))
+        assertFalse(LocalLinks.sameNet("nonsense", "172.20.10.4", 28))
+    }
+
+    @Test
+    fun bluetoothInternetOfAPhoneAlreadyBorrowedIsTheSameSim() {
+        // the iPhone answers on the Bluetooth link 7, and the S26's hotspot
+        val seen = mapOf(BorrowPolicy.key("172.20.10.1", 7) to "iPhone", "192.168.43.20" to "iPhone", "192.168.43.21" to "iPad")
+        val iphone = BorrowPolicy.label("iPhone", "")
+        assertTrue(BorrowPolicy.covers(7, seen, setOf(iphone))) // borrowed over Bluetooth or the hotspot alike
+        assertFalse(BorrowPolicy.covers(7, seen, emptySet())) // not borrowed, or it stopped answering
+        assertFalse(BorrowPolicy.covers(7, seen, setOf(BorrowPolicy.label("iPad", "")))) // another phone's cellular
+        assertFalse(BorrowPolicy.covers(77, seen, setOf(iphone))) // another link
+        assertFalse(BorrowPolicy.covers(7, mapOf("192.168.43.20" to "iPhone"), setOf(iphone))) // nobody known at its other end
+    }
 }

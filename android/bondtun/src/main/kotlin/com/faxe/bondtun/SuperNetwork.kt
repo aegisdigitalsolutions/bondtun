@@ -122,7 +122,8 @@ object SuperNetwork {
     }
 
     private suspend fun hello(serverIp: String) {
-        val key = ConfigStore.config.value.currentExit?.key?.trim().orEmpty()
+        val exit = Tunnel.exitInUse ?: return
+        val key = exit.key.trim()
         if (key.isEmpty() || serverIp.isEmpty()) return
         val profile = ProfileStore.profile.value.values
         val body = ConfigStore.json.encodeToString(NetHello.serializer(), helloFor(profile))
@@ -139,7 +140,8 @@ object SuperNetwork {
                     } else {
                         status.value.copy(error = "The server's answer didn't make sense.")
                     }
-                    if (list != null) syncProfile(serverIp, key, list.profile)
+                    // the backup server, there for a while: its shared profile is nobody's
+                    if (list != null && !Tunnel.onBackup.value) syncProfile(serverIp, exit, list.profile)
                 } else if (code == 404) {
                     status.value = status.value.copy(
                         error = "Your server doesn't have the super network yet: run tools/exit-server.sh on it.",
@@ -168,8 +170,12 @@ object SuperNetwork {
      * made here goes to the server; a version this phone hasn't taken is
      * fetched and taken. A miss is tried again at the next hello.
      */
-    private suspend fun syncProfile(serverIp: String, key: String, serverVersion: String?) {
-        val step = SharedProfile.step(serverVersion, ProfileStore.sharedApplied, ProfileStore.unsentChanges > 0)
+    private suspend fun syncProfile(serverIp: String, exit: Exit, serverVersion: String?) {
+        val key = exit.key.trim()
+        val step = SharedProfile.step(
+            serverVersion, ProfileStore.sharedApplied, ProfileStore.unsentChanges > 0,
+            otherServer = ProfileStore.sharedWith.let { it.isNotEmpty() && it != exit.host },
+        )
         if (step == SharedProfile.Step.NONE) return
         withContext(Dispatchers.IO) {
             runCatching {
@@ -182,7 +188,7 @@ object SuperNetwork {
                     val (code, text) = request(serverIp, key, "PUT", "/v1/profile", body)
                     val answer = runCatching { ConfigStore.json.decodeFromString(NetProfile.serializer(), text) }.getOrNull()
                     if (code == 200 && answer != null && answer.version.isNotEmpty()) {
-                        ProfileStore.sharedSent(answer.version, sentAt)
+                        ProfileStore.sharedSent(answer.version, sentAt, exit.host)
                         profileNote("Profile: sent to your server; your other devices take it within 15 s")
                     } else {
                         profileNote("Profile: your server doesn't share profiles yet (run tools/exit-server.sh on it)")
@@ -192,7 +198,7 @@ object SuperNetwork {
                     val shared = runCatching { ConfigStore.json.decodeFromString(NetProfile.serializer(), text) }.getOrNull()
                     val sharedText = shared?.profile
                     if (code == 200 && sharedText != null && shared.version.isNotEmpty()) {
-                        ProfileStore.takeShared(sharedText, shared.version)
+                        ProfileStore.takeShared(sharedText, shared.version, exit.host)
                         profileNote("Profile: took the one your server shares (this phone's Lines and skip list kept)")
                     }
                 }

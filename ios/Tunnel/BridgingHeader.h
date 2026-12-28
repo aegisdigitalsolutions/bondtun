@@ -42,6 +42,11 @@ void mqvpn_bondtun_set_faxe_mtu(int mtu);
 void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 /* engine-patches.sh 11: seconds of silence before the connection counts as dead; 0 keeps stock (120 s). */
 void mqvpn_bondtun_set_dead_after(uint32_t ms);
+/* engine-patches.sh 17: the line calls run on; 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed, 4 off. */
+void mqvpn_bondtun_set_call_line(int line);
+/* engine-patches.sh 16 and 19: rescue-uploads and thin-confirmations; 0 off. */
+void xqc_bondtun_set_rescue_uploads(int on);
+void xqc_bondtun_set_thin_acks(int on);
 // BBR2 / BBR numbers (tools/engine-patches.sh, tools/engine/cc_knobs.tsv):
 // algo "bbr2" or "bbr", the profile key, its value. 0 set, -1 unknown, -2 physically
 // impossible (below the lowest, too big for the engine, not a number).
@@ -62,5 +67,10 @@ void mqvpn_bondtun_upload_stats(uint64_t *rate_bps, uint64_t *delivered_bps);
 // phone has refused every send on it, ms; 0 if its last send went through; -1 if
 // there is no such line. Tick thread.
 int mqvpn_bondtun_send_refused_ms(mqvpn_client_t *c, mqvpn_path_handle_t path);
+// Another server for a client that isn't connected (tools/engine-patches.sh section 20).
+// 0: switched, trying it now; -1: not now, nothing changed. Tick thread, never from a callback.
+int mqvpn_bondtun_switch_server(mqvpn_client_t *c, const char *host, int port, const char *sni,
+                                const char *key, int insecure, const char *pin,
+                                const struct sockaddr *addr, socklen_t addrlen);
 
 #endif

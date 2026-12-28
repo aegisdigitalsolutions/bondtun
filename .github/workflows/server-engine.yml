@@ -37,6 +37,8 @@ jobs:
           "$RUNNER_TEMP/server_tuning_test"
           cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/keep_session_test" tools/engine/keep_session_test.c
           "$RUNNER_TEMP/keep_session_test"
+          cc -std=c11 -Wall -Wextra -Werror -o "$RUNNER_TEMP/ack_thin_test" tools/engine/ack_thin_test.c
+          "$RUNNER_TEMP/ack_thin_test"
 
       - name: Apt mirror
         # The Azure mirror is often throttled and stalls apt (the engine's own CI drops it too).
@@ -75,22 +77,54 @@ jobs:
           "$RUNNER_TEMP/cc_conn_test"
 
       # A line that comes back (engine-patches.sh 14): running calls and
-      # downloads stay on their line, a dead line's still move; and the
+      # downloads stay on their line, a dead line's still move. A call's home
+      # line (17): the call keeps it, data stays off it while it runs. And the
       # engine's own scheduler tests on this build.
-      - name: Running traffic stays put when a line returns
+      - name: Calls keep their line; running traffic stays put when a line returns
         run: |
           sudo apt-get install -y -qq libcunit1-dev >/dev/null
           X="$ENG/third_party/xquic"
           B=$(sudo find "$X/third_party/boringssl/build" -name libssl.a | head -1)
           C=$(sudo find "$X/third_party/boringssl/build" -name libcrypto.a | head -1)
           build() {
-            sudo cc -std=gnu11 -O1 -I "$X" -I "$X/include" -I "$X/build/include" -I "$X/tests/unittest" \
+            sudo cc -std=gnu11 -O1 -I "$X" -I "$X/include" -I "$X/build/include" -I "$X/tests/unittest" -I tools/engine \
               -o "$@" "$X/build/libxquic-static.a" "$B" "$C" -lcunit -lm -lpthread -ldl -lstdc++
           }
           build "$RUNNER_TEMP/line_return_test" tools/engine/line_return_test.c
           "$RUNNER_TEMP/line_return_test"
+          # line priority (engine-patches.sh 21)
+          build "$RUNNER_TEMP/line_priority_test" tools/engine/line_priority_test.c
+          "$RUNNER_TEMP/line_priority_test"
+          # the Bluetooth line (engine-patches.sh 15): uploads only, no calls
+          build "$RUNNER_TEMP/bluetooth_line_test" tools/engine/bluetooth_line_test.c
+          "$RUNNER_TEMP/bluetooth_line_test"
+          # and kept alive, on a real connection (45 s)
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout "$RUNNER_TEMP/ka.key" -out "$RUNNER_TEMP/ka.crt" 2>/dev/null
+          mapfile -t L < <(sudo find "$ENG/build" -name libmqvpn.a -o -name liblwip_core.a)
+          sudo cc -std=gnu11 -O1 -I "$ENG/include" -I "$ENG/src" -o "$RUNNER_TEMP/bluetooth_keepalive_test" \
+            tools/engine/bluetooth_keepalive_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
+            "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
+          "$RUNNER_TEMP/bluetooth_keepalive_test" "$RUNNER_TEMP/ka.crt" "$RUNNER_TEMP/ka.key"
+          # the backup server (engine-patches.sh 20), between two real servers (25 s)
+          for i in 1 2; do
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=s$i" \
+              -keyout "$RUNNER_TEMP/sw$i.key" -out "$RUNNER_TEMP/sw$i.crt" 2>/dev/null
+            openssl x509 -in "$RUNNER_TEMP/sw$i.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
+              openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=' >"$RUNNER_TEMP/sw$i.pin"
+          done
+          sudo cc -std=gnu11 -O1 -I "$ENG/include" -I "$ENG/src" -o "$RUNNER_TEMP/server_switch_test" \
+            tools/engine/server_switch_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
+            "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
+          "$RUNNER_TEMP/server_switch_test" "$RUNNER_TEMP/sw1.crt" "$RUNNER_TEMP/sw1.key" "$(cat "$RUNNER_TEMP/sw1.pin")" \
+            "$RUNNER_TEMP/sw2.crt" "$RUNNER_TEMP/sw2.key" "$(cat "$RUNNER_TEMP/sw2.pin")"
+          build "$RUNNER_TEMP/call_line_test" tools/engine/call_line_test.c
+          "$RUNNER_TEMP/call_line_test"
           build "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test_main.c" "$X/tests/unittest/xqc_wlb_test.c"
           "$RUNNER_TEMP/wlb_test"
+          # upload data on a line that can barely send (engine-patches.sh 16)
+          build "$RUNNER_TEMP/stuck_upload_test" tools/engine/stuck_upload_test.c
+          "$RUNNER_TEMP/stuck_upload_test"
 
       # The engine's API tests, built with Bondtun's changes (and with
       # Bondtun's own tests that tools/engine-patches.sh adds to them).

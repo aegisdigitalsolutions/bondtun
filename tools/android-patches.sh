@@ -46,6 +46,11 @@ void mqvpn_bondtun_set_faxe_mtu(int mtu);
 void mqvpn_bondtun_set_hold_limit(uint32_t packets);
 /* Added to the engine by tools/engine-patches.sh section 11: dead-after. */
 void mqvpn_bondtun_set_dead_after(uint32_t ms);
+/* Added to the engine by tools/engine-patches.sh section 17: a call's home line. */
+void mqvpn_bondtun_set_call_line(int line);
+/* Sections 16 and 19: rescue-uploads and thin-confirmations. */
+void xqc_bondtun_set_rescue_uploads(int on);
+void xqc_bondtun_set_thin_acks(int on);
 /* Added to the engine by tools/engine-patches.sh: BBR2 / BBR numbers (tools/engine/cc_knobs.tsv). */
 int mqvpn_bondtun_set_cc_value(const char *algo, const char *name, double value);
 void mqvpn_bondtun_reset_cc_values(void);
@@ -148,6 +153,23 @@ JNI_FN(bondtunSetDeadAfter)(JNIEnv *env, jobject thiz, jint ms)
     mqvpn_bondtun_set_dead_after(ms > 0 ? (uint32_t)ms : 0);
 }
 
+JNIEXPORT void JNICALL
+JNI_FN(bondtunSetCallLine)(JNIEnv *env, jobject thiz, jint line)
+{
+    (void)env;
+    (void)thiz;
+    mqvpn_bondtun_set_call_line(line);
+}
+
+JNIEXPORT void JNICALL
+JNI_FN(bondtunSetUplinkHelp)(JNIEnv *env, jobject thiz, jboolean rescue_uploads, jboolean thin_acks)
+{
+    (void)env;
+    (void)thiz;
+    xqc_bondtun_set_rescue_uploads(rescue_uploads);
+    xqc_bondtun_set_thin_acks(thin_acks);
+}
+
 JNIEXPORT jint JNICALL
 JNI_FN(bondtunSetCcValue)(JNIEnv *env, jobject thiz, jstring algo, jstring name, jdouble value)
 {
@@ -234,6 +256,12 @@ patch(BRIDGE, anchor, anchor + """
     /** Silence before the connection counts as dead, ms (engine-patches.sh section 11), process-wide; 0 keeps stock (120 s). */
     external fun bondtunSetDeadAfter(ms: Int)
 
+    /** The line calls run on (engine-patches.sh section 17), process-wide: 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed, 4 off. */
+    external fun bondtunSetCallLine(line: Int)
+
+    /** rescue-uploads and thin-confirmations (engine-patches.sh sections 16 and 19), process-wide. */
+    external fun bondtunSetUplinkHelp(rescueUploads: Boolean, thinAcks: Boolean)
+
     /** One BBR2 / BBR number (engine-patches.sh, tools/engine/cc_knobs.tsv): 0 set, -1 unknown, -2 out of range. */
     external fun bondtunSetCcValue(algo: String, name: String, value: Double): Int
 
@@ -277,6 +305,11 @@ patch(CONFIG, "    val serverPin: String? = null,\n) : Parcelable {\n",
     val holdPackets: Int = 0,
     /** Dead-after (engine-patches.sh section 11): ms of silence before the connection counts as dead; 0 keeps stock. */
     val deadAfterMs: Int = 0,
+    /** The line calls run on (engine-patches.sh section 17): 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed, 4 off. */
+    val callLine: Int = 1,
+    /** rescue-uploads and thin-confirmations (engine-patches.sh sections 16 and 19). */
+    val rescueUploads: Boolean = true,
+    val thinConfirmations: Boolean = true,
     /** BBR2 / BBR numbers ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double> = emptyMap(),
     /** Upload limit and follow-% (engine-patches.sh section 6); 0 turns each off. */
@@ -335,6 +368,8 @@ patch(TUNNEL,
             NativeBridge.bondtunSetFaxeMtu(config.faxeMtu)
             NativeBridge.bondtunSetHoldLimit(config.holdPackets)
             NativeBridge.bondtunSetDeadAfter(config.deadAfterMs)
+            NativeBridge.bondtunSetCallLine(config.callLine)
+            NativeBridge.bondtunSetUplinkHelp(config.rescueUploads, config.thinConfirmations)
             // BBR2 / BBR numbers: the protocol's first, then the profile's
             NativeBridge.bondtunResetCcValues()
             for ((k, v) in config.ccValues.toSortedMap()) {
@@ -749,7 +784,10 @@ patch(REACTOR_H,
       " * 0, or -1 when this is no borrowed line in use. */\n"
       "int mqvpn_android_reactor_relay_hello(mqvpn_android_reactor_t *r, mqvpn_path_handle_t handle);\n"
       "int mqvpn_android_reactor_relay_status(mqvpn_android_reactor_t *r, mqvpn_path_handle_t handle,\n"
-      "                                       bt_relay_status_t *out);\n",
+      "                                       bt_relay_status_t *out);\n"
+      "/* All of them forward to another server from now on (section 11). */\n"
+      "void mqvpn_android_reactor_relay_set_server(mqvpn_android_reactor_t *r,\n"
+      "                                            const struct sockaddr *server, socklen_t server_len);\n",
       "reactor.h: borrowed lines")
 patch(REACTOR,
       "    char tag[16];\n} entry_t;\n",
@@ -828,6 +866,10 @@ patch(BRIDGE,
       "    external fun bondtunResetCcValues()\n\n"
       "    /** Borrowed lines (tools/android/relay_jni.c): a socket for one, or for the search; -1: none. Any thread. */\n"
       "    external fun relaySocket(): Int\n\n"
+      "    /** This phone's name in UTF-8, sent to every lender from now on. Any thread. */\n"
+      "    external fun relaySetName(name: ByteArray)\n\n"
+      "    /** Fill this line first (1) or last (-1); 0 normal (tools/engine-patches.sh 21). */\n"
+      "    external fun clientSetPathPriority(client: Long, handle: Long, level: Int): Int\n\n"
       "    /** Asks the device at [ip] (4 bytes) which lines it lends. */\n"
       "    external fun relayProbe(fd: Int, ip: ByteArray, token: ByteArray): Int\n\n"
       "    /** The next answer: 4 bytes of address, the lines (1 cellular, 2 Wi-Fi), the name in UTF-8; null: none waiting. */\n"
@@ -847,6 +889,8 @@ patch(TUNNEL,
       "            reactorHandle, it, fd, name.toByteArray(), ip, token, if (backup) NativeBridge.PATH_FLAG_BACKUP else 0,\n"
       "        )\n"
       "    }\n\n"
+      "    internal fun setPathPriority(pathHandle: Long, level: Int): Int =\n"
+      "        live(ERR_INVALID_STATE) { NativeBridge.clientSetPathPriority(it, pathHandle, level) }\n\n"
       "    internal fun relayHello(pathHandle: Long): Int =\n"
       "        live(ERR_INVALID_STATE) { NativeBridge.relayHello(reactorHandle, pathHandle) }\n\n"
       "    internal fun relayStatus(pathHandle: Long): LongArray? =\n"
@@ -864,7 +908,7 @@ patch(CONFIG,
 import os
 BORROW = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/borrow"
 os.makedirs(BORROW, exist_ok=True)
-for f in ("BorrowPolicy.kt", "BorrowedLines.kt"):
+for f in ("BorrowPolicy.kt", "BorrowedLines.kt", "LinkPicks.kt", "LinePriority.kt"):
     shutil.copy(f"{TOOLS}/android/{f}", f"{BORROW}/{f}")
 patch(SESSION,
       "    private var bridge: TunnelBridge? = null\n",
@@ -874,6 +918,7 @@ patch(SESSION,
 patch(SESSION,
       "            pathManager = pm\n",
       "            pathManager = pm\n"
+      "            com.mqvpn.sdk.core.borrow.LinePriority(executor, t).start(scope) // Bondtun\n"
       "            // Bondtun: other devices' cellular, once this phone's own lines have the tunnel up\n"
       "            com.mqvpn.sdk.core.borrow.BorrowPolicy.token(config.borrowTeamKey)?.let { token ->\n"
       "                borrowed = com.mqvpn.sdk.core.borrow.BorrowedLines(\n"
@@ -895,4 +940,142 @@ patch(SESSION,
       "                pathManager?.closeAllFds() // sockets are ours; closed AFTER the destroy\n"
       "                borrowed?.close() // Bondtun: and the borrowed lines'\n",
       "Session: closes the borrowed lines")
+
+# 10. [Lines] bluetooth: Bluetooth internet as an extra line. The network
+# watcher announces it (bluetoothPathEnabled), and it joins with
+# MQVPN_PATH_FLAG_BACKUP under every scheduler: under wlb that makes it a line
+# for uploads (engine-patches.sh 15). LineRenewal.kt opens lines again that the
+# engine gave up on meanwhile.
+BLUETOOTH = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/bluetooth"
+os.makedirs(BLUETOOTH, exist_ok=True)
+shutil.copy(f"{TOOLS}/android/LineRenewal.kt", f"{BLUETOOTH}/LineRenewal.kt")
+PATHS = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/internal/PathManager.kt"
+patch(PATHS,
+      "    config.scheduler == MqvpnConfig.Scheduler.FAILOVER && when (path.type) {\n",
+      "    (config.scheduler == MqvpnConfig.Scheduler.FAILOVER || path.type == PathType.BLUETOOTH) && when (path.type) {\n",
+      "PathManager: Bluetooth is flagged under every scheduler")
+patch(PATHS,
+      "    private val pathFds = mutableMapOf<Long, Int>()           // pathHandle → fd\n",
+      "    private val pathFds = mutableMapOf<Long, Int>()           // pathHandle → fd\n\n"
+      "    /** Bondtun: the line on this network, if it has one. Engine thread. */\n"
+      "    fun handleOf(network: Network): Long? = pathHandles[network]\n",
+      "PathManager: which line a network has")
+patch(SESSION,
+      "            m.start { event -> scope.launch(Dispatchers.IO) { pm.handleEvent(event) } }\n",
+      "            m.start { event -> scope.launch(Dispatchers.IO) { pm.handleEvent(event) } }\n"
+      "            // Bondtun: lines given up on while Bluetooth keeps the tunnel up\n"
+      "            if (config.bluetoothPathEnabled) {\n"
+      "                com.mqvpn.sdk.core.bluetooth.BluetoothCompanion(\n"
+      "                    executor, t, m, pm,\n"
+      "                    covered = { network -> borrowed?.covers(network) == true },\n"
+      "                    log = service::onLog,\n"
+      "                ).start(scope)\n"
+      "            }\n",
+      "Session: opens given-up lines again next to Bluetooth")
+
+# 11. The backup server (profile: auto-switch, off by default): while a server
+# doesn't answer, the session moves its client to the other one
+# (engine-patches.sh 20, tools/android/BackupServer.kt) without the VPN service
+# stopping in between. Without a backup in the config nothing here runs.
+shutil.copy(f"{TOOLS}/android/backup_jni.c", f"{E}/android/sdk-native/src/main/jni/backup_jni.c")
+patch("android/sdk-native/src/main/jni/CMakeLists.txt",
+      "    relay_jni.c\n",
+      "    relay_jni.c\n    backup_jni.c\n",
+      "JNI: the backup server built in")
+patch(JNI,
+      "/* Bondtun: that address, for relay_jni.c. */\n",
+      "/* Bondtun: the client moved to another server (backup_jni.c). */\n"
+      "void bt_jni_set_server_addr(mqvpn_client_t *client, const struct sockaddr *addr, socklen_t len);\n"
+      "void\n"
+      "bt_jni_set_server_addr(mqvpn_client_t *client, const struct sockaddr *addr, socklen_t len)\n"
+      "{\n"
+      "    jni_ctx_t *ctx = ctx_lookup(client, 0);\n"
+      "    if (!ctx || len > sizeof(ctx->server)) return;\n"
+      "    memset(&ctx->server, 0, sizeof(ctx->server));\n"
+      "    memcpy(&ctx->server, addr, len);\n"
+      "    ctx->server_len = len;\n"
+      "}\n\n"
+      "/* Bondtun: that address, for relay_jni.c. */\n",
+      "JNI: the server's address after a switch")
+patch(BRIDGE,
+      "    external fun bondtunResetCcValues()\n",
+      "    external fun bondtunResetCcValues()\n\n"
+      "    /** Another server for a client that isn't connected (tools/android/backup_jni.c): 0, or -1 with nothing changed. */\n"
+      "    external fun switchServer(\n"
+      "        reactor: Long, client: Long, ip: ByteArray, host: String, port: Int, site: String, key: String, pin: String,\n"
+      "    ): Int\n",
+      "NativeBridge: the backup server")
+patch(TUNNEL,
+      "    fun connect(): Int = live(ERR_INVALID_STATE) { NativeBridge.clientConnect(it) }\n",
+      "    fun connect(): Int = live(ERR_INVALID_STATE) { NativeBridge.clientConnect(it) }\n\n"
+      "    /** Bondtun: tries [to], at [ip], from now on (backup/BackupServer.kt); not 0: not now, nothing changed. */\n"
+      "    internal fun switchServer(to: com.mqvpn.sdk.core.backup.ServerChoice, ip: ByteArray): Int = live(ERR_INVALID_STATE) {\n"
+      "        NativeBridge.switchServer(reactorHandle, it, ip, to.host, to.port, to.siteName, to.key, to.pin)\n"
+      "    }\n",
+      "MqvpnTunnel: the backup server")
+patch(CONFIG,
+      "    val borrowedLagLimitMs: Int = 0,\n",
+      "    val borrowedLagLimitMs: Int = 0,\n"
+      "    /** Where to go when the server doesn't answer (backup/BackupServer.kt); null: nowhere, wait for it. */\n"
+      "    val backupServer: com.mqvpn.sdk.core.backup.ServerChoice? = null,\n",
+      "MqvpnConfig: the backup server")
+BACKUP = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/backup"
+os.makedirs(BACKUP, exist_ok=True)
+shutil.copy(f"{TOOLS}/android/BackupServer.kt", f"{BACKUP}/BackupServer.kt")
+MACHINE = "android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/internal/SessionStateMachine.kt"
+patch(MACHINE,
+      "    fun started() = set(MqvpnState.Connecting)\n",
+      "    /** Bondtun: with a backup server a start that fails goes on trying. */\n"
+      "    var keepTrying = false\n\n"
+      "    /** Bondtun: true when another server is tried instead of ending the session. */\n"
+      "    var turnedAway: (Int) -> Boolean = { false }\n\n"
+      "    /** Bondtun: no connection, but one is being made. */\n"
+      "    val waiting: Boolean get() = !tearingDown && (last is MqvpnState.Connecting || last is MqvpnState.Reconnecting)\n\n"
+      "    /** Bondtun: no server is left to try. */\n"
+      "    fun giveUp(errorCode: Int) {\n"
+      "        terminal(MqvpnError.fromNativeCode(errorCode))\n"
+      "        stop()\n"
+      "    }\n\n"
+      "    fun started() = set(MqvpnState.Connecting)\n",
+      "SessionStateMachine: another server to try")
+patch(MACHINE,
+      "        // request-level failure (bad key, non-200, rejected cert): the QUIC\n",
+      "        if (!tearingDown && turnedAway(errorCode)) return // Bondtun\n"
+      "        // request-level failure (bad key, non-200, rejected cert): the QUIC\n",
+      "SessionStateMachine: turned away by one server")
+patch(MACHINE,
+      "        if (!established) {\n",
+      "        if (!established && !keepTrying) {\n",
+      "SessionStateMachine: a start that goes on trying")
+patch(SESSION,
+      "    private var bridge: TunnelBridge? = null\n",
+      "    private var switching: com.mqvpn.sdk.core.backup.ServerSwitching? = null // Bondtun: only with a backup server\n"
+      "    private var bridge: TunnelBridge? = null\n",
+      "Session: the backup server")
+patch(SESSION,
+      "            pathManager = pm\n",
+      "            pathManager = pm\n"
+      "            // Bondtun: the backup server, while the profile lets it switch by itself\n"
+      "            config.backupServer?.let { backup ->\n"
+      "                val main = com.mqvpn.sdk.core.backup.ServerChoice(\n"
+      "                    config.serverAddress, config.serverPort, config.tlsServerName.orEmpty(),\n"
+      "                    config.authKey, config.serverPin.orEmpty(),\n"
+      "                )\n"
+      "                val s = com.mqvpn.sdk.core.backup.ServerSwitching(\n"
+      "                    executor, t, main, backup,\n"
+      "                    waiting = { machine.waiting },\n"
+      "                    giveUp = machine::giveUp,\n"
+      "                    log = service::onLog,\n"
+      "                )\n"
+      "                switching = s\n"
+      "                machine.keepTrying = true\n"
+      "                machine.turnedAway = s::turnedAway\n"
+      "                s.start(scope)\n"
+      "            }\n",
+      "Session: starts watching the server")
+patch(SESSION,
+      "        machine.tearingDown()\n",
+      "        machine.tearingDown()\n"
+      "        switching?.close() // Bondtun\n",
+      "Session: stops watching the server")
 PY

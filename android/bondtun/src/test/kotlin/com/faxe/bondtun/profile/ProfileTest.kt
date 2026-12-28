@@ -340,6 +340,43 @@ class ProfileTest {
     }
 
     @Test
+    fun callsRunOnOwnCellularUnlessSet() {
+        assertEquals(1, engine("").callLine)
+        assertEquals(0, engine("[Lines]\ncall-line = auto").callLine)
+        assertEquals(1, engine("[Lines]\ncall-line = cellular").callLine)
+        assertEquals(2, engine("[Lines]\ncall-line = wifi").callLine)
+        assertEquals(3, engine("[Lines]\ncall-line = borrowed").callLine)
+        assertEquals(4, engine("[Lines]\ncall-line = off").callLine)
+    }
+
+    @Test
+    fun uplinkHelpIsOnUnlessSwitchedOff() {
+        assertTrue(engine("").rescueUploads)
+        assertTrue(engine("").thinConfirmations)
+        assertFalse(engine("[Engine]\nrescue-uploads = false").rescueUploads)
+        assertFalse(engine("[Engine]\nthin-confirmations = false").thinConfirmations)
+    }
+
+    /** More → Switches: each phone's own, whatever a pasted or updated profile says. */
+    @Test
+    fun switchesStayAsSetHere() {
+        val off = "[General]\nauto-reconnect = false\n\n[Engine]\nrescue-uploads = false\nthin-confirmations = false\n\n" +
+            "[Lines]\ncall-line = off\nbluetooth = off\n"
+        val on = "[General]\nauto-reconnect = true\n\n[Engine]\nrescue-uploads = true\n"
+        val kept = ProfileValues.of(ProfileCodec.pasteKeepingLocal(on, off))
+        for (id in listOf(K.autoReconnect, K.rescueUploads, K.thinConfirmations)) assertFalse(id, kept.bool(id))
+        assertEquals("off", kept.string(K.callLine))
+        assertEquals("off", kept.string(K.bluetooth))
+        val back = ProfileValues.of(ProfileCodec.pasteKeepingLocal(off, ""))
+        for (id in listOf(K.autoReconnect, K.rescueUploads, K.thinConfirmations)) assertTrue(id, back.bool(id))
+        // the Wi-Fi Aware test: off unless switched on here, and only here
+        val aware = "[Lines]\nwifi-aware = true\n"
+        assertFalse(ProfileValues.of(ProfileCodec.template()).bool(K.wifiAware))
+        assertFalse(ProfileValues.of(ProfileCodec.pasteKeepingLocal(aware, "")).bool(K.wifiAware))
+        assertTrue(ProfileValues.of(ProfileCodec.pasteKeepingLocal(on, aware)).bool(K.wifiAware))
+    }
+
+    @Test
     fun deadAfterIs20UnlessSet() {
         fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)
         assertEquals("20", ProfileKeys.byId.getValue(K.deadAfter).defaultValue) // not the engine's own 120 s
@@ -536,7 +573,7 @@ class ProfileTest {
     fun keysMatchTheIPhone() {
         // every key the iPhone has (ios/App/ProfileKeys.swift), so a pasted iPhone profile reads cleanly
         val iphoneKeys = listOf(
-            "general.location", "general.sni", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch", "general.go-direct-after",
+            "general.location", "general.backup-location", "general.auto-switch", "general.sni", "general.dns-server", "general.dns-boost", "general.ipv6", "general.kill-switch", "general.go-direct-after",
             "general.include-all-networks", "general.exclude-local-networks", "general.exclude-apns",
             "general.exclude-cellular-services", "general.exclude-device-communication", "general.enforce-routes",
             "general.disconnect-on-sleep", "general.auto-reconnect", "general.reconnect-interval", "general.on-demand",
@@ -546,10 +583,10 @@ class ProfileTest {
             "engine.reorder-profile", "engine.reorder-max-wait-ms", "engine.tcp-lane", "engine.tcp-lane-mode",
             "engine.tcp-lane-max-flows", "engine.tcp-lane-idle-timeout", "engine.reinjection",
             "engine.download-limit-mbps", "engine.multipath", "engine.path-mtu", "engine.pmtud", "engine.tun-mtu",
-            "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.memory-guard",
+            "engine.upload-queue", "engine.upload-fair-queue-kb", "engine.hold-limit", "engine.dead-after", "engine.rescue-uploads", "engine.thin-confirmations", "engine.memory-guard",
             "engine.upload-limit-mbps", "engine.follow-percent", "engine.follow-window-ms", "engine.follow-start-mbps",
             "engine.upload-burst-kb",
-            "lines.wifi", "lines.cellular", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
+            "lines.wifi", "lines.cellular", "lines.bluetooth", "lines.wifi-aware", "lines.call-line", "lines.borrow", "lines.borrowed-lines", "lines.borrowed-lag-limit-ms", "lines.share", "lines.team-key",
             "lines.device-name", "lines.peers",
             "bbr2.startup-gain", "bbr2.startup-cwnd-gain", "bbr2.startup-gain-on-loss", "bbr2.startup-loss-events",
             "bbr2.full-growth", "bbr2.full-rounds", "bbr2.drain-gain", "bbr2.cwnd-gain", "bbr2.pacing-gains",

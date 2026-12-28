@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,7 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
@@ -162,6 +165,37 @@ fun ChoiceRow(title: String, detail: String? = null, selected: Boolean, onClick:
         Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = Ink)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Dim)
+        }
+    }
+}
+
+/** A title and a few choices next to each other under it; one is always picked. */
+@Composable
+fun <T> PickRow(title: String, detail: String? = null, choices: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = Ink)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Dim)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((value, label) in choices) {
+                val on = value == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (on) AccentSoft else PanelHigh)
+                        .selectable(selected = on, role = Role.RadioButton) { onPick(value) }
+                        .padding(horizontal = 4.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (on) Accent else Ink,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
         }
     }
 }

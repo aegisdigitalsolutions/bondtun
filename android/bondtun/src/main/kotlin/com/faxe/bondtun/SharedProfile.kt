@@ -16,10 +16,14 @@ object SharedProfile {
      * What a hello round does about the shared profile: [serverVersion] is
      * the hello's answer (empty: the server has none), [applied] the version
      * this phone last took or sent, [changedHere] whether this phone's
-     * profile changed since.
+     * profile changed since. [otherServer]: this isn't the server that version
+     * was with. After a switch to the backup server this phone's profile goes
+     * along, instead of whatever old one that server still has (a copy of the
+     * main server has one from the day it was copied).
      */
-    fun step(serverVersion: String?, applied: String, changedHere: Boolean): Step = when {
+    fun step(serverVersion: String?, applied: String, changedHere: Boolean, otherServer: Boolean = false): Step = when {
         changedHere -> Step.PUSH
+        otherServer -> if (serverVersion == null || serverVersion == applied) Step.NONE else Step.PUSH
         !serverVersion.isNullOrEmpty() && serverVersion != applied -> Step.FETCH
         else -> Step.NONE
     }

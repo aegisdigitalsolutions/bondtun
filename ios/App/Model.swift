@@ -320,6 +320,27 @@ struct AppConfig: Codable, Equatable {
 
     mutating func select(_ exit: Exit) { values[K.location] = exit.name }
 
+    /// The locations that can stand in for the one in use: on another server,
+    /// and no countries (those leave from somewhere else on purpose).
+    var backupChoices: [Exit] {
+        guard let current = currentExit, current.relayed != true else { return [] }
+        return exits.filter { $0.relayed != true && $0.host != current.host }
+    }
+
+    /// The backup server, when the profile names one that can be it.
+    var backupExit: Exit? {
+        let name = string(K.backupLocation)
+        return name.isEmpty ? nil : backupChoices.first { $0.name == name }
+    }
+
+    /// Goes to the backup server by hand; the one in use becomes the backup,
+    /// so the same button goes back.
+    mutating func useBackup() {
+        guard let current = currentExit, let backup = backupExit else { return }
+        values[K.location] = backup.name
+        values[K.backupLocation] = current.name
+    }
+
     /// A name no other location has.
     func uniqueExitName(_ wanted: String, except id: UUID? = nil) -> String {
         let base = wanted.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "=", with: "-")
@@ -343,7 +364,7 @@ struct AppConfig: Codable, Equatable {
             if exit.name == exit.host { exit.name = old.name }
             if exit.flag == "🌐" { exit.flag = old.flag }
             exit.name = uniqueExitName(exit.name, except: exit.id)
-            if string(K.location) == old.name && old.name != exit.name { values[K.location] = exit.name }
+            renamed(old.name, to: exit.name)
             exits[i] = exit
         } else {
             exit.name = uniqueExitName(exit.name)
@@ -357,8 +378,14 @@ struct AppConfig: Codable, Equatable {
         guard let i = exits.firstIndex(where: { $0.id == edited.id }) else { return }
         var e = edited
         e.name = uniqueExitName(e.name, except: e.id)
-        if string(K.location) == exits[i].name && exits[i].name != e.name { values[K.location] = e.name }
+        renamed(exits[i].name, to: e.name)
         exits[i] = e
+    }
+
+    /// Settings that name a location follow its new name.
+    private mutating func renamed(_ old: String, to new: String) {
+        guard old != new else { return }
+        for id in [K.location, K.backupLocation] where string(id) == old { values[id] = new }
     }
 
     /// The [Lines] settings as the Lines screen edits them.
@@ -400,7 +427,7 @@ struct AppConfig: Codable, Equatable {
         var excludeDeviceCommunication = true
         var enforceRoutes = false
         var disconnectOnSleep = false
-        var onDemand = false
+        var onDemand = true
         var pauseOnWifi: [String] = []
         var pauseOnCellular = false
     }
@@ -438,6 +465,11 @@ struct AppConfig: Codable, Equatable {
         var d: [String: Any] = [:]
         ServerSettings(host: exit.host, port: exit.port, serverName: tunnelSiteName(for: exit),
                        authKey: exit.key, insecure: exit.insecure, pin: exit.pin).merged(into: &d)
+        if bool(K.autoSwitch), exit.id == currentExit?.id, let b = backupExit {
+            BackupServerSettings(name: b.name, server: ServerSettings(
+                host: b.host, port: b.port, serverName: tunnelSiteName(for: b),
+                authKey: b.key, insecure: b.insecure, pin: b.pin)).merged(into: &d)
+        }
 
         // Copied onto every line: copy-to-every-line, BOOST rule ports, and DNS with dns-boost.
         let copy = string(K.copyToEveryLine).lowercased()
@@ -494,6 +526,7 @@ struct AppConfig: Codable, Equatable {
         let name = string(K.deviceName)
         bt.deviceName = name.isEmpty ? "iPhone" : name
         bt.pathMTU = int(K.pathMTU) ?? 0
+        bt.bluetooth = string(K.bluetooth) != "off"
         bt.borrowedAsBackup = string(K.borrowedLines) == "backup"
         bt.borrowedLagLimitMs = int(K.borrowedLagLimit) ?? 1000
         bt.killSwitch = kill
@@ -518,6 +551,9 @@ struct AppConfig: Codable, Equatable {
         t.fairQueueBytes = int(K.fairQueueKB).map { EngineTuning.times($0, 1024) }
         t.holdLimitMB = int(K.holdLimit)
         t.deadAfterSec = int(K.deadAfter)
+        t.callLine = ["auto": 0, "cellular": 1, "wifi": 2, "borrowed": 3, "off": 4][string(K.callLine)] ?? 1
+        t.rescueUploads = bool(K.rescueUploads)
+        t.thinConfirmations = bool(K.thinConfirmations)
         t.memoryGuardMB = int(K.memoryGuard)
         t.uploadLimitBps = int(K.uploadLimit).flatMap { $0 > 0 ? EngineTuning.rate($0, times: 1_000_000) : nil }
         t.followPercent = int(K.followPercent).flatMap { $0 > 0 ? $0 : nil }

@@ -240,7 +240,8 @@ object ProfileCodec {
 
     /** Settings that belong to this phone, not to a profile copied from another device. */
     val deviceKeys: List<String> =
-        ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps
+        ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps +
+            K.autoReconnect + K.rescueUploads + K.thinConfirmations + K.autoSwitch // More → Switches
 
     /** This phone's choices that a pasted profile changes only when it sets them. */
     val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard, K.tunReader, K.threadPriority) +
@@ -449,6 +450,12 @@ data class EngineSettings(
     val holdPackets: Int,
     /** Silence before the connection counts as dead (engine-patches.sh 11), ms; 0: the engine's own 120 s. */
     val deadAfterMs: Int,
+    /** The line calls run on (engine-patches.sh 17): 0 the least delay, 1 own cellular, 2 own Wi-Fi, 3 borrowed, 4 off. */
+    val callLine: Int,
+    /** Uploads stuck on a line that can barely send go again on a better one (engine-patches.sh 16). */
+    val rescueUploads: Boolean,
+    /** Fewer download confirmations on the uplink (engine-patches.sh 19). */
+    val thinConfirmations: Boolean,
     /** [BBR2] / [BBR] numbers set in the profile ("bbr2.loss-threshold" to 10.0); unset ones keep the protocol's. */
     val ccValues: Map<String, Double>,
     /** Upload cap, bits a second, every line together (engine-patches.sh section 6); 0 = none. */
@@ -573,6 +580,9 @@ data class EngineSettings(
                     p.int(K.holdLimit) ?: ProfileKeys.byId.getValue(K.holdLimit).defaultValue!!.toInt(),
                 ),
                 deadAfterMs = clampInt(rate(p.int(K.deadAfter) ?: 0, 1000)),
+                callLine = listOf("auto", "cellular", "wifi", "borrowed", "off").indexOf(p.string(K.callLine)).let { if (it < 0) 1 else it },
+                rescueUploads = p.bool(K.rescueUploads),
+                thinConfirmations = p.bool(K.thinConfirmations),
                 ccValues = ccValues(p),
                 // as typed; 0 or less: off (the engine's own)
                 uploadLimitBps = rate(p.int(K.uploadLimit) ?: 0, 1_000_000),

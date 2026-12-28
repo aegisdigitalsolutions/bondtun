@@ -376,3 +376,86 @@ func TestLenderSpawnSurvivesPanic(t *testing.T) {
 		t.Fatal("read loop was not started again")
 	}
 }
+
+// "Only pull from it" on this phone: that device gets nothing here, the others
+// keep their lines, and turning it back on lets it borrow again.
+func TestLenderLeavesOutADeviceByName(t *testing.T) {
+	echo := udpEcho(t)
+	l, err := StartLender("127.0.0.1:0", "team", "S26", lendHost{mask: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	la, _ := net.ResolveUDPAddr("udp", l.Addr())
+	tok := LendToken("team")
+	who := func(name string) []byte { return append([]byte{byte(len(name))}, name...) }
+	dial := func() *net.UDPConn {
+		c, err := net.DialUDP("udp", nil, la)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	probe := func(c *net.UDPConn, name string) byte {
+		_, _ = c.Write(append(append([]byte{0x00, 'P', lendVer}, tok[:]...), who(name)...))
+		return readMsg(t, c)[3]
+	}
+	hello := func(c *net.UDPConn, name string) byte {
+		_, _ = c.Write(append(helloMsg(tok, LendCell, echo), who(name)...))
+		return readMsg(t, c)[4]
+	}
+	iphone, ipad, old := dial(), dial(), dial()
+	if hello(iphone, "AT&T | iPhone") != ackUp || hello(ipad, "iPad") != ackUp {
+		t.Fatal("both should borrow")
+	}
+	_, _ = iphone.Write([]byte{lendData, 1, 2, 3})
+	readMsg(t, iphone)
+	var st LenderStats
+	if err := json.Unmarshal([]byte(l.StatsJson()), &st); err != nil {
+		t.Fatal(err)
+	}
+	want := []LenderBorrower{{Name: "AT&T | iPhone", Up: 3, Down: 8}, {Name: "iPad"}}
+	if len(st.Borrowers) != 2 || st.Borrowers[0] != want[0] || st.Borrowers[1] != want[1] {
+		t.Fatalf("borrowers %+v", st.Borrowers)
+	}
+
+	l.SetBlocked("AT&T | iPhone\nMac")
+	if m := probe(iphone, "AT&T | iPhone"); m != offerNotYou {
+		t.Fatalf("offer to a device left out: %#x", m)
+	}
+	if hello(iphone, "AT&T | iPhone") != ackDown {
+		t.Fatal("a device left out still borrows")
+	}
+	_, _ = iphone.Write([]byte{lendData, 1})
+	_ = iphone.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if n, err := iphone.Read(make([]byte, 100)); err == nil {
+		t.Fatalf("%d bytes came back for a device left out", n)
+	}
+	if hello(ipad, "iPad") != ackUp || probe(ipad, "iPad") != 1 {
+		t.Fatal("the iPad lost its line")
+	}
+	// a version that doesn't say its name can't be told apart: as before
+	_, _ = old.Write(helloMsg(tok, LendCell, echo))
+	if m := readMsg(t, old); m[4] != ackUp {
+		t.Fatal("an older version should still borrow")
+	}
+
+	l.SetBlocked("")
+	if hello(iphone, "AT&T | iPhone") != ackUp {
+		t.Fatal("not lent to again")
+	}
+}
+
+func TestCutName(t *testing.T) {
+	for in, want := range map[string]string{
+		" S26 ":                             "S26",
+		"0123456789012345678901234567890":   "0123456789012345678901234567890",
+		"012345678901234567890123456789é":   "012345678901234567890123456789",
+		"01234567890123456789012345678é..x": "01234567890123456789012345678é",
+	} {
+		if got := CutName(in); got != want {
+			t.Errorf("CutName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

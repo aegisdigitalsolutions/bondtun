@@ -4,8 +4,12 @@ package com.faxe.bondtun
 import android.net.InetAddresses
 import android.net.Uri
 import com.faxe.bondtun.profile.EngineSettings
+import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.profile.ProfileValues
 import com.faxe.bondtun.profile.tunnelSiteName
+import com.mqvpn.sdk.core.backup.ServerChoice
+import com.mqvpn.sdk.core.borrow.LineRole
+import com.mqvpn.sdk.core.borrow.LinkPicks
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import java.net.InetAddress
 
@@ -80,10 +84,20 @@ object ServerLink {
  * same way the iPhone reads its own (profile/ProfileCodec.kt EngineSettings).
  * Profiles made from the S26's earlier setup give exactly what it ran before:
  * both lines from the first packet, each connection and call on one line, DNS
- * on every line at once, no TCP lane.
+ * on every line at once, no TCP lane. [backup]: where to go when [exit] doesn't
+ * answer, used only while the profile's auto-switch is on.
  */
-fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
+fun engineConfig(exit: Exit, profile: ProfileValues, picks: LinkPicks = LinkPicks(), backup: Exit? = null): MqvpnConfig {
     val e = EngineSettings.from(profile, relayed = exit.relayed)
+    // a main line picked in Links goes before the profile's scheduler and wifi/cellular
+    val picked = picks.main != null
+    fun on(line: String, profile: Boolean) = when (picks.role(line)) {
+        LineRole.MAIN -> true
+        LineRole.BACKUP -> profile || line == picks.backup
+        LineRole.OFF -> false
+        LineRole.TOGETHER -> profile
+    }
+    fun waits(line: String, profile: Boolean) = if (picked) picks.role(line) == LineRole.BACKUP else profile
     return MqvpnConfig(
         serverAddress = exit.host.trim(),
         serverPort = exit.port,
@@ -91,7 +105,7 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         serverPin = exit.pin.trim().ifEmpty { null },
         tlsServerName = tunnelSiteName(exit.pin, profile),
         multipathEnabled = e.multipath,
-        scheduler = when (e.scheduler) {
+        scheduler = if (picked) MqvpnConfig.Scheduler.FAILOVER else when (e.scheduler) {
             "wlb" -> MqvpnConfig.Scheduler.WLB
             "minrtt" -> MqvpnConfig.Scheduler.MIN_RTT
             "failover" -> MqvpnConfig.Scheduler.FAILOVER
@@ -129,13 +143,15 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         },
         pathMtu = e.pathMtu,
         pmtud = e.pmtud,
-        wifiPathEnabled = e.wifi,
-        cellularPathEnabled = e.cellular,
+        wifiPathEnabled = on(LinkPicks.WIFI, e.wifi),
+        cellularPathEnabled = on(LinkPicks.CELLULAR, e.cellular),
         ethernetPathEnabled = true,
-        wifiPathBackup = e.wifiBackup,
-        cellularPathBackup = e.cellularBackup,
-        ethernetPathBackup = false,
-        bluetoothPathBackup = false,
+        // with a backup line picked in Links, only the picked lines are used
+        bluetoothPathEnabled = profile.bluetooth && picks.usesOtherLines,
+        wifiPathBackup = waits(LinkPicks.WIFI, e.wifiBackup),
+        cellularPathBackup = waits(LinkPicks.CELLULAR, e.cellularBackup),
+        ethernetPathBackup = picked,
+        bluetoothPathBackup = true, // an extra line for uploads (tools/engine-patches.sh 15)
         // engine settings the stock SDK leaves out (tools/android-patches.sh)
         tunMtu = e.tunMtu,
         bbr2FastConvergence = e.bbr2FastConvergence,
@@ -150,6 +166,9 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         faxeMtu = e.faxeMtu,
         holdPackets = e.holdPackets,
         deadAfterMs = e.deadAfterMs,
+        callLine = e.callLine,
+        rescueUploads = e.rescueUploads,
+        thinConfirmations = e.thinConfirmations,
         ccValues = e.ccValues,
         uploadLimitBps = e.uploadLimitBps,
         followPercent = e.followPercent,
@@ -161,5 +180,9 @@ fun engineConfig(exit: Exit, profile: ProfileValues): MqvpnConfig {
         // [Lines] borrow-cellular: an iPhone's cellular as one more line
         borrowTeamKey = profile.borrowTeamKey,
         borrowedLagLimitMs = profile.borrowedLagLimitMs,
+        // the backup server, for a tunnel that reconnects
+        backupServer = backup?.takeIf { profile.bool(K.autoSwitch) && e.reconnect }?.let {
+            ServerChoice(it.host.trim(), it.port, tunnelSiteName(it.pin, profile).orEmpty(), it.key, it.pin.trim())
+        },
     )
 }

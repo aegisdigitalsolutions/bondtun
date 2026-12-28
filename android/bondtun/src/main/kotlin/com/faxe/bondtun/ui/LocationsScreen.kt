@@ -101,6 +101,30 @@ fun LocationsScreen() {
             RowDivider()
             ActionRow("Add from links", "Paste one link or the whole block", titleColor = Accent, onClick = { adding = true })
         }
+
+        val choices = config.backupChoices
+        if (choices.isNotEmpty()) {
+            Panel(
+                "Backup server",
+                footer = "Switching cuts calls and downloads for a moment. The server you leave becomes the backup, so the " +
+                    "same button takes you back. To have Bondtun switch by itself when your server is down, turn that on " +
+                    "in More → Switches.",
+            ) {
+                ChoiceRow("None", selected = config.backup == null) { ConfigStore.update { it.copy(backupExit = null) } }
+                for (e in choices) {
+                    ChoiceRow("${e.flag}  ${e.name}", "${e.host}:${e.port}", selected = e.id == config.backup?.id) {
+                        ConfigStore.update { it.copy(backupExit = e.id) }
+                    }
+                }
+                config.backup?.let { b ->
+                    RowDivider()
+                    ActionRow("Switch to ${b.name} now", titleColor = Accent, onClick = {
+                        ConfigStore.update { it.usingBackup() }
+                        Tunnel.reconnect("Switching to ${b.name}…")
+                    })
+                }
+            }
+        }
     }
 
     if (adding) {

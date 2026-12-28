@@ -325,6 +325,12 @@ final class MqvpnEngine: NSObject {
         mqvpn_bondtun_set_dead_after(UInt32(clamping: EngineTuning.times(tuning.deadAfterSec ?? 0, 1000)))
         let deadAfter = tuning.deadAfterSec.map { String($0) + " s" } ?? "120 s (the engine's own)"
         log.notice("[bondtun] dead after \(deadAfter, privacy: .public)")
+        // call-line (engine-patches.sh 17).
+        mqvpn_bondtun_set_call_line(Int32(clamping: tuning.callLine))
+        // rescue-uploads (16) and thin-confirmations (19).
+        xqc_bondtun_set_rescue_uploads(tuning.rescueUploads ? 1 : 0)
+        xqc_bondtun_set_thin_acks(tuning.thinConfirmations ? 1 : 0)
+        log.notice("[bondtun] call line \(tuning.callLine, privacy: .public), rescue uploads \(tuning.rescueUploads, privacy: .public), thin confirmations \(tuning.thinConfirmations, privacy: .public)")
         // [BBR2] / [BBR] numbers and the upload limit and follow-% (engine-patches.sh).
         applyLive(TestModeMessage(tuning))
         // Faxe Tun (engine-patches.sh): a bigger tunnel while the TCP lane is
@@ -451,6 +457,26 @@ final class MqvpnEngine: NSObject {
         scheduleTick(afterMs: 0)
     }
 
+    /// The backup server (engine-patches.sh 20): tries `server` from now on,
+    /// on the same lines, borrowed ones included. False: not now (the server
+    /// in use is just answering), nothing changed. Tick thread, never from an
+    /// engine callback.
+    func switchServer(_ server: ServerSettings, _ addr: ResolvedServerAddress) -> Bool {
+        guard connected, let c = client, server.pinUse != .refuse else { return false }
+        var sa = addr.storage
+        let ok = withUnsafePointer(to: &sa) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { p in
+                guard mqvpn_bondtun_switch_server(c, server.host, Int32(server.port), server.serverName, server.authKey,
+                                                  server.insecure ? 1 : 0, server.pin, p, addr.len) == 0 else { return false }
+                for (h, ctx) in relayCtx where !poisoned.contains(h) { _ = bt_relay_path_set_target(ctx, p, addr.len) }
+                return true
+            }
+        }
+        if ok { serverAddr = addr }
+        scheduleTick(afterMs: 0)
+        return ok
+    }
+
     /// A line was just added while the core waits out its reconnect backoff
     /// (5 s, doubling up to 60 s): try now instead of sitting out the wait
     /// with signal back. The core's own manual re-establishment from
@@ -565,6 +591,13 @@ final class MqvpnEngine: NSObject {
     func removePath(_ handle: mqvpn_path_handle_t) {
         guard let c = client else { return }
         mqvpn_client_remove_path(c, handle)
+    }
+    /// Fill this line first (1) or last (-1); 0 normal. Uploads by this device,
+    /// downloads by the server, which is told (tools/engine-patches.sh 21).
+    /// Saying the same again changes nothing. Tick thread.
+    func setPriority(_ handle: mqvpn_path_handle_t, _ level: Int) {
+        guard let c = client else { return }
+        _ = mqvpn_client_bondtun_set_path_priority(c, handle, Int32(level))
     }
     /// How long the phone has refused every send on this line, ms: 0 if its
     /// last send went through, -1 if there is no such line. While other lines

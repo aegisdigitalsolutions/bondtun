@@ -7,8 +7,10 @@ import android.os.SystemClock
 import com.faxe.bondtun.profile.K
 import com.faxe.bondtun.profile.ProfileValues
 import com.mqvpn.sdk.core.MqvpnManager
+import com.mqvpn.sdk.core.backup.Backup
 import com.mqvpn.sdk.core.borrow.BorrowPolicy
 import com.mqvpn.sdk.core.borrow.Borrowing
+import com.mqvpn.sdk.core.borrow.LinkPicks
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.PathInfo
 import kotlinx.coroutines.CoroutineScope
@@ -37,12 +39,15 @@ data class LaneLive(
     val rxBytes: Long,
     val txBytes: Long,
 ) {
+    val isBluetooth: Boolean get() = name == "Bluetooth"
+    /** Bluetooth is a line in use too; its status only says that it is the extra one. */
+    val inUse: Boolean get() = status == 1 || (status == 3 && isBluetooth)
     val statusText: String
         get() = when (status) {
             0 -> "Starting"
             1 -> "Active"
             2 -> "Weak"
-            3 -> "Standby"
+            3 -> if (isBluetooth) "Extra" else "Standby"
             else -> "Closed"
         }
 }
@@ -84,15 +89,26 @@ object Tunnel {
     /** The settings the running tunnel was started with (see [settingsKey]). */
     val applied: StateFlow<String?> = appliedState.asStateFlow()
 
+    /** The tunnel went to the backup server by itself (profile auto-switch). */
+    val onBackup: StateFlow<Boolean> get() = Backup.inUse
+
+    /** The location the tunnel is using right now. */
+    val exitInUse: Exit?
+        get() = ConfigStore.config.value.let { c -> c.backup?.takeIf { Backup.inUse.value } ?: c.currentExit }
+
     fun init(context: Context) {
         app = context.applicationContext
         manager = MqvpnManager(app)
-        Borrowing.lookAt(::lenderAddresses)
+        LocalLinks.init(app)
+        Links.init(app)
+        Borrowing.lookAt(::lenderAddresses, { LocalLinks.lenders(lenderAddresses()) }, LocalLinks::kinds)
         scope.launch { sample() }
         scope.launch { ConfigStore.config.collect { applyIfRunning() } }
+        scope.launch { Links.picks.collect { applyIfRunning() } }
         scope.launch {
             var lending: String? = null
             ProfileStore.profile.collect { p ->
+                Borrowing.deviceName = p.values.deviceName
                 applyIfRunning()
                 // a new team key, name or share setting restarts line sharing
                 val now = lendingKey(p.values)
@@ -199,14 +215,19 @@ object Tunnel {
         }
         messageState.value = "Starting the tunnel…"
         val profile = ProfileStore.values
-        val cfg = engineConfig(exit, profile)
+        val picks = Links.picks.value
+        val cfg = engineConfig(exit, profile, picks, before.backup)
         EventLog.add(
             "Connect: ${exit.name} (${exit.host}:${exit.port}${if (exit.relayed) ", via your server" else ""}), " +
                 "${if (cfg.faxeMtu > 0) "Faxe Tun ${cfg.faxeMtu}" else "Bond Tun"}, " +
+                "${cfg.backupServer?.let { "switches to ${before.backup?.name} by itself, " } ?: ""}" +
                 "Wi-Fi ${profile.string(K.wifi)}, cellular ${profile.string(K.cellular)}, " +
+                (picks.main?.let { "main line $it, backup ${picks.backup ?: "any other"}, " } ?: "") +
                 "scheduler ${profile.string(K.scheduler)}, path-mtu ${profile.string(K.pathMTU)}, " +
                 "TCP lane ${if (cfg.hybridEnabled) "on" else "off"}, hold-limit ${profile.string(K.holdLimit)} MB, " +
                 "dead-after ${if (cfg.deadAfterMs > 0) "${cfg.deadAfterMs / 1000} s" else "120 s (engine)"}, " +
+                "calls on ${profile.string(K.callLine)}, " +
+                "rescue uploads ${cfg.rescueUploads}, thin confirmations ${cfg.thinConfirmations}, " +
                 "upload limit ${if (cfg.uploadLimitBps > 0) "${cfg.uploadLimitBps / 1_000_000} Mbit/s" else "none"}, " +
                 "follow ${if (cfg.followPercent > 0) "${cfg.followPercent}%" else "off"}, " +
                 "${if (cfg.ccValues.isEmpty()) "BBR numbers: the protocol's" else "${cfg.ccValues.size} BBR numbers set"}, " +
@@ -219,7 +240,7 @@ object Tunnel {
         com.mqvpn.sdk.network.NetworkMonitor.restrictedCellular = profile.bothSims
         try {
             manager.connect(cfg, BondtunVpnService::class.java)
-            appliedState.value = settingsKey(before, profile)
+            appliedState.value = settingsKey(before, profile, picks)
             EventLog.add("Connect: tunnel service asked to start")
         } catch (e: Exception) {
             EventLog.add("Connect: could not start the tunnel service: ${e.javaClass.simpleName}: ${e.message}")
@@ -227,16 +248,17 @@ object Tunnel {
         }
     }
 
-    /** Profile settings only line sharing uses: changing them restarts sharing, not the tunnel. */
-    private val lendingOnly = setOf(K.share, K.shareWifi, K.teamKey, K.deviceName)
+    /** Profile settings the tunnel doesn't use: line sharing's own (changing them restarts sharing), and the Wi-Fi Aware test's switch. */
+    private val notTheTunnels = setOf(K.share, K.shareWifi, K.teamKey, K.deviceName, K.wifiAware)
 
     /** The parts of the settings the tunnel uses; when they change, a reconnect applies them. */
     // the team key is the tunnel's too while it borrows with it
-    fun settingsKey(c: AppConfig, p: ProfileValues): String =
+    fun settingsKey(c: AppConfig, p: ProfileValues, picks: LinkPicks = LinkPicks()): String =
         ConfigStore.json.encodeToString(
             AppConfig.serializer(),
-            AppConfig(on = true, exits = listOfNotNull(c.currentExit?.copy(name = "", flag = ""))),
-        ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts + "|" + p.borrowTeamKey
+            AppConfig(on = true, exits = listOfNotNull(c.currentExit, c.backup?.takeIf { p.bool(K.autoSwitch) }).map { it.copy(name = "", flag = "") }),
+        ) + "|" + p.values.filterKeys { it !in notTheTunnels }.toSortedMap() + "|" + p.boostPorts + "|" + p.borrowTeamKey +
+            "|" + picks.main + "|" + picks.backup
 
     private var applyJob: Job? = null
 
@@ -258,7 +280,7 @@ object Tunnel {
         }
     }
 
-    private fun currentKey(): String = settingsKey(ConfigStore.config.value, ProfileStore.values)
+    private fun currentKey(): String = settingsKey(ConfigStore.config.value, ProfileStore.values, Links.picks.value)
 
     private suspend fun sample() {
         var lastT = SystemClock.elapsedRealtime()
