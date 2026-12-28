@@ -357,6 +357,20 @@ class ProfileTest {
         assertFalse(engine("[Engine]\nthin-confirmations = false").thinConfirmations)
     }
 
+    /** More → Switches: each phone's own, whatever a pasted or updated profile says. */
+    @Test
+    fun switchesStayAsSetHere() {
+        val off = "[General]\nauto-reconnect = false\n\n[Engine]\nrescue-uploads = false\nthin-confirmations = false\n\n" +
+            "[Lines]\ncall-line = off\nbluetooth = off\n"
+        val on = "[General]\nauto-reconnect = true\n\n[Engine]\nrescue-uploads = true\n"
+        val kept = ProfileValues.of(ProfileCodec.pasteKeepingLocal(on, off))
+        for (id in listOf(K.autoReconnect, K.rescueUploads, K.thinConfirmations)) assertFalse(id, kept.bool(id))
+        assertEquals("off", kept.string(K.callLine))
+        assertEquals("off", kept.string(K.bluetooth))
+        val back = ProfileValues.of(ProfileCodec.pasteKeepingLocal(off, ""))
+        for (id in listOf(K.autoReconnect, K.rescueUploads, K.thinConfirmations)) assertTrue(id, back.bool(id))
+    }
+
     @Test
     fun deadAfterIs20UnlessSet() {
         fun engine(extra: String) = EngineSettings.from(ProfileValues.of("[Engine]\n$extra\n"), relayed = false)

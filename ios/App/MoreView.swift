@@ -17,6 +17,8 @@ struct MoreView: View {
                     Text("Reset keeps the profile's locations, rules, team key and device name; every other setting goes back to its default.")
                 }
 
+                SwitchesSection()
+
                 Section {
                     NavigationLink("Drops and reconnects") { DropsView() }
                 } footer: {
@@ -48,6 +50,40 @@ struct MoreView: View {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return "\(v) (\(b))"
+    }
+}
+
+/// The parts of Bondtun that act by themselves, each with its own switch. The
+/// S26 app's More screen has the same ones, in the same order.
+private struct SwitchesSection: View {
+    @EnvironmentObject var store: ConfigStore
+
+    var body: some View {
+        Section {
+            row("Stay connected", "Bondtun comes back by itself after a drop, a restart or an app update.",
+                on: store.config.bool(K.onDemand)) { store.config.set(K.onDemand, $0 ? "true" : "false") }
+            row("Internet over Bluetooth", "An extra line for uploads while a phone shares its internet over Bluetooth.",
+                on: store.config.string(K.bluetooth) != "off") { store.config.set(K.bluetooth, $0 ? nil : "off") }
+            row("Calls on their own line", "While you talk on a SIP call, everything else uses the other lines.",
+                on: store.config.string(K.callLine) != "off") { store.config.set(K.callLine, $0 ? nil : "off") }
+            row("Move uploads off a weak line", "When a line can barely send, uploads go on a better one.",
+                on: store.config.bool(K.rescueUploads)) { store.config.set(K.rescueUploads, $0 ? nil : "false") }
+            row("Lighter download confirmations", "Keeps downloads fast when the upload is weak.",
+                on: store.config.bool(K.thinConfirmations)) { store.config.set(K.thinConfirmations, $0 ? nil : "false") }
+        } header: {
+            Text("Switches")
+        } footer: {
+            Text("For this device only, and kept when the profile updates. While connected, a change reconnects once. Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.")
+        }
+    }
+
+    private func row(_ title: String, _ detail: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: set)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundColor(.secondary)
+            }
+        }
     }
 }
 

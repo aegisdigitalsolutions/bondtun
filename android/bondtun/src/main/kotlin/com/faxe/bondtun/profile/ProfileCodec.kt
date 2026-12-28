@@ -240,11 +240,11 @@ object ProfileCodec {
 
     /** Settings that belong to this phone, not to a profile copied from another device. */
     val deviceKeys: List<String> =
-        ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps
+        ProfileKeys.keys("Lines").filter { it.onThisPhone }.map { it.id } + K.skipApps +
+            K.autoReconnect + K.rescueUploads + K.thinConfirmations // More → Switches
 
     /** This phone's choices that a pasted profile changes only when it sets them. */
-    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard, K.tunReader, K.threadPriority,
-        K.rescueUploads, K.thinConfirmations) +
+    val keptUnlessSet: List<String> = listOf(K.mode, K.faxeMTU, K.holdLimit, K.memoryGuard, K.tunReader, K.threadPriority) +
         ProfileKeys.keys("BBR2").map { it.id } + ProfileKeys.keys("BBR").map { it.id }
 
     /**

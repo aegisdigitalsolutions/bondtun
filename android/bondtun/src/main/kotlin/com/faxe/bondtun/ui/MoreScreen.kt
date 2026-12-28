@@ -37,7 +37,9 @@ import com.faxe.bondtun.Fix
 import com.faxe.bondtun.ProfileStore
 import com.faxe.bondtun.Reliability
 import com.faxe.bondtun.VpnFlags
+import com.faxe.bondtun.bluetooth
 import com.faxe.bondtun.goDirectAfterSec
+import com.faxe.bondtun.profile.K
 import com.mqvpn.sdk.core.MqvpnSdk
 
 private fun startScreen(ctx: Context, intent: Intent) {
@@ -67,10 +69,50 @@ fun MoreScreen() {
     var showLicenses by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     val log by EventLog.entries.collectAsState()
+    val profile by ProfileStore.profile.collectAsState()
+    val values = profile.values
     val unrestricted =
         ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
-    Screen("More", "Battery, Android's VPN settings, the log and versions. Every Bondtun setting is in Profile.") {
+    Screen("More", "Switches, battery, Android's VPN settings, the log and versions. Every other Bondtun setting is in Profile.") {
+        // The parts of Bondtun that act by themselves, each with its own
+        // switch: the same ones, in the same order, as in the iPhone app.
+        Panel(
+            "Switches",
+            footer = "For this phone, and kept when the profile updates. While connected, a change reconnects once. " +
+                "Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.",
+        ) {
+            ToggleRow(
+                "Stay connected",
+                "Bondtun comes back by itself after a drop. After a restart, that is Android's Always-on VPN, below.",
+                checked = values.bool(K.autoReconnect),
+            ) { ProfileStore.set(K.autoReconnect, if (it) null else "false") }
+            RowDivider()
+            ToggleRow(
+                "Internet over Bluetooth",
+                "An extra line for uploads while a phone shares its internet over Bluetooth.",
+                checked = values.bluetooth,
+            ) { ProfileStore.set(K.bluetooth, if (it) null else "off") }
+            RowDivider()
+            ToggleRow(
+                "Calls on their own line",
+                "While you talk on a SIP call, everything else uses the other lines.",
+                checked = values.string(K.callLine) != "off",
+            ) { ProfileStore.set(K.callLine, if (it) null else "off") }
+            RowDivider()
+            ToggleRow(
+                "Move uploads off a weak line",
+                "When a line can barely send, uploads go on a better one.",
+                checked = values.bool(K.rescueUploads),
+            ) { ProfileStore.set(K.rescueUploads, if (it) null else "false") }
+            RowDivider()
+            ToggleRow(
+                "Lighter download confirmations",
+                "Keeps downloads fast when the upload is weak.",
+                checked = values.bool(K.thinConfirmations),
+            ) { ProfileStore.set(K.thinConfirmations, if (it) null else "false") }
+        }
+
         val checks = Reliability.checks(
             unrestricted = unrestricted,
             backgroundRestricted = ctx.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true,

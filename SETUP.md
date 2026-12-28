@@ -150,7 +150,8 @@ S26 (Samsung settings):
   backup line picked in Links, only those two are used.
   `[Lines] bluetooth = off` never uses it.
 - If something got worse after an update, switch one piece off at a time
-  (Profile; it reconnects by itself, and stays off when the profile updates):
+  under More → Switches, the same on every device (it reconnects by itself, and
+  stays off when the profile updates). In the profile they are:
   `[Lines] call-line = off` (calls on their own line), `[Lines] bluetooth = off`,
   `[Engine] rescue-uploads = false` (uploads kept off a dying line),
   `[Engine] thin-confirmations = false` (fewer download confirmations), and on
