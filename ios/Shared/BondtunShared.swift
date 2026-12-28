@@ -148,6 +148,8 @@ struct BondtunExtras: Codable, Equatable {
     var networkSelfID: String?
     /// Drops and reconnects, oldest first (TunnelLog).
     var events: [TunnelEvent] = []
+    /// Why the last start failed, while traffic goes direct until the next try.
+    var startProblem: String?
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the

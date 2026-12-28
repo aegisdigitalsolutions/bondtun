@@ -44,6 +44,25 @@ took (`journalctl -u mqvpn-server --no-pager | grep bondtun.conf`).
   `sh ~/bondtun/tools/apk-share.sh [BRANCH]`, which needs `gh` logged in.)
   Then Location → paste the server link, Lines → paste the team key → Share on.
 
+## Staying connected (iPhone, iPad)
+Home → Stay connected (profile `on-demand`, on by default) is iOS's Connect On
+Demand: iOS brings Bondtun back after it ends the tunnel, a restart or an app
+update. To turn Bondtun off, use the app; switched off in iOS Settings it comes
+straight back (there, ⓘ → Connect On Demand turns that off). When the server
+doesn't answer, traffic goes direct after `go-direct-after` seconds, at a start
+too. More → Drops and reconnects lists every drop and why.
+
+The Home Screen widget shows if Bondtun is up and reconnects it with one tap
+(iOS 17 or later). It needs its own signing, once:
+1. developer.apple.com → Identifiers → + → App IDs → App → bundle ID
+   `com.faxe.bonding.widget`, with Network Extensions turned on.
+2. Profiles → + → App Store Connect → that App ID → your certificate → download.
+3. `base64 -w0 FILE.mobileprovision` into the GitHub secret `PROFILE_WIDGET_B64`
+   (or save it as `~/signing/widget.mobileprovision` and run
+   `tools/set-signing.sh`).
+
+Without that secret the app is built as before, with no widget.
+
 ## Profiles (iPhone)
 Every setting lives in a profile: a `.conf` text file (Surge-style
 `[General]`, `[Engine]`, `[Lines]`, `[Rule]`, `[Location]`). Edit it in the

@@ -89,6 +89,12 @@ private struct PowerSection: View {
             Text(modeNote)
                 .font(.footnote)
                 .foregroundColor(.secondary)
+            if let p = tunnel.snapshot?.extras?.startProblem {
+                Label("Not in the tunnel, trying every half minute: " + TunnelService.explain(p),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundColor(.btWarn)
+            }
             if let err = tunnel.lastError {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)

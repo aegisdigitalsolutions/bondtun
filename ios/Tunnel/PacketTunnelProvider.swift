@@ -57,6 +57,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// A start iOS made that failed for good (holdDirect): ends the tunnel
     /// after a while, so iOS tries again.
     private var retryTask: Task<Void, Never>?
+    /// That failure, for the app (there is no engine to report). Any thread.
+    private let startProblem = LockedValue<String?>(nil)
 
     /// Why and when the tunnel went down (More → Drops and reconnects).
     private let tunnelLog = TunnelLogStore()
@@ -124,6 +126,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             return false
         }
         log.notice("[fallback] start failed (\(error.localizedDescription, privacy: .public)): traffic goes direct, next try in \(Self.retrySeconds, privacy: .public) s")
+        startProblem.value = error.localizedDescription
         retryTask = Task { [weak self] in
             // the start has to be done before iOS takes "reconnecting"
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -601,6 +604,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         // The super-network hello now runs inside this extension (see
         // TunnelNetwork), so the app no longer sends peer lists here.
+        if let problem = startProblem.value {
+            var x = BondtunExtras()
+            x.events = tunnelLog.events
+            x.startProblem = problem
+            let held = TunnelSnapshot(timestamp: Date().timeIntervalSince1970, clientState: 0,
+                                      connectedSince: nil, paths: [], seq: 1, reorderConfigured: false,
+                                      reorder: nil, tunnel: nil, stats: nil, bootId: 0, extras: x)
+            completionHandler?(try? ProviderMessage.encode(held))
+            return
+        }
         completionHandler?(snapshot?.read(request: SnapshotRequest.decode(messageData)))
     }
 

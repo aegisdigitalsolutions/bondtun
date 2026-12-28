@@ -145,7 +145,10 @@ final class TunnelService: ObservableObject {
         if ns.domain == "org.mqvpn.app" && ns.code == -1 {
             return "The tunnel refused this packet size because your server hands out IPv6. Run the server update (tools/exit-server.sh), or set path-mtu back to 0 in your profile (Profile → Engine)."
         }
-        let msg = err.localizedDescription
+        return explain(err.localizedDescription)
+    }
+
+    static func explain(_ msg: String) -> String {
         if msg.contains("TLS") { return "The server's certificate didn't match the pin. Check the location's pin, or paste its link again." }
         if msg.contains("unresolved") { return "Couldn't find the server address. Check the location's address." }
         if msg.contains("access key") { return "The device is locked, so the server key can't be read yet. Unlock and connect again." }
@@ -238,7 +241,9 @@ final class TunnelService: ObservableObject {
     /// reaches iOS, running or not; switching it on waits for the next
     /// connect when Bondtun is off.
     func syncOnDemand(_ config: AppConfig) async {
-        guard let m = manager, !busy else { return }
+        // a reconnect under way saves the configuration too: after it
+        for _ in 0..<50 where busy { try? await Task.sleep(nanoseconds: 200_000_000) }
+        guard let m = manager else { return }
         let rules = Self.onDemandRules(config.systemOptions)
         try? await m.loadFromPreferences()
         let running = [.connected, .connecting, .reasserting].contains(m.connection.status)
