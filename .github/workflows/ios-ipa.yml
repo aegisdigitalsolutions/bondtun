@@ -169,6 +169,16 @@ jobs:
                   print('::notice::Tunnel signed WITH increased-memory-limit (Home shows what iOS actually allows)')
               else:
                   print('::warning::Tunnel profile has no Increased Memory Limit: the tunnel keeps 50 MB')
+          # Wi-Fi Aware (More → Wi-Fi Aware test), only where the profile has
+          # it. Without it the test says so and everything else is the same.
+          aware = 'com.apple.developer.wifi-aware'
+          if want == base or want.endswith('.tunnel'):
+              part = 'Tunnel' if want.endswith('.tunnel') else 'App'
+              if ent.get(aware):
+                  out[aware] = ent[aware]
+                  print(f'::notice::{part} signed WITH Wi-Fi Aware')
+              else:
+                  print(f'::warning::{part} profile has no Wi-Fi Aware: its half of the Wi-Fi Aware test is off')
           plistlib.dump(out, open(sys.argv[2], 'wb'))
           print(want, '->', prof['Name'], '| keychain group', out['keychain-access-groups'][0])
           PYEOF

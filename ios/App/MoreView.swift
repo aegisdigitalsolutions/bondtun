@@ -17,6 +17,14 @@ struct MoreView: View {
                     Text("Reset keeps the profile's locations, rules, team key and device name; every other setting goes back to its default.")
                 }
 
+                if #available(iOS 26.0, *) {
+                    Section {
+                        NavigationLink("Wi-Fi Aware test") { AwareTestView() }
+                    } footer: {
+                        Text("Can your devices link to each other without a hotspot? Does nothing until you start it.")
+                    }
+                }
+
                 Section {
                     NavigationLink("Licenses") { LicensesView() }
                     HStack {

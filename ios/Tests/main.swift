@@ -726,5 +726,32 @@ do {
     check(!LenderHotspot.holdsWifi(gateway: nil, borrowed: [cell], now: 12_000), "no Wi-Fi: nothing to hold")
 }
 
+// The Wi-Fi Aware test's messages and its report.
+do {
+    let ask = AwareAsk(action: .start)
+    check(AwareAsk.decode(ask.encode()) == ask, "aware ask round trip")
+    check(TestModeMessage.decode(ask.encode()) == nil, "an aware ask is no test-mode message")
+    check(AwareAsk.decode(TestModeMessage().encode()) == nil, "a test-mode message is no aware ask")
+    check(AwareAsk.decode(SnapshotRequest.encode(cursor: nil)) == nil, "a snapshot request is no aware ask")
+
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    var p = AwarePeer(name: "iPad")
+    check(p.silence(at: t0) == 0 && p.line(at: t0).contains("no answer yet"), "never answered")
+    p.sent = 3
+    p.heard(at: t0, rttMs: 9)
+    p.heard(at: t0 + 1, rttMs: 9)
+    check(p.longestSilence == 1, "one a second")
+    p.heard(at: t0 + 41, rttMs: 9)
+    p.heard(at: t0 + 42, rttMs: 9)
+    check(p.longestSilence == 40, "a 40 s hole is remembered")
+    check(p.silence(at: t0 + 142) == 100, "one still going on counts")
+
+    var r = AwareReport(place: "Tunnel")
+    for i in 0..<(AwareReport.maxEvents + 5) { r.note("event \(i)", at: t0) }
+    check(r.events.count == AwareReport.maxEvents && r.events.last!.hasSuffix("event 64"), "keeps the newest events")
+    r.peers = [p]
+    check(AwareReport.decode(r.encode()) == r, "aware report round trip")
+}
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
