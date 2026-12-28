@@ -1157,9 +1157,11 @@ patch(WLB,
 # then over 2 Mbit/s of confirmations. A modem can thin plain TCP's; it can't see
 # inside the tunnel. On a 0.7 Mbit/s uplink that held a 176 Mbit/s download to 8.
 # Each confirmation covers everything before it, so now, on phones only, both
-# kinds go out about four times a round trip: the engine's at most every 20 ms
-# (it promises the server 25), an app's (tools/engine/ack_thin.c) at most every
-# 50 ms. Ones that report a loss or carry data are not held.
+# kinds go out about four times a round trip: the engine's every 20 ms or
+# sooner (it promises the server 25), an app's (tools/engine/ack_thin.c) every
+# 50 ms or sooner. Ones that report a loss or carry data are not held. The
+# engine's are thinned on one line only: on two, simulated TCP-lane downloads
+# lost 15% to it.
 patch("third_party/xquic/src/transport/xqc_send_ctl.h",
       "    uint64_t                    ctl_ack_sent_cnt;\n",
       "    uint64_t                    ctl_ack_sent_cnt;\n"
@@ -1182,9 +1184,10 @@ patch("third_party/xquic/src/transport/xqc_recv_record.c",
       "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n",
       "    uint32_t ack_frequency = xqc_get_ack_frequency(conn, path);\n"
       "\n"
-      "    /* Bondtun (tools/engine-patches.sh 19): a phone confirms about four times\n"
+      "    /* Bondtun (tools/engine-patches.sh 19): a phone on one line confirms about four times\n"
       "     * a round trip, not every second packet; the ACK timer sends the rest. */\n"
       "    if (pns == XQC_PNS_APP_DATA && conn->conn_type == XQC_CONN_TYPE_CLIENT && !out_of_order\n"
+      "        && conn->active_path_count < 2\n"
       "        && send_ctl->ctl_ack_eliciting_pkt[pns] >= ack_frequency)\n"
       "    {\n"
       "        xqc_usec_t due = send_ctl->ctl_bt_ack_at + xqc_min(send_ctl->ctl_srtt / 4, 20 * 1000);\n"
