@@ -76,6 +76,8 @@ final class RelayManager {
     /// stays out longer each time.
     private var lagBench: [String: LagBench] = [:]
     private var benchedUntil: [String: UInt64] = [:]
+    /// The links chosen by hand (Lines → Links).
+    private var picks: LinkPicks
     private var timer: Timer?
     private var started: UInt64 = 0
     private var lastProbe: UInt64 = 0
@@ -85,9 +87,10 @@ final class RelayManager {
     /// The Wi-Fi's router (PathBinder.wifiGateway), set by the provider. Tick thread.
     var wifiGateway: (() -> UInt32?)?
 
-    init(engine: MqvpnEngine, config: BondtunTunnelConfig, borrowedAsBackup: Bool) {
+    init(engine: MqvpnEngine, config: BondtunTunnelConfig, picks: LinkPicks, borrowedAsBackup: Bool) {
         self.engine = engine
         self.config = config
+        self.picks = picks
         self.token = config.relayToken
         self.backup = borrowedAsBackup || config.borrowedAsBackup
     }
@@ -196,7 +199,7 @@ final class RelayManager {
             for (place, l) in lenders where place != key.place && l.mask & (1 << key.uplink) != 0
                 && Self.pathLabel(l.name, key.uplink) == slot.label {
                 let to = Key(place: place, uplink: key.uplink)
-                guard let other = links[place.link], now >= cooldown[to] ?? 0,
+                guard let other = links[place.link], picks.uses(l.name, other.info.kind), now >= cooldown[to] ?? 0,
                       LinkChoice.moves(from: inUse, to: .init(rank: other.info.kind.rank, firstMs: l.firstSeen,
                                                               heardMs: l.lastSeen), now: now) else { continue }
                 log.notice("[relay] moving \(slot.label, privacy: .public): \(key.place.link, privacy: .public) -> \(place.link, privacy: .public)")
@@ -238,6 +241,26 @@ final class RelayManager {
                                           ackedMs: st.acked_ms)
         }
         return LenderHotspot.holdsWifi(gateway: gateway, borrowed: borrowed, now: now)
+    }
+
+    /// A switch in Lines → Links: applied at once, without reconnecting. Tick thread.
+    func setPicks(_ new: LinkPicks) {
+        guard !stopped, new != picks else { return }
+        picks = new
+        for (place, l) in lenders {
+            guard let kind = links[place.link]?.info.kind, !picks.uses(l.name, kind) else { continue }
+            for key in slots.keys where key.place == place {
+                log.notice("[relay] removing \(self.slots[key]?.label ?? "?", privacy: .public): its link was switched off")
+                removeSlot(key)
+            }
+        }
+        // the ones switched on: those that answered lately now, the rest once they answer
+        cooldown.removeAll()
+        let now = Self.nowMs()
+        for (place, l) in lenders where !l.refusedKey && now < l.lastSeen + 12_000 {
+            for u in 0..<UInt8(BT_UPLINKS) where l.mask & (1 << u) != 0 { ensureSlot(place, uplink: u, name: l.name) }
+        }
+        lastProbe = 0
     }
 
     private func dropSlot(_ key: Key, why: String) {
@@ -391,7 +414,7 @@ final class RelayManager {
 
     private func ensureSlot(_ place: Place, uplink: UInt8, name: String) {
         let key = Key(place: place, uplink: uplink)
-        guard slots[key] == nil, let link = links[place.link], let token, engine.canAddPaths else { return }
+        guard slots[key] == nil, let link = links[place.link], picks.uses(name, link.info.kind), let token, engine.canAddPaths else { return }
         if let until = cooldown[key], Self.nowMs() < until { return }
         let label = Self.pathLabel(name, uplink)
         if let until = benchedUntil[label], Self.nowMs() < until { return }
@@ -408,7 +431,10 @@ final class RelayManager {
             _ = getsockname(fd, la.baseAddress!.assumingMemoryBound(to: sockaddr.self), &lalen)
         }
         desc.local_addr_len = UInt32(lalen)
-        if backup { desc.flags |= 1 }   // MQVPN_PATH_FLAG_BACKUP
+        // MQVPN_PATH_FLAG_BACKUP. Bluetooth is too slow to bond like the rest;
+        // iOS doesn't tell it from a cable. Moved to Wi-Fi it is a new path,
+        // without it. The wlb scheduler ignores the flag until #97's engine.
+        if backup || link.info.kind == .other { desc.flags |= 1 }
         var relay = sockaddr_storage()
         var sin = Self.sockaddrIn(place.address, UInt16(BT_RELAY_PORT))
         withUnsafeMutableBytes(of: &relay) { dst in
@@ -505,7 +531,7 @@ final class RelayManager {
             let elsewhere = (0..<UInt8(BT_UPLINKS)).contains { l.mask & (1 << $0) != 0 && labels.contains(Self.pathLabel(l.name, $0)) }
             x.lenders.append(LenderSnapshot(name: l.name, address: Self.ipString(place.address), lines: names,
                                             linesInUse: inUse, refusedKey: l.refusedKey,
-                                            link: links[place.link]?.info.kind.shown,
+                                            link: links[place.link]?.info.kind.rawValue,
                                             backup: inUse == 0 && elsewhere))
         }
         if config.shareCellular {

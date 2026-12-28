@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeviceHub
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Public
@@ -116,6 +117,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Tab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Filled.Home),
+    LINKS("Links", Icons.Filled.DeviceHub),
     LOCATION("Location", Icons.Filled.Public),
     PROFILE("Profile", Icons.Filled.Tune),
     MORE("More", Icons.Filled.MoreHoriz),
@@ -149,6 +151,7 @@ private fun Root() {
                     openProfile = { tab = Tab.PROFILE },
                     openLocation = { tab = Tab.LOCATION },
                 )
+                Tab.LINKS -> LinksScreen(openProfile = { tab = Tab.PROFILE })
                 Tab.LOCATION -> LocationsScreen()
                 Tab.PROFILE -> ProfileScreen()
                 Tab.MORE -> MoreScreen()

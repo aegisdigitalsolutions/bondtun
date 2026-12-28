@@ -283,7 +283,7 @@ fun HomeScreen(openProfile: () -> Unit, openLocation: () -> Unit) {
                     } else {
                         ActionRow(
                             "No iPhone cellular to borrow yet",
-                            "On the iPhone: join this phone's Wi-Fi hotspot, connect Bondtun, and turn on Lines → Share this device's cellular.",
+                            "On the iPhone: join this phone's Wi-Fi hotspot, connect Bondtun, and turn on Lines → Share this device's cellular. The Links tab shows what was found.",
                         )
                     }
                 }

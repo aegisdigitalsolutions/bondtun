@@ -11,11 +11,15 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.mqvpn.sdk.core.borrow.Link
+import com.mqvpn.sdk.core.borrow.LinkKind
 import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 
 object LocalLinks {
     private val links = ConcurrentHashMap<Network, LinkProperties>()
+    /** The interfaces that joined a Wi-Fi network; any other Wi-Fi one is this phone's hotspot. */
+    private val wifi = ConcurrentHashMap<Network, String>()
 
     fun init(context: Context) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
@@ -35,6 +39,36 @@ object LocalLinks {
                     }
                 },
             )
+        }
+        cm.registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                    properties.interfaceName?.let { wifi[network] = it }
+                }
+
+                override fun onLost(network: Network) {
+                    wifi.remove(network)
+                }
+            },
+        )
+    }
+
+    /** Which kind of link each of [addresses] is on: that of [network], or of this phone's interface in the same subnet. */
+    fun kinds(network: Network?, addresses: List<String>): Map<String, LinkKind> {
+        val joined = wifi.values.toSet()
+        if (network != null) {
+            val kind = LinkKind.of(links[network]?.interfaceName.orEmpty(), joined)
+            // tied links are Bluetooth or cables, whatever their interface is called
+            return addresses.associateWith { if (kind.slow) kind else LinkKind.CABLE }
+        }
+        val nets = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().flatMap { i ->
+            i.interfaceAddresses.filter { it.address is Inet4Address }
+                .map { Triple(i.name, it.address.hostAddress.orEmpty(), it.networkPrefixLength.toInt()) }
+        }
+        return addresses.associateWith { a ->
+            // on none of them: behind the router of the Wi-Fi it joined
+            nets.firstOrNull { (_, ip, prefix) -> sameNet(a, ip, prefix) }?.let { LinkKind.of(it.first, joined) } ?: LinkKind.WIFI
         }
     }
 

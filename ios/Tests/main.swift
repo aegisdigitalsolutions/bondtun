@@ -765,5 +765,21 @@ do {
     check(!LinkChoice.moves(from: dead, to: .init(rank: 1, firstMs: 0, heardMs: 93_000), now: 100_000), "both silent: stays put")
 }
 
+// Links switched on and off by hand.
+do {
+    var p = LinkPicks()
+    check(p.uses("S26", .wifi) && p.uses("S26", .hotspot), "new links are used by themselves")
+    check(!p.uses("S26", .other), "Bluetooth waits for its switch")
+    p.set("S26", .other, true, now: 5)
+    p.set("AT&T | iPhone", .wifi, false, now: 6)
+    check(p.uses("S26", .other) && !p.uses("AT&T | iPhone", .wifi) && p.uses("AT&T | iPhone", .hotspot), "each link has its own switch")
+    p.auto = false
+    check(p.uses("S26", .other) && !p.uses("S26", .wifi), "by hand: only what was switched on")
+    check(p.chosen.map { $0.device } == ["S26", "AT&T | iPhone"], "chosen links listed: \(p.chosen)")
+    check(LinkPicks.decodeMessage(p.encodeMessage()) == p, "the switches go to the tunnel and back")
+    check(TestModeMessage.decode(p.encodeMessage()) == nil && LinkPicks.decodeMessage(peersMsg.encode()) == nil
+          && LinkPicks.decodeMessage(SnapshotRequest.encode(cursor: (sinceSeq: 1, bootId: 2))) == nil, "and pass for nothing else")
+}
+
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")
 exit(failures == 0 ? 0 : 1)

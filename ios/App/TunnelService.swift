@@ -45,6 +45,9 @@ final class TunnelService: ObservableObject {
     /// Kept for the Lines view's status line; the extension owns the hello now.
     @Published private(set) var networkNote: String?
 
+    /// The links to other devices chosen by hand (LinksView).
+    @Published private(set) var linkPicks = LinkPicks.saved()
+
     private var applyTask: Task<Void, Never>?
     private static let appliedKey = "bondtun.applied.v5"
 
@@ -105,6 +108,7 @@ final class TunnelService: ObservableObject {
         if s == .connected || s == .connecting { lastError = nil }
         if s == .disconnected { fetchDisconnectError() }
         if s == .connected || s == .reasserting {
+            sendLinks()
             startPolling()
         } else if s == .disconnected || s == .invalid {
             stopPolling()
@@ -231,7 +235,9 @@ final class TunnelService: ObservableObject {
         let proto = (m.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
         proto.serverAddress = exit.host
-        proto.providerConfiguration = config.providerConfiguration(for: exit)
+        var settings = config.providerConfiguration(for: exit)
+        settings[LinkPicks.configKey] = try? JSONEncoder().encode(linkPicks)
+        proto.providerConfiguration = settings
         let oldRef = proto.passwordReference
         let newRef = try PSKStore.add(exit.key)
         proto.passwordReference = newRef
@@ -333,6 +339,23 @@ final class TunnelService: ObservableObject {
 
     /// Test mode: what was tried went into the profile.
     func testKept() { testValues = [:] }
+
+    /// Changes the links and applies it at once, without reconnecting.
+    func changeLinks(_ change: (inout LinkPicks) -> Void) {
+        var next = linkPicks
+        change(&next)
+        next.changed = Date().timeIntervalSince1970
+        linkPicks = next
+        next.save()
+        sendLinks()
+    }
+
+    /// Also on connecting: a change made while the VPN was off.
+    private func sendLinks() {
+        guard linkPicks.changed > 0, let session = manager?.connection as? NETunnelProviderSession,
+              session.status == .connected || session.status == .reasserting else { return }
+        try? session.sendProviderMessage(linkPicks.encodeMessage())
+    }
 
     private func sendLive(_ message: TestModeMessage) async -> Bool {
         guard let session = manager?.connection as? NETunnelProviderSession,

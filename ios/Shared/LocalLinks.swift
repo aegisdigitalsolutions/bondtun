@@ -3,7 +3,7 @@
 // looks for sharing devices on every one of them and lends on every one.
 import Foundation
 
-enum LinkKind: Equatable {
+enum LinkKind: String, Equatable {
     case wifi      // the Wi-Fi this device joined (en0)
     case hotspot   // its own Personal Hotspot (bridge100): devices that joined it, however they did
     case other     // another device's internet over Bluetooth, or a cable

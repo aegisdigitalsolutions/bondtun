@@ -88,7 +88,8 @@ object Tunnel {
         app = context.applicationContext
         manager = MqvpnManager(app)
         LocalLinks.init(app)
-        Borrowing.lookAt(::lenderAddresses) { LocalLinks.lenders(lenderAddresses()) }
+        Links.init(app)
+        Borrowing.lookAt(::lenderAddresses, { LocalLinks.lenders(lenderAddresses()) }, LocalLinks::kinds)
         scope.launch { sample() }
         scope.launch { ConfigStore.config.collect { applyIfRunning() } }
         scope.launch {

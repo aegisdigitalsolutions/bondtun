@@ -113,7 +113,7 @@ struct LenderSnapshot: Codable, Hashable {
     let lines: [String]       // "cellular", "wi-fi"
     let linesInUse: Int
     let refusedKey: Bool      // it answered, but with a different team key
-    /// "Wi-Fi", "this hotspot"...; nil from a tunnel built before it was sent.
+    /// LinkKind; nil from a tunnel built before it was sent.
     var link: String? = nil
     /// Its lines are in use over another link; this one takes over if that stops.
     var backup: Bool? = nil

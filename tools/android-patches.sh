@@ -864,7 +864,7 @@ patch(CONFIG,
 import os
 BORROW = f"{E}/android/sdk-core/src/main/kotlin/com/mqvpn/sdk/core/borrow"
 os.makedirs(BORROW, exist_ok=True)
-for f in ("BorrowPolicy.kt", "BorrowedLines.kt"):
+for f in ("BorrowPolicy.kt", "BorrowedLines.kt", "LinkPicks.kt"):
     shutil.copy(f"{TOOLS}/android/{f}", f"{BORROW}/{f}")
 patch(SESSION,
       "    private var bridge: TunnelBridge? = null\n",

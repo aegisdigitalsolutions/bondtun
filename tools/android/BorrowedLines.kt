@@ -13,6 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,7 +25,8 @@ import java.net.NetworkInterface
  * Bonds the cellular of the iPhones and iPads that lend it ([Lines]
  * borrow-cellular), one engine path each, next to this phone's own lines
  * (PathManager). Asks the addresses the app gives in [lenders] whether they
- * share, on the lenders' port, and leaves every decision to [BorrowPolicy].
+ * share, on the lenders' port, and leaves every decision to [BorrowPolicy] and
+ * the links switched on by hand ([LinkPicks]).
  *
  * One per session, made only when the switch is on. The sockets are opened on
  * an IO thread and [protect]ed. A lender on this phone's Wi-Fi or its own
@@ -44,20 +48,32 @@ internal class BorrowedLines(
     private val checkReleased: (Int, String) -> Unit,
     private val log: (level: Int, message: String) -> Unit,
 ) {
-    private class Line(val handle: Long, val fd: Int, val label: String) {
+    private class Line(val handle: Long, val fd: Int, val label: String, val device: String, val kind: LinkKind) {
         var helloMs = SystemClock.uptimeMillis() // adding it said the first one
     }
 
     /** Where a lender is: its address, on a link of its own or ([network] null) wherever Android routes it. */
-    private class Wanted(val key: String, val address: String, val label: String, val network: Network?)
+    private class Wanted(
+        val key: String,
+        val address: String,
+        val label: String,
+        val network: Network?,
+        val device: String,
+        val kind: LinkKind,
+    )
+
+    /** A device that answered, for the Links tab. */
+    private class Seen(val device: String, val kind: LinkKind, val shares: Boolean, val atMs: Long)
 
     private val policy = BorrowPolicy(lagLimitMs, SystemClock.uptimeMillis())
     private val lines = LinkedHashMap<String, Line>() // BorrowPolicy.key -> its line
     /** The search's sockets, one per link (null: Android's own routing), and who was asked on each. */
     private class Search(val fd: Int) {
-        var asked = emptySet<String>()
+        var asked = emptyMap<String, LinkKind>()
     }
     private val searches = HashMap<Network?, Search>()
+    private val seen = HashMap<String, Seen>() // BorrowPolicy.key -> its last answer
+    private var picks = Borrowing.picks
     private var closed = false
 
     fun start(scope: CoroutineScope) {
@@ -80,9 +96,9 @@ internal class BorrowedLines(
     /** Once a second, from an IO thread. False: the session is over. */
     private suspend fun round(): Boolean {
         val own = ownAddresses()
-        val targets = LinkedHashMap<Network?, List<String>>()
-        targets[null] = BorrowPolicy.targets(lenders(), own)
-        for (l in links()) targets[l.network] = BorrowPolicy.targets(l.addresses, own)
+        val targets = LinkedHashMap<Network?, Map<String, LinkKind>>()
+        targets[null] = kinds(null, BorrowPolicy.targets(lenders(), own))
+        for (l in links()) targets[l.network] = kinds(l.network, BorrowPolicy.targets(l.addresses, own))
         val missing = executor.call {
             if (closed) null else {
                 closeSearches { it !in targets }
@@ -123,8 +139,15 @@ internal class BorrowedLines(
     // ---- engine thread ----
 
     /** Looks after the lines there are; the ones to add now come back. */
-    private fun tick(targets: Map<Network?, List<String>>): List<Wanted> {
+    private fun tick(targets: Map<Network?, Map<String, LinkKind>>): List<Wanted> {
         val now = SystemClock.uptimeMillis()
+        if (picks != Borrowing.picks) {
+            picks = Borrowing.picks
+            for ((key, line) in lines.entries.toList()) {
+                if (!picks.uses(line.device, line.kind)) drop(key, "its link was switched off")
+            }
+            policy.askAgain()
+        }
         if (lines.isNotEmpty()) {
             val paths = tunnel.getPaths()
             for ((key, line) in lines.entries.toList()) {
@@ -152,12 +175,15 @@ internal class BorrowedLines(
             }
         }
         // a line is only added to a tunnel that is up; one that is reconnecting is left alone
-        if (tunnel.getState() != STATE_ESTABLISHED) return emptyList()
+        if (tunnel.getState() != STATE_ESTABLISHED) {
+            show(now)
+            return emptyList()
+        }
         if (policy.probeDue(now)) {
             for ((network, search) in searches) {
                 val ask = targets[network].orEmpty()
-                search.asked = ask.toSet()
-                for (ip in ask) NativeBridge.relayProbe(search.fd, BorrowPolicy.bytes(ip) ?: continue, token)
+                search.asked = ask
+                for (ip in ask.keys) NativeBridge.relayProbe(search.fd, BorrowPolicy.bytes(ip) ?: continue, token)
             }
         }
         val wanted = mutableListOf<Wanted>()
@@ -165,15 +191,27 @@ internal class BorrowedLines(
             while (true) {
                 val o = NativeBridge.relayReadOffer(search.fd) ?: break
                 val address = (0..3).joinToString(".") { (o[it].toInt() and 255).toString() }
-                val key = BorrowPolicy.key(address, network?.networkHandle)
-                if (address !in search.asked || wanted.any { it.key == key }) continue
+                val kind = search.asked[address] ?: continue
+                val key = BorrowPolicy.key(address, network?.networkHandle ?: 0L.takeIf { kind.slow })
                 val name = String(o, 5, o.size - 5, Charsets.UTF_8)
+                val device = name.trim().ifEmpty { address }
+                seen[key] = Seen(device, kind, o[4].toInt() and BorrowPolicy.CELLULAR != 0, now)
+                if (wanted.any { it.key == key } || !picks.uses(device, kind)) continue
                 policy.replaces(key, name, o[4].toInt(), now)?.let { drop(it, "its device is on a better link now") }
                 val label = policy.offer(key, name, o[4].toInt(), now) ?: continue
-                if (wanted.none { it.label == label }) wanted += Wanted(key, address, label, network)
+                if (wanted.none { it.label == label }) wanted += Wanted(key, address, label, network, device, kind)
             }
         }
+        show(now)
         return wanted
+    }
+
+    /** What the Links tab lists: a device's answer counts until it has missed three questions. */
+    private fun show(now: Long) {
+        seen.values.removeAll { now - it.atMs > SEEN_MS }
+        Borrowing.foundState.value = seen.entries.groupBy { it.value.device to it.value.kind }.map { (at, all) ->
+            FoundLink(at.first, at.second, shares = all.any { it.value.shares }, inUse = all.any { it.key in lines })
+        }
     }
 
     private fun closeSearches(which: (Network?) -> Boolean) {
@@ -183,15 +221,17 @@ internal class BorrowedLines(
     private fun add(w: Wanted, fd: Int): Boolean {
         val now = SystemClock.uptimeMillis()
         val ip = BorrowPolicy.bytes(w.address) ?: return false
-        val handle = tunnel.addRelayPath(fd, w.label, ip, token, backup)
+        // Bluetooth is too slow to bond like the rest; moved to Wi-Fi the line is
+        // a new path, without the flag. wlb ignores the flag until #97's engine.
+        val handle = tunnel.addRelayPath(fd, w.label, ip, token, backup || w.kind == LinkKind.BLUETOOTH)
         if (handle < 0) {
             policy.rest(w.key, now)
             log(2, "borrowing: ${w.label} at ${w.address} could not be added")
             return false
         }
-        lines[w.key] = Line(handle, fd, w.label)
+        lines[w.key] = Line(handle, fd, w.label, w.device, w.kind)
         policy.added(w.key, w.label, now)
-        log(1, "borrowing: added ${w.label} (${w.address}${if (w.network != null) ", over Bluetooth or a cable" else ""})")
+        log(1, "borrowing: added ${w.label} (${w.address}, over ${w.kind.shown})")
         return true
     }
 
@@ -224,11 +264,13 @@ internal class BorrowedLines(
         for (line in lines.values) NativeBridge.closeFd(line.fd)
         lines.clear()
         closeSearches { true }
+        Borrowing.foundState.value = emptyList()
     }
 
     companion object {
         private const val TAG = "BorrowedLines"
         private const val HELLO_MS = 2000L
+        private const val SEEN_MS = 32_000L
         /** MQVPN_STATE_ESTABLISHED */
         private const val STATE_ESTABLISHED = 4
         /** MQVPN_PATH_ACTIVE, MQVPN_PATH_DEGRADED */
@@ -239,6 +281,10 @@ internal class BorrowedLines(
 
         /** The links Android doesn't route to by itself. Called from an IO thread. */
         @Volatile var links: () -> List<Link> = { emptyList() }
+
+        /** Which kind of link each address is on. Called from an IO thread. */
+        @Volatile var kinds: (Network?, List<String>) -> Map<String, LinkKind> =
+            { _, addresses -> addresses.associateWith { LinkKind.WIFI } }
 
         /** This phone's own addresses: its own lender must never be borrowed from. */
         private fun ownAddresses(): Set<String> =
@@ -255,8 +301,21 @@ class Link(val network: Network, val addresses: List<String>)
 /** The app's side of [BorrowedLines]. */
 object Borrowing {
     /** Where to look: the local addresses of your devices that share, asked for every second while borrowing. */
-    fun lookAt(addresses: () -> List<String>, links: () -> List<Link>) {
+    fun lookAt(
+        addresses: () -> List<String>,
+        links: () -> List<Link>,
+        kinds: (Network?, List<String>) -> Map<String, LinkKind>,
+    ) {
         BorrowedLines.lenders = addresses
         BorrowedLines.links = links
+        BorrowedLines.kinds = kinds
     }
+
+    /** The links chosen by hand; a change applies within a second or two. */
+    @Volatile var picks = LinkPicks()
+
+    internal val foundState = MutableStateFlow<List<FoundLink>>(emptyList())
+
+    /** The devices that answer now, on each link; empty while not borrowing. */
+    val found: StateFlow<List<FoundLink>> = foundState.asStateFlow()
 }

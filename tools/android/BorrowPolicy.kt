@@ -27,8 +27,8 @@ data class LineHealth(
  * after 8 seconds instead of 15, because an iPhone leaves the hotspot more
  * often than the S26 leaves an iPhone.
  *
- * A lender goes by its [key]: its address, and the link when it is one of its
- * own (Bluetooth, a cable), since every iPhone's hotspot is 172.20.10.1.
+ * A lender goes by its [key]: its address, and the link when it is Bluetooth or
+ * a cable, since every iPhone's hotspot is 172.20.10.1.
  *
  * Times are milliseconds on one clock that never goes back. One thread.
  */
@@ -98,6 +98,12 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
         probedMs = null
     }
 
+    /** A link was switched on or off by hand: ask everyone again now, the ones resting too. */
+    fun askAgain() {
+        cooldown.clear()
+        probedMs = null
+    }
+
     /** Leave this device alone for a while (its line could not be added, say). */
     fun rest(key: String, now: Long) {
         cooldown[key] = now + REST_MS
@@ -141,7 +147,7 @@ class BorrowPolicy(private val lagLimitMs: Int, private val startedMs: Long) {
     }
 
     companion object {
-        /** A lender's [address], and the link when it is on one of its own. */
+        /** A lender's [address], and the link when it is Bluetooth or a cable (0: one this phone shares itself). */
         fun key(address: String, link: Long?): String = if (link == null) address else "$address%$link"
 
         private fun ownLink(key: String) = '%' in key
