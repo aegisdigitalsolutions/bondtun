@@ -208,7 +208,7 @@ actor AwareLinkTest {
     /// Apple prints only the number ("-11993: Wi-Fi Aware"); its name says what happened.
     private static func words(_ what: Any) -> String {
         let text = "\(what)"
-        guard let match = text.firstMatch(of: /-119\d\d/), let code = Int32(match.output),
+        guard let match = text.firstMatch(of: #/-119\d\d/#), let code = Int32(match.output),
               let error = NWError.wifiAware(code).wifiAware else { return text }
         let name: String
         switch error {
