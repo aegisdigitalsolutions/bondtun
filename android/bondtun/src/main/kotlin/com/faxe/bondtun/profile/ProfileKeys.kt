@@ -261,6 +261,7 @@ object K {
     const val share = "lines.share"
     const val shareWifi = "lines.share-wifi"
     const val bluetooth = "lines.bluetooth"
+    const val wifiAware = "lines.wifi-aware"
     const val bothSims = "lines.both-sims"
     const val borrowCellular = "lines.borrow-cellular"
     const val borrowedLagLimit = "lines.borrowed-lag-limit-ms"
@@ -435,6 +436,8 @@ object ProfileKeys {
             androidNote = "Use this phone's mobile data as a line. backup: as for wifi. If it never shows on Home while you're on Wi-Fi, turn on Settings → Developer options → Mobile data always active."),
         ProfileKey("Lines", "bluetooth", Kind.Choice(listOf("on", "off")), "on",
             "Internet over Bluetooth as an extra line, whenever it is connected. It adds to uploads; downloads and calls stay on the faster lines, unless none of them works."),
+        ProfileKey("Lines", "wifi-aware", Kind.Bool, "false",
+            "The Wi-Fi Aware test: can your devices link to each other with no hotspot? On: More → Switches shows the test, which runs only when you start it. No line uses Wi-Fi Aware yet."),
         ProfileKey("Lines", "call-line", Kind.Choice(listOf("cellular", "wifi", "borrowed", "auto", "off")), "cellular",
             "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. off: a call is placed like any other traffic. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey("Lines", "borrow", Kind.Bool, "true",

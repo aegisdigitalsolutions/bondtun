@@ -705,6 +705,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// app renders as "no data".
     override func handleAppMessage(_ messageData: Data,
                                    completionHandler: ((Data?) -> Void)?) {
+        // More → Switches → Wi-Fi Aware test: runs only when asked for there.
+        if let ask = AwareAsk.decode(messageData) {
+            guard #available(iOS 26.0, *) else {
+                completionHandler?(nil)
+                return
+            }
+            Task { completionHandler?(await AwareLinkTest.shared.handle(ask, place: "Tunnel").encode()) }
+            return
+        }
         // Test mode: the numbers to use now, on the tunnel's thread, without reconnecting.
         if let live = TestModeMessage.decode(messageData) {
             guard let engine, engine.perform({ engine.applyLive(live) }) else {

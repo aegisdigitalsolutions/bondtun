@@ -57,6 +57,7 @@ struct MoreView: View {
 /// S26 app's More screen has the same ones, in the same order.
 private struct SwitchesSection: View {
     @EnvironmentObject var store: ConfigStore
+    @EnvironmentObject var tunnel: TunnelService
 
     var body: some View {
         Section {
@@ -72,10 +73,29 @@ private struct SwitchesSection: View {
                 on: store.config.bool(K.thinConfirmations)) { store.config.set(K.thinConfirmations, $0 ? nil : "false") }
             row("Switch to the backup server by itself", switchNote,
                 on: store.config.bool(K.autoSwitch)) { store.config.set(K.autoSwitch, $0 ? "true" : nil) }
+            if #available(iOS 26.0, *) {
+                row("Wi-Fi Aware test", "Try linking your devices with no hotspot. Test only: no line uses it yet.",
+                    on: store.config.bool(K.wifiAware)) { on in
+                    store.config.set(K.wifiAware, on ? "true" : nil)
+                    if !on { stopAware() }
+                }
+                if store.config.bool(K.wifiAware) {
+                    NavigationLink("Open the Wi-Fi Aware test") { AwareTestView() }
+                }
+            }
         } header: {
             Text("Switches")
         } footer: {
-            Text("For this device only, and kept when the profile updates. While connected, a change reconnects once. Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.")
+            Text("For this device only, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test doesn't). Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.")
+        }
+    }
+
+    /// Switched off: a test still running ends, in the app and in the tunnel.
+    @available(iOS 26.0, *)
+    private func stopAware() {
+        Task {
+            _ = await AwareLinkTest.shared.handle(AwareAsk(action: .stop), place: "App")
+            _ = await tunnel.aware(AwareAsk(action: .stop))
         }
     }
 

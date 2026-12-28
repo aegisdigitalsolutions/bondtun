@@ -87,6 +87,14 @@ as a new server. Either way works:
   everything else that was on it (countries through your VPN provider, MDM):
   a free provider plan allows one connection, so turn those off on the copy.
 
+## Wi-Fi Aware test (More → Switches → Wi-Fi Aware test)
+Checks whether devices can link directly, with no hotspot. Off by
+default: switch it on, open it below the switch, and start it. Pair each two devices once, press Start in the tunnel on each, lock them
+for five minutes, then read the longest silence and Copy results.
+The iPhone and iPad need Wi-Fi Aware turned on for `com.faxe.bonding` and
+`com.faxe.bonding.tunnel` (Identifiers), then both profiles regenerated. Without
+it the app is built as before and that half of the test is off.
+
 ## Profiles (iPhone)
 Every setting lives in a profile: a `.conf` text file (Surge-style
 `[General]`, `[Engine]`, `[Lines]`, `[Rule]`, `[Location]`). Edit it in the

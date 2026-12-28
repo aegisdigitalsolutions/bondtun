@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.faxe.bondtun.AwareTest
 import com.faxe.bondtun.ConfigStore
 import com.faxe.bondtun.EventLog
 import com.faxe.bondtun.Fix
@@ -81,7 +82,7 @@ fun MoreScreen() {
         // switch: the same ones, in the same order, as in the iPhone app.
         Panel(
             "Switches",
-            footer = "For this phone, and kept when the profile updates. While connected, a change reconnects once. " +
+            footer = "For this phone, and kept when the profile updates. While connected, a change reconnects once (the Wi-Fi Aware test doesn't). " +
                 "Which line calls use is in Profile → Lines. Links to other devices have their own switches on the Links screen.",
         ) {
             ToggleRow(
@@ -120,6 +121,19 @@ fun MoreScreen() {
                     ?: "When your server doesn't answer for 20 seconds. Pick a backup server in Location first.",
                 checked = values.bool(K.autoSwitch),
             ) { ProfileStore.set(K.autoSwitch, if (it) "true" else null) }
+            RowDivider()
+            ToggleRow(
+                "Wi-Fi Aware test",
+                "Try linking your devices with no hotspot. Test only: no line uses it yet.",
+                checked = values.bool(K.wifiAware),
+            ) {
+                ProfileStore.set(K.wifiAware, if (it) "true" else null)
+                if (!it) AwareTest.stop()
+            }
+            if (values.bool(K.wifiAware)) {
+                RowDivider()
+                AwareTestRow()
+            }
         }
 
         val checks = Reliability.checks(

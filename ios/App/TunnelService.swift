@@ -453,6 +453,20 @@ final class TunnelService: ObservableObject {
         return reply != nil
     }
 
+    /// The Wi-Fi Aware test inside the tunnel; nil: the tunnel isn't on.
+    func aware(_ ask: AwareAsk) async -> AwareReport? {
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              session.status == .connected || session.status == .reasserting else { return nil }
+        let reply: Data? = await withCheckedContinuation { cont in
+            do {
+                try session.sendProviderMessage(ask.encode()) { cont.resume(returning: $0) }
+            } catch {
+                cont.resume(returning: nil)
+            }
+        }
+        return reply.flatMap(AwareReport.decode)
+    }
+
     private func poll() async {
         guard let session = manager?.connection as? NETunnelProviderSession,
               session.status == .connected || session.status == .reasserting else { return }

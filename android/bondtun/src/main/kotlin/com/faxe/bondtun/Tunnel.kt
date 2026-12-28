@@ -247,8 +247,8 @@ object Tunnel {
         }
     }
 
-    /** Profile settings only line sharing uses: changing them restarts sharing, not the tunnel. */
-    private val lendingOnly = setOf(K.share, K.shareWifi, K.teamKey, K.deviceName)
+    /** Profile settings the tunnel doesn't use: line sharing's own (changing them restarts sharing), and the Wi-Fi Aware test's switch. */
+    private val notTheTunnels = setOf(K.share, K.shareWifi, K.teamKey, K.deviceName, K.wifiAware)
 
     /** The parts of the settings the tunnel uses; when they change, a reconnect applies them. */
     // the team key is the tunnel's too while it borrows with it
@@ -256,7 +256,7 @@ object Tunnel {
         ConfigStore.json.encodeToString(
             AppConfig.serializer(),
             AppConfig(on = true, exits = listOfNotNull(c.currentExit, c.backup?.takeIf { p.bool(K.autoSwitch) }).map { it.copy(name = "", flag = "") }),
-        ) + "|" + p.values.filterKeys { it !in lendingOnly }.toSortedMap() + "|" + p.boostPorts + "|" + p.borrowTeamKey +
+        ) + "|" + p.values.filterKeys { it !in notTheTunnels }.toSortedMap() + "|" + p.boostPorts + "|" + p.borrowTeamKey +
             "|" + picks.main + "|" + picks.backup
 
     private var applyJob: Job? = null

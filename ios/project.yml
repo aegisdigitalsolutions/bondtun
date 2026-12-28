@@ -36,6 +36,11 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Bondtun finds your other devices on this Wi-Fi so they can share their lines.
+        # More → Switches → Wi-Fi Aware test. Needs the Wi-Fi Aware capability on this App ID.
+        WiFiAwareServices:
+          _bondtun-aware._udp:
+            Publishable: {}
+            Subscribable: {}
         CFBundleURLTypes:
           - CFBundleURLName: bondtun.links
             CFBundleURLSchemes: [mqvpn]
@@ -71,6 +76,11 @@ targets:
       - target: BondtunTunnel
       - target: BondtunWidget
       - sdk: NetworkExtension.framework
+      # iOS 26 only, so weak: older versions start without them.
+      - sdk: WiFiAware.framework
+        weak: true
+      - sdk: DeviceDiscoveryUI.framework
+        weak: true
     scheme: {}
   BondtunTunnel:
     type: app-extension
@@ -94,6 +104,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSLocalNetworkUsageDescription: Bondtun finds your other devices on this Wi-Fi so they can share their lines.
+        # More → Switches → Wi-Fi Aware test. Needs the Wi-Fi Aware capability on this App ID.
+        WiFiAwareServices:
+          _bondtun-aware._udp:
+            Publishable: {}
+            Subscribable: {}
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
@@ -106,6 +121,8 @@ targets:
           - $(AppIdentifierPrefix)${APP_ID}
     dependencies:
       - sdk: NetworkExtension.framework
+      - sdk: WiFiAware.framework
+        weak: true
   # Home Screen widget: is Bondtun up, and a button that reconnects it. Its own
   # App ID (…bonding.widget) and profile; without them CI leaves it out.
   BondtunWidget:
