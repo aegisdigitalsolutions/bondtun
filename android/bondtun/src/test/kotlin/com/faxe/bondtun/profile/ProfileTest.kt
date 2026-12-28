@@ -353,8 +353,8 @@ class ProfileTest {
     fun uplinkHelpIsOnUnlessSwitchedOff() {
         assertTrue(engine("").rescueUploads)
         assertTrue(engine("").thinConfirmations)
-        assertFalse(engine("rescue-uploads = false").rescueUploads)
-        assertFalse(engine("thin-confirmations = false").thinConfirmations)
+        assertFalse(engine("[Engine]\nrescue-uploads = false").rescueUploads)
+        assertFalse(engine("[Engine]\nthin-confirmations = false").thinConfirmations)
     }
 
     @Test

@@ -11,6 +11,9 @@
 #include "src/transport/xqc_reinjection.h"
 #include "src/transport/xqc_send_queue.h"
 
+void xqc_bondtun_set_rescue_uploads(int on);
+uint64_t xqc_bondtun_call_path(xqc_connection_t *conn, int audio, uint64_t prefer);
+
 #define MS 1000ULL
 #define NONE UINT64_MAX
 
@@ -166,6 +169,41 @@ stuck_data_is_sent_again_once(void)
     CU_ASSERT_EQUAL(copies(XQC_CONN_TYPE_SERVER, 5000, 200, XQC_FRAME_BIT_STREAM), 0);
 }
 
+/* rescue-uploads = false: uploads go as they did before. */
+static void
+off_leaves_uploads_alone(void)
+{
+    xqc_bondtun_set_rescue_uploads(0);
+    CU_ASSERT_EQUAL(copies(XQC_CONN_TYPE_CLIENT, 5000, 200, XQC_FRAME_BIT_STREAM), 0);
+    wlb_test_fixture_t f;
+    phone(&f);
+    line(&f, 0, 500, 0);
+    line(&f, 1, 5000, 32000);
+    CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 1);
+    wlb_test_teardown(&f);
+    xqc_bondtun_set_rescue_uploads(1);
+    CU_ASSERT_EQUAL(copies(XQC_CONN_TYPE_CLIENT, 5000, 200, XQC_FRAME_BIT_STREAM), 1);
+}
+
+/* A call has the quick line to itself. The other one is all the data has, so
+ * data doesn't wait for the quick one, and goes there again after the call. */
+static void
+a_calls_line_is_not_the_better_one(void)
+{
+    wlb_test_fixture_t f;
+    phone(&f);
+    line(&f, 0, 100, 32000);
+    line(&f, 1, 5000, 32000);
+    for (int i = 0; i < 50; i++) {
+        wlb_test_clock_advance(20 * MS);
+        CU_ASSERT_EQUAL(xqc_bondtun_call_path(&f.conn, 1, 0), 0);
+    }
+    CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 1);
+    wlb_test_clock_advance(4000 * MS);
+    CU_ASSERT_EQUAL(wlb_test_invoke_stream(&f), 0);
+    wlb_test_teardown(&f);
+}
+
 int
 main(void)
 {
@@ -176,6 +214,8 @@ main(void)
     CU_add_test(s, "a queue that stops moving shows in a second", a_queue_that_stops_shows);
     CU_add_test(s, "a server is unchanged", a_server_is_unchanged);
     CU_add_test(s, "stuck data is sent again, once", stuck_data_is_sent_again_once);
+    CU_add_test(s, "off leaves uploads alone", off_leaves_uploads_alone);
+    CU_add_test(s, "a call's line is not the better one", a_calls_line_is_not_the_better_one);
     CU_basic_set_mode(CU_BRM_VERBOSE);
     CU_basic_run_tests();
     unsigned failed = CU_get_number_of_failures();
