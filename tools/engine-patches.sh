@@ -1161,6 +1161,21 @@ patch(WLB,
 # a server without this section uses the line for downloads too.
 # tools/engine/bluetooth_line_test.c, and bluetooth_keepalive_test.c on a real
 # connection.
+patch("src/main.c",
+      "            scheduler == MQVPN_SCHED_FAILOVER || scheduler == MQVPN_SCHED_BACKUP_FEC;\n"
+      "        int n_backup = 0;\n"
+      "        for (int i = 0; i < n_paths; i++)\n"
+      "            n_backup += path_backup[i];\n",
+      "            scheduler == MQVPN_SCHED_FAILOVER || scheduler == MQVPN_SCHED_BACKUP_FEC;\n"
+      "        int n_backup = 0;\n"
+      "        for (int i = 0; i < n_paths; i++)\n"
+      "            n_backup += path_backup[i];\n"
+      "        /* Bondtun 15: under wlb a marked path is the extra line */\n"
+      "        if (n_backup\n"
+      "            && (scheduler == MQVPN_SCHED_WLB || scheduler == MQVPN_SCHED_WLB_UDP_PIN))\n"
+      "            sched_backup = 1;\n",
+      "Bluetooth line: BackupPath marks one on Linux too")
+
 patch("src/mqvpn_client.c",
       "    if (!mqvpn_sched_secondary_standby(c->config.scheduler)) return 0;\n",
       "    /* Bondtun (tools/engine-patches.sh 15): wlb's extra line for uploads */\n"
