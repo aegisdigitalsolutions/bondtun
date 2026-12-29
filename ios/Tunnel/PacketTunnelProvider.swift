@@ -206,6 +206,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let routes = BondtunRules.routes(direct)
         directV4 = routes.v4
         directV6 = routes.v6
+        // Wi-Fi Aware links run on link-local IPv6 addresses. The tunnel's IPv6
+        // default route may take those too, and can never carry them, so they
+        // stay out while lines over Wi-Fi Aware are on. Not shown to be needed.
+        if bt.awareLines != nil {
+            directV6.append(NEIPv6Route(destinationAddress: "fe80::", networkPrefixLength: 10))
+        }
         dnsServers = bt.dns.isEmpty ? ["1.1.1.1", "1.0.0.1"] : bt.dns
         blockFilter = BlockFilter(bt.rejectCIDRs.compactMap(IPRange.init(cidr:)) + named.1.ranges)
         let unresolved = named.0.failed + named.1.failed
