@@ -1,0 +1,16 @@
+name: Wi-Fi Aware interface (temporary)
+on:
+  push:
+    paths: ['.github/workflows/aware-probe.yml']
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - name: Interface
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"
+          S=$(xcrun --sdk iphoneos --show-sdk-path)
+          grep -vE '^@available|unavailable\)$|hash\(into|hashValue|encode\(to|init\(from decoder' $(find "$S/System/Library/Frameworks/WiFiAware.framework" -name 'arm64e*.swiftinterface' | head -1)
+          echo =====NETWORK
+          grep -nE 'class NetworkConnection|class NetworkListener|class NetworkBrowser|func onPathUpdate|func onStateUpdate|func onViability|func onBetterPath|struct UDP|maximumDatagramSize|func send|func receive|newConnectionLimit|enum State|case waiting|case preparing|func start|currentPath' "$S"/System/Library/Frameworks/Network.framework/Modules/Network.swiftmodule/arm64e-apple-ios.swiftinterface | head -150
