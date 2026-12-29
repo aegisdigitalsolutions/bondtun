@@ -9,6 +9,8 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var directCIDRs: [String] = []
     /// Names resolved at connect time; their addresses skip the exit server.
     var directDomains: [String] = []
+    /// Those of them that cover every name under them (DOMAIN-SUFFIX).
+    var directSuffixes: [String] = []
     /// Ranges / names whose traffic is dropped (rules: Block).
     var rejectCIDRs: [String] = []
     var rejectDomains: [String] = []
@@ -38,6 +40,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
 
     private enum Key {
         static let directCIDRs = "bt.directCIDRs", directDomains = "bt.directDomains"
+        static let directSuffixes = "bt.directSuffixes"
         static let rejectCIDRs = "bt.rejectCIDRs", rejectDomains = "bt.rejectDomains"
         static let dns = "bt.dns", teamKey = "bt.teamKey", borrow = "bt.borrowLines"
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
@@ -53,6 +56,8 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         func bool(_ k: String, _ def: Bool) -> Bool { (d?[k] as? NSNumber)?.boolValue ?? def }
         directCIDRs = strings(Key.directCIDRs)
         directDomains = strings(Key.directDomains)
+        // saved by an app from before this key: treat every name as a suffix
+        directSuffixes = (d?[Key.directSuffixes] as? [String]) ?? directDomains
         rejectCIDRs = strings(Key.rejectCIDRs)
         rejectDomains = strings(Key.rejectDomains)
         let dnsList = strings(Key.dns)
@@ -72,6 +77,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     func merged(into d: inout [String: Any]) {
         d[Key.directCIDRs] = directCIDRs
         d[Key.directDomains] = directDomains
+        d[Key.directSuffixes] = directSuffixes
         d[Key.rejectCIDRs] = rejectCIDRs
         d[Key.rejectDomains] = rejectDomains
         d[Key.dns] = dns
