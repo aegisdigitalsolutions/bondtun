@@ -101,7 +101,7 @@ actor AwareLinkTest {
                     }
                     await self.sent(id)
                     answer.yield(AwarePing(n: number, reply: false))
-                    if n % 5 == 0 { await self.signal(id, link.signal()) }
+                    if n % 5 == 0 { await self.signal(id, await link.signal()) }
                     try await Task.sleep(for: .seconds(1))
                 }
             }

@@ -41,7 +41,7 @@ final class AwareLink: Sendable {
     }
 
     /// iOS's own signal reading, 0...1.
-    func signal() -> Double? { connection.currentPath?.wifiAware?.performance.signalStrength }
+    func signal() async -> Double? { (try? await connection.currentPath)?.wifiAware?.performance.signalStrength }
     /// Largest datagram it takes; 0: not known yet.
     var maxDatagram: Int { connection.maximumDatagramSize }
 }
@@ -150,7 +150,7 @@ actor AwareLinker {
     /// Who connected: known once the link's path is.
     private static func device(of connection: NetworkConnection<UDP>) async -> WAPairedDevice? {
         for _ in 0..<10 {
-            if let device = connection.currentPath?.wifiAware?.endpoint.device { return device }
+            if let path = try? await connection.currentPath, let device = path.wifiAware?.endpoint.device { return device }
             try? await Task.sleep(for: .milliseconds(100))
         }
         return nil
