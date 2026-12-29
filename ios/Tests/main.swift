@@ -853,6 +853,8 @@ do {
     var r = AwareReport(place: "Tunnel")
     for i in 0..<(AwareReport.maxEvents + 5) { r.note("event \(i)", at: t0) }
     check(r.events.count == AwareReport.maxEvents && r.events.last!.hasSuffix("event 64"), "keeps the newest events")
+    check(r.events[0].hasSuffix("event 0") && r.events[AwareReport.firstEvents - 1].hasSuffix("event 19")
+          && r.events[AwareReport.firstEvents].hasSuffix("event 25"), "and the first ones")
     r.peers = [p]
     check(AwareReport.decode(r.encode()) == r, "aware report round trip")
 }

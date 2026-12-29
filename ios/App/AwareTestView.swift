@@ -18,22 +18,29 @@ struct AwareTestView: View {
                      + "It only sends test messages: your lines and settings don't change.")
                     .font(.footnote)
             }
-            pairing
+            // pairing uses the same service, and iOS lets only one use it at a time
+            if app.running || inTunnel?.running == true {
+                Section { Text("Stop the test to pair another device.").foregroundColor(.secondary) }
+            } else {
+                pairing
+            }
             side("In the tunnel", inTunnel, off: "Turn Bondtun on first.") { action in
+                if action == .start { app = await stopApp() }
                 inTunnel = await tunnel.aware(AwareAsk(action: action))
             } footer: {
                 "The one that matters: the tunnel keeps running with the phone locked. Start it on every device, "
                     + "lock them for 5 minutes, then look at the longest silence."
             }
             side("In the app", app, off: "") { action in
+                if action == .start { await stopTunnel() }
                 app = await AwareLinkTest.shared.handle(AwareAsk(action: action), place: "App")
             } footer: {
-                "For comparison, if the tunnel can't: works only while Bondtun is open. Stop the other one first. "
+                "For comparison, if the tunnel can't: works only while Bondtun is open. Starting one stops the other. "
                     + "Either one stops by itself after \(AwareLinkTest.maxMinutes) minutes."
             }
             Section {
                 Button("Copy results") {
-                    UIPasteboard.general.string = [inTunnel, app].compactMap { $0?.text() }.joined(separator: "\n\n")
+                    UIPasteboard.general.string = [inTunnel?.text() ?? "Tunnel: Bondtun is off", app.text()].joined(separator: "\n\n")
                 }
             }
         }
@@ -45,6 +52,26 @@ struct AwareTestView: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+
+    /// Only one of the two can use the service at a time: the other is stopped
+    /// first, and waited for (a stop takes a moment).
+    private func stopApp() async -> AwareReport {
+        var r = await AwareLinkTest.shared.handle(AwareAsk(action: .stop), place: "App")
+        for _ in 0..<20 where r.running {
+            try? await Task.sleep(for: .milliseconds(100))
+            r = await AwareLinkTest.shared.handle(AwareAsk(action: .read), place: "App")
+        }
+        return r
+    }
+
+    private func stopTunnel() async {
+        var r = await tunnel.aware(AwareAsk(action: .stop))
+        for _ in 0..<20 where r?.running == true {
+            try? await Task.sleep(for: .milliseconds(100))
+            r = await tunnel.aware(AwareAsk(action: .read))
+        }
+        inTunnel = r
     }
 
     @ViewBuilder private var pairing: some View {
