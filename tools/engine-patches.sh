@@ -2277,19 +2277,29 @@ patch(CLI, "                    memcpy(c->assigned_ip, ip_addr, 4);\n",
       "                    memcpy(c->assigned_ip, ip_addr, 4);\n"
       "                    memcpy(c->bt_keep_ip, ip_addr, 4); /* Bondtun 24 */\n",
       "same address: the phone remembers it")
+# in this file: it is one of the few built with the encryption library's headers
+append("src/mqvpn_engine_keys.c",
+       "\n/* Bondtun (tools/engine-patches.sh 24): 32 random hex digits, or \"\". */\n"
+       "void mqvpn_bondtun_random_name(char out[33]);\n"
+       "\n"
+       "void\n"
+       "mqvpn_bondtun_random_name(char out[33])\n"
+       "{\n"
+       "    uint8_t r[16];\n"
+       "    out[0] = '\\0';\n"
+       "    if (RAND_bytes(r, sizeof r) != 1) return;\n"
+       "    for (int i = 0; i < 16; i++) snprintf(out + 2 * i, 3, \"%02x\", r[i]);\n"
+       "}\n",
+       "same address: a random name")
 patch(CLI, '#include "dgram_fq.h"\n',
-      '#include "dgram_fq.h"\n#include <openssl/rand.h> /* Bondtun 24 */\n',
-      "same address: random numbers")
+      '#include "dgram_fq.h"\nvoid mqvpn_bondtun_random_name(char out[33]); /* Bondtun 24: mqvpn_engine_keys.c */\n',
+      "same address: the phone sees it")
 patch(CLI, "    xqc_http_header_t hdrs[11] = {\n",
       "    char bt_keep[64]; /* Bondtun 24 */\n    xqc_http_header_t hdrs[12] = {\n",
       "same address: room for the header")
 patch(CLI,
       "    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 11};\n",
-      "    if (!c->bt_keep_id[0]) { /* Bondtun 24 */\n"
-      "        uint8_t r[16];\n"
-      "        if (RAND_bytes(r, sizeof r) == 1)\n"
-      "            for (int i = 0; i < 16; i++) snprintf(c->bt_keep_id + 2 * i, 3, \"%02x\", r[i]);\n"
-      "    }\n"
+      "    if (!c->bt_keep_id[0]) mqvpn_bondtun_random_name(c->bt_keep_id); /* Bondtun 24 */\n"
       "    if (c->bt_keep_id[0]) {\n"
       "        const uint8_t *a = c->bt_keep_ip;\n"
       "        int n = a[0] ? snprintf(bt_keep, sizeof bt_keep, \"%s;%d.%d.%d.%d\", c->bt_keep_id, a[0], a[1],\n"
