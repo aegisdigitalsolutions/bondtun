@@ -2232,4 +2232,32 @@ patch("third_party/xquic/src/transport/xqc_multipath.c",
       "    }\n"
       "    if (bt_open >= XQC_PATH_HARD_CAP || conn->create_path_count >= BT_PATHS_EVER) {\n",
       "lines per connection: 256 at a time, not ever")
+
+# 23. How much may wait on one line. Stock BBR2 let 1 to 2 seconds of uploads
+# pile up in front of a line, and everything else on it waited behind them. At
+# most about 100 ms now ([BBR2] max-queue-ms; 0 is stock). A phone's sending only.
+# tools/engine/line_queue.c, line_queue_test.c.
+patch("third_party/xquic/src/congestion_control/xqc_bbr2.h",
+      "} xqc_bbr2_t;",
+      "    /* Bondtun (tools/engine-patches.sh 23) */\n"
+      "    struct bt_line_queue_s {\n"
+      "        uint64_t low[2], low_us;         /* lowest delay: before, and since low_us */\n"
+      "        uint64_t acked, rate_us, rate[3]; /* passed on since rate_us; bytes a second before */\n"
+      "    } bt_queue;\n"
+      "} xqc_bbr2_t;\n"
+      "typedef struct bt_line_queue_s bt_line_queue_t;",
+      "queue on a line: what each line keeps")
+patch(BBR2, "static void \nxqc_bbr2_set_cwnd(",
+      open(f"{TOOLS}/engine/line_queue.c").read() + "static void \nxqc_bbr2_set_cwnd(",
+      "queue on a line: the limit")
+patch(BBR2,
+      "    if (bbr2->rtt_compensation_on) {\n        uint32_t cwnd_for_rttvar;\n",
+      "    if (bbr2->rtt_compensation_on && !bt_queue_limited(sampler)) { /* Bondtun 23 */\n"
+      "        uint32_t cwnd_for_rttvar;\n",
+      "queue on a line: waiting is no reason to send more")
+patch(BBR2,
+      "        xqc_max(bbr2->congestion_window, xqc_bbr2_min_cwnd);\n\ndone:\n",
+      "        xqc_max(bbr2->congestion_window, xqc_bbr2_min_cwnd);\n"
+      "    bt_queue_limit(bbr2, sampler); /* Bondtun 23 */\n\ndone:\n",
+      "queue on a line: applied")
 PY

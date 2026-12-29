@@ -559,6 +559,8 @@ object ProfileKeys {
             "Fast convergence: delay jitter it ignores, µs. Protocol: 2000.", protocolValue = "2000"),
         ProfileKey("BBR2", "fast-conv-again", Kind.Dec(1.0..100.0), null,
             "Fast convergence: a speed rise of this × the last one starts a new probe right away. Protocol: 1.2.", protocolValue = "1.2"),
+        ProfileKey("BBR2", "max-queue-ms", Kind.Num(0..10000, zero = false), null,
+            "How long data may wait on one line, ms, so a full line doesn't slow the rest. Uploads only. 0: no limit, as the protocol. Bondtun: 100.", protocolValue = "100"),
 
         // BBR: the same for congestion bbr.
         ProfileKey("BBR", "startup-gain", Kind.Dec(0.1..10.0), null,

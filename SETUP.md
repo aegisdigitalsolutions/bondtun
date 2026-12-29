@@ -200,7 +200,8 @@ S26 (Samsung settings):
   stays off when the profile updates). In the profile they are:
   `[Lines] call-line = off` (calls on their own line), `[Lines] bluetooth = off`,
   `[Engine] rescue-uploads = false` (uploads kept off a dying line),
-  `[Engine] thin-confirmations = false` (fewer download confirmations), and on
+  `[Engine] thin-confirmations = false` (fewer download confirmations),
+  `[BBR2] max-queue-ms = 0` (no limit on what waits on one line; profile only), and on
   the iPhone `[General] on-demand = false` (stay connected). Links has a switch
   for each link to another device.
 - Two SIMs (experimental): profile `[Lines] both-sims = true`, plus the

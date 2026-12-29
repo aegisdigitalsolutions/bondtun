@@ -492,8 +492,8 @@ class ProfileTest {
                 else -> assertTrue("${key.id}: unexpected kind", false)
             }
         }
-        assertEquals(83, seen)
-        assertEquals(41, ProfileKeys.keys("BBR2").size)
+        assertEquals(84, seen)
+        assertEquals(42, ProfileKeys.keys("BBR2").size)
         assertEquals(28, ProfileKeys.keys("BBR").size)
     }
 
@@ -597,7 +597,7 @@ class ProfileTest {
             "bbr2.extra-ack-max-ms", "bbr2.extra-ack-rounds", "bbr2.extra-ack-rounds-startup",
             "bbr2.extra-ack-in-startup", "bbr2.ack-epoch-reset", "bbr2.pacing-margin", "bbr2.max-rtt-rounds",
             "bbr2.rtt-comp-startup", "bbr2.rtt-comp", "bbr2.rtt-comp-cwnd", "bbr2.fast-conv-rounds",
-            "bbr2.fast-conv-random-rounds", "bbr2.fast-conv-rtt", "bbr2.fast-conv-jitter-us", "bbr2.fast-conv-again",
+            "bbr2.fast-conv-random-rounds", "bbr2.fast-conv-rtt", "bbr2.fast-conv-jitter-us", "bbr2.fast-conv-again", "bbr2.max-queue-ms",
             "bbr.startup-gain", "bbr.startup-cwnd-gain", "bbr.slow-startup-on-loss", "bbr.startup-gain-on-loss",
             "bbr.full-growth", "bbr.full-rounds", "bbr.drain-gain", "bbr.cwnd-gain", "bbr.pacing-gains",
             "bbr.bw-window-rounds", "bbr.min-rtt-window-ms", "bbr.probe-rtt-every-ms", "bbr.probe-rtt-ms",

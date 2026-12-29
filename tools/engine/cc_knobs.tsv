@@ -55,6 +55,7 @@ bbr2	fast-conv-random-rounds	xqc_bbr2_fast_convergence_probe_round_rand	i	1	1	10
 bbr2	fast-conv-rtt	xqc_bbr2_fast_convergence_rtt_factor	f	1	1	100
 bbr2	fast-conv-jitter-us	xqc_bbr2_fast_convergence_srtt_error	f	1	0	1000000
 bbr2	fast-conv-again	xqc_bbr2_fast_convergence_probe_again_factor	f	1	1	100
+bbr2	max-queue-ms	xqc_bbr2_max_queue_us	u	1000	0	10000
 bbr	startup-gain	xqc_bbr_high_gain	f	1	0.1	10
 bbr	startup-cwnd-gain	xqc_bbr2_startup_cwnd_gain	f	1	0.1	10
 bbr	slow-startup-on-loss	xqc_bbr2_slow_down_startup_on_lost	b	1	0	1

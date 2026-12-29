@@ -436,6 +436,8 @@ enum ProfileKeys {
                    note: "Fast convergence: delay jitter it ignores, µs. Protocol: 2000.", protocolValue: "2000"),
         ProfileKey(section: "BBR2", name: "fast-conv-again", kind: .decimal(1.0...100.0), defaultValue: nil,
                    note: "Fast convergence: a speed rise of this × the last one starts a new probe right away. Protocol: 1.2.", protocolValue: "1.2"),
+        ProfileKey(section: "BBR2", name: "max-queue-ms", kind: .int(0...10000, zero: false), defaultValue: nil,
+                   note: "How long data may wait on one line, ms, so a full line doesn't slow the rest. Uploads only. 0: no limit, as the protocol. Bondtun: 100.", protocolValue: "100"),
 
         // MARK: BBR — the same for congestion bbr.
         ProfileKey(section: "BBR", name: "startup-gain", kind: .decimal(0.1...10.0), defaultValue: nil,

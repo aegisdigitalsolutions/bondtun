@@ -377,9 +377,9 @@ if let tsv = try? String(contentsOfFile: "tools/engine/cc_knobs.tsv", encoding: 
         default: check(false, "\(key.id): unexpected kind")
         }
     }
-    check(seen == 83, "the engine's 83 numbers: \(seen)")
-    check(ProfileKeys.keys(in: "BBR2").count == 41 && ProfileKeys.keys(in: "BBR").count == 28,
-          "41 BBR2 keys and 28 BBR keys")
+    check(seen == 84, "the engine's 84 numbers: \(seen)")
+    check(ProfileKeys.keys(in: "BBR2").count == 42 && ProfileKeys.keys(in: "BBR").count == 28,
+          "42 BBR2 keys and 28 BBR keys")
 } else {
     check(false, "tools/engine/cc_knobs.tsv is missing")
 }
