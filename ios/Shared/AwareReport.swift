@@ -50,6 +50,19 @@ struct AwareWatch: Equatable, Sendable {
     static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000 }
 }
 
+/// How long to wait before the next try: longer each time none came up. iOS
+/// leaks a little on every try, and after enough of them Wi-Fi Aware stays
+/// broken, "preparing" for ever, until the device is restarted
+/// (developer.apple.com/forums/thread/828351).
+struct AwareRetry: Equatable, Sendable {
+    static let firstSec = 3
+    static let longestSec = 60
+    private(set) var waitSec = firstSec
+
+    mutating func failed() { waitSec = min(waitSec * 2, Self.longestSec) }
+    mutating func worked() { waitSec = Self.firstSec }
+}
+
 /// The app → tunnel message.
 struct AwareAsk: Codable, Equatable {
     enum Action: String, Codable { case start, stop, read }

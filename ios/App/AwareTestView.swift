@@ -63,7 +63,7 @@ struct AwareTestView: View {
             }
             Section {
                 Button("Copy results") {
-                    UIPasteboard.general.string = [inTunnel?.text() ?? "Tunnel: Bondtun is off", app.text()].joined(separator: "\n\n")
+                    UIPasteboard.general.string = ["Bondtun is \(tunnel.isRunning ? "on" : "off")", inTunnel?.text() ?? "Tunnel: no answer", app.text()].joined(separator: "\n\n")
                 }
             }
         }

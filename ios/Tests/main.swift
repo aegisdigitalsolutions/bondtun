@@ -880,6 +880,12 @@ do {
     w.trouble(at: 8_000)
     w.heard(at: 9_000)
     check(w.ended(at: 23_999) == nil && w.ended(at: 24_000) != nil, "heard: up until 15 s of silence")
+    var retry = AwareRetry()
+    var waits: [Int] = []
+    for _ in 0..<6 { waits.append(retry.waitSec); retry.failed() }
+    check(waits == [3, 6, 12, 24, 48, 60], "tries get rarer while none works: \(waits)")
+    retry.worked()
+    check(retry.waitSec == 3, "and start over once one did")
     let ask = AwareAsk(action: .start, role: .connect, mode: .lowDelay)
     check(AwareAsk.decode(ask.encode()) == ask, "the test is told what this device does")
     check(AwarePing.decode(Data(#"{"n":3,"reply":true}"#.utf8)) == AwarePing(n: 3, reply: true), "the S26's datagram")

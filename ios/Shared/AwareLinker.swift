@@ -61,6 +61,7 @@ actor AwareLinker {
 
     private var links: [WAPairedDevice.ID: Task<Void, Never>] = [:]
     private var search: Task<Void, any Error>?
+    private var retry = AwareRetry()
 
     init(role: AwareRole, mode: AwareMode, note: @escaping @Sendable (String) -> Void, paired: @escaping @Sendable ([String]) -> Void,
          carry: @escaping @Sendable (AwareLink) async throws -> Void) {
@@ -121,7 +122,7 @@ actor AwareLinker {
             case .connect: await look(subscribe)
             }
             // whatever ended it (a timeout, the radio): again, with a fresh one
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(retry.waitSec))
         }
         for link in links.values { link.cancel() }
         for link in links.values { await link.value }
@@ -181,6 +182,7 @@ actor AwareLinker {
         note("Found \(name)")
         links[id] = Task {
             let watch = LockedValue(AwareWatch(started: AwareWatch.now()))
+            let lastPath = LockedValue("")
             let connection = NetworkConnection(to: endpoint, using: Self.parameters(mode))
                 .onStateUpdate { [note] _, state in
                     note("\(name): \(Self.words(state))")
@@ -190,15 +192,22 @@ actor AwareLinker {
                         watch.update { $0.troubleOver() }
                     }
                 }
+                .onPathUpdate { [note] _, path in
+                    let text = Self.onPath(path)
+                    guard text != lastPath.value else { return }
+                    lastPath.value = text
+                    note("\(name): \(text)")
+                }
             await self.hold(connection, name: name, deviceID: id, watch)
-            self.unlinked(id)
+            self.unlinked(id, worked: watch.value.lastHeard != nil)
         }
     }
 
     /// A browser doesn't report a device it already reported: look again with
     /// a new one, which also gives a fresh endpoint. Links that are up stay.
-    private func unlinked(_ id: WAPairedDevice.ID) {
+    private func unlinked(_ id: WAPairedDevice.ID, worked: Bool) {
         links[id] = nil
+        if worked { retry.worked() } else { retry.failed() }
         search?.cancel()
     }
 
@@ -252,6 +261,13 @@ actor AwareLinker {
         default: name = String("\(error)".prefix { $0 != "(" })
         }
         return text + " (" + name + ")"
+    }
+
+    /// What the link runs on: with no address of its own it can't come up.
+    private static func onPath(_ path: NWPath) -> String {
+        var s = "path \(path.status) on " + path.availableInterfaces.map(\.name).joined(separator: "+")
+        if path.status != .satisfied { s += ", \(path.unsatisfiedReason)" }
+        return s + (path.localEndpoint == nil ? ", no address yet" : ", has an address")
     }
 
     static func label(_ d: WAPairedDevice) -> String {
