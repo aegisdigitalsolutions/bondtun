@@ -527,6 +527,7 @@ struct AppConfig: Codable, Equatable {
         bt.deviceName = name.isEmpty ? "iPhone" : name
         bt.pathMTU = int(K.pathMTU) ?? 0
         bt.bluetooth = string(K.bluetooth) != "off"
+        bt.awareLines = AwareRole(rawValue: string(K.awareLines))
         bt.borrowedAsBackup = string(K.borrowedLines) == "backup"
         bt.borrowedLagLimitMs = int(K.borrowedLagLimit) ?? 1000
         bt.killSwitch = kill

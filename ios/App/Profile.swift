@@ -390,14 +390,14 @@ enum ProfileCodec {
     /// including its Bond Tun / Faxe Tun and Stay connected choices.
     static let deviceKeys = [K.location, K.backupLocation, K.autoSwitch, K.teamKey, K.deviceName, K.peers, K.mode, K.faxeMTU,
                              K.holdLimit, K.memoryGuard, K.onDemand,
-                             K.callLine, K.bluetooth, K.rescueUploads, K.thinConfirmations, K.wifiAware]
+                             K.callLine, K.bluetooth, K.rescueUploads, K.thinConfirmations, K.wifiAware, K.awareLines]
         + ProfileKeys.keys(in: "BBR2").map(\.id) + ProfileKeys.keys(in: "BBR").map(\.id)
 
     /// A profile downloaded from a link keeps this phone's own parts where the
     /// download leaves them out (or empty): its [Location] lines, and the
     /// location in use, the backup server and its switch, team key, device name, peers, Bond Tun / Faxe Tun,
     /// hold-limit, memory-guard, the switches that turn a part off (on-demand,
-    /// call-line, bluetooth, rescue-uploads, thin-confirmations, wifi-aware) and its
+    /// call-line, bluetooth, rescue-uploads, thin-confirmations, wifi-aware, wifi-aware-lines) and its
     /// [BBR2] / [BBR] numbers.
     /// Profiles kept at a link therefore never need to hold server keys.
     static func keepLocal(remote: String, local: String) -> String {

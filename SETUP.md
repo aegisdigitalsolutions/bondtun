@@ -89,8 +89,13 @@ as a new server. Either way works:
 
 ## Wi-Fi Aware test (More → Switches → Wi-Fi Aware test)
 Checks whether devices can link directly, with no hotspot. Off by
-default: switch it on, open it below the switch, and start it. Pair each two devices once, press Start in the tunnel on each, lock them
-for five minutes, then read the longest silence and Copy results.
+default: switch it on, open it below the switch, and start it. Pair each two
+devices once, set one device to Answers and the others to Connects (two set
+the same don't link), press Start in the tunnel on each, lock them for five
+minutes, then read the longest silence and Copy results.
+
+Lines over such links are a separate setting, also off by default: Lines →
+Links → Wi-Fi Aware, Answers on one iPhone or iPad and Connects on the others.
 The iPhone and iPad need Wi-Fi Aware turned on for `com.faxe.bonding` and
 `com.faxe.bonding.tunnel` (Identifiers), then both profiles regenerated. Without
 it the app is built as before and that half of the test is off.

@@ -14,4 +14,11 @@ final class LockedValue<T>: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
     }
+
+    /// Reads and writes in one step.
+    func update(_ change: (inout T) -> Void) {
+        lock.lock()
+        change(&stored)
+        lock.unlock()
+    }
 }

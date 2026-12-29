@@ -301,6 +301,15 @@ check(!ProfileCodec.parse(template).config.bool(K.wifiAware), "the Wi-Fi Aware t
 check(ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
                                                 local: "[Lines]\nwifi-aware = true\n")).config.bool(K.wifiAware),
       "the Wi-Fi Aware test stays on when the profile updates")
+check(BondtunTunnelConfig(providerConfiguration: tunnelConfig("")).awareLines == nil, "lines over Wi-Fi Aware are off by default")
+let awareOn = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                        local: "[Lines]\nwifi-aware-lines = connect\n")).config
+check(awareOn.string(K.awareLines) == "connect", "what this device does over Wi-Fi Aware stays when the profile updates")
+var awareWire: [String: Any] = [:]
+var awareConfig = BondtunTunnelConfig()
+awareConfig.awareLines = .answer
+awareConfig.merged(into: &awareWire)
+check(BondtunTunnelConfig(providerConfiguration: awareWire).awareLines == .answer, "the tunnel gets what this device does over Wi-Fi Aware")
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")
@@ -859,6 +868,74 @@ do {
     check(AwareReport.decode(r.encode()) == r, "aware report round trip")
 }
 
+// When a Wi-Fi Aware link is given up and made again.
+do {
+    var w = AwareWatch(started: 1_000)
+    check(w.ended(at: 30_999) == nil && w.ended(at: 31_000) != nil, "no answer: 30 s")
+    w.trouble(at: 2_000)
+    w.trouble(at: 6_000)
+    check(w.ended(at: 6_999) == nil && w.ended(at: 7_000) != nil, "couldn't connect: 5 s from the first time")
+    w.troubleOver()
+    check(w.ended(at: 7_000) == nil, "iOS got further by itself")
+    w.trouble(at: 8_000)
+    w.heard(at: 9_000)
+    check(w.ended(at: 23_999) == nil && w.ended(at: 24_000) != nil, "heard: up until 15 s of silence")
+    let ask = AwareAsk(action: .start, role: .connect, mode: .lowDelay)
+    check(AwareAsk.decode(ask.encode()) == ask, "the test is told what this device does")
+    check(AwarePing.decode(Data(#"{"n":3,"reply":true}"#.utf8)) == AwarePing(n: 3, reply: true), "the S26's datagram")
+}
+
+// Line sharing over one Wi-Fi Aware link: two bridges joined back to back, a
+// lender that answers each borrower with what it said, two borrowers.
+do {
+    let borrower = AwareBridge()!, lender = AwareBridge()!
+    let joined = [Task { for await f in borrower.outgoing { lender.received(f) } },
+                  Task { for await f in lender.outgoing { borrower.received(f) } }]
+    let (echo, echoPort) = AwareBridge.localSocket()!
+    lender.setLender(port: echoPort)
+    var sources = Set<UInt16>()
+    /// One datagram, waited for up to 2 s.
+    func read(_ fd: Int32) -> (bytes: [UInt8], from: sockaddr_in)? {
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&p, 1, 2_000) == 1 else { return nil }
+        var from = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size), buf = [UInt8](repeating: 0, count: 4096)
+        let n = withUnsafeMutablePointer(to: &from) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &length) }
+        }
+        return n > 0 ? (Array(buf[0..<n]), from) : nil
+    }
+    func write(_ fd: Int32, _ bytes: [UInt8], _ to: sockaddr_in) {
+        var to = to
+        _ = withUnsafePointer(to: &to) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                sendto(fd, bytes, bytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+    }
+    let a = AwareBridge.localSocket()!, b = AwareBridge.localSocket()!
+    let long = [UInt8](repeating: 7, count: 1402)
+    for (fd, said) in [(a.fd, [UInt8(1), 2, 3]), (b.fd, long), (a.fd, [0xFF])] {
+        write(fd, said, AwareBridge.local(borrower.borrowPort))
+        guard let asked = read(echo) else { check(false, "reaches the lender"); break }
+        check(asked.bytes == said, "arrives whole")
+        sources.insert(asked.from.sin_port)
+        write(echo, asked.bytes.reversed(), asked.from)
+        let answer = read(fd)
+        check(answer?.bytes == said.reversed() && answer?.from.sin_port == borrower.borrowPort.bigEndian,
+              "the answer comes back to who asked, from where it asked")
+    }
+    check(sources.count == 2, "the lender tells the two borrowers apart")
+    lender.setLender(port: nil)
+    borrower.keepAlive()
+    write(a.fd, [9], AwareBridge.local(borrower.borrowPort))
+    var quiet = pollfd(fd: echo, events: Int16(POLLIN), revents: 0)
+    check(poll(&quiet, 1, 300) == 0, "nothing reaches a lender that stopped")
+    borrower.close()
+    lender.close()
+    joined.forEach { $0.cancel() }
+    [echo, a.fd, b.fd].forEach { _ = close($0) }
+}
+
 // Every local link at once (LocalLinks), and which one a borrowed line uses.
 do {
     check(LocalLinks.kind(of: "en0") == .wifi && LocalLinks.kind(of: "bridge100") == .hotspot
@@ -882,6 +959,11 @@ do {
           "the other iPhone's 172.20.10.1 is asked on its own link")
     let large = LocalLink(name: "en0", kind: .wifi, ip: ip("10.0.5.20"), mask: ip("255.255.0.0"), index: 1)
     check(LocalLinks.targets(on: large, peers: [], own: []) == [ip("10.0.0.1")], "large network: its router only")
+    let direct = LocalLink.aware("aware1", port: 50_000)
+    check(LocalLinks.targets(on: direct, peers: [far], own: own + [direct.ip]) == [ip("127.0.0.1")] && direct.port == 50_000,
+          "Wi-Fi Aware: only the device at the other end")
+    check(wifi.port == 4600 && LinkKind.wifi.rank < LinkKind.aware.rank && LinkKind.aware.rank < LinkKind.other.rank,
+          "Wi-Fi first, then Wi-Fi Aware, then Bluetooth")
     check(LocalLinks.borrowable(3, on: .hotspot) == 1 && LocalLinks.borrowable(3, on: .wifi) == 3,
           "the Wi-Fi of a device on this hotspot is this phone's own cellular")
 

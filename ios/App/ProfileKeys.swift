@@ -212,6 +212,7 @@ enum K {
     static let borrow = "lines.borrow"
     static let bluetooth = "lines.bluetooth"
     static let wifiAware = "lines.wifi-aware"
+    static let awareLines = "lines.wifi-aware-lines"
     static let borrowedLines = "lines.borrowed-lines"
     static let borrowedLagLimit = "lines.borrowed-lag-limit-ms"
     static let share = "lines.share"
@@ -503,7 +504,9 @@ enum ProfileKeys {
         ProfileKey(section: "Lines", name: "bluetooth", kind: .choice(["on", "off"]), defaultValue: "on",
                    note: "Internet over Bluetooth as an extra line, whenever it is connected. It adds to uploads; downloads and calls stay on the faster lines, unless none of them works."),
         ProfileKey(section: "Lines", name: "wifi-aware", kind: .bool, defaultValue: "false",
-                   note: "The Wi-Fi Aware test: can your devices link to each other with no hotspot? On: More → Switches shows the test, which runs only when you start it. No line uses Wi-Fi Aware yet."),
+                   note: "The Wi-Fi Aware test: can your devices link to each other with no hotspot? On: More → Switches shows the test, which runs only when you start it. The lines have their own setting, wifi-aware-lines."),
+        ProfileKey(section: "Lines", name: "wifi-aware-lines", kind: .choice(["off", "answer", "connect"]), defaultValue: "off",
+                   note: "Share lines straight between iPhones and iPads over Wi-Fi Aware, with no hotspot. Pair them first in the Wi-Fi Aware test. answer on one device, connect on the others: two that do the same don't link. New, and not proven with the phone locked. Uses more battery. The S26 doesn't have it."),
         ProfileKey(section: "Lines", name: "call-line", kind: .choice(["cellular", "wifi", "borrowed", "auto", "off"]), defaultValue: "cellular",
                    note: "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines, if they can carry it. If the line you pick isn't there, it's the one with the least delay. off: a call is placed like any other traffic. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey(section: "Lines", name: "borrow", kind: .bool, defaultValue: "true",

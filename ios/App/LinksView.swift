@@ -41,6 +41,27 @@ struct LinksSections: View {
         }
     }
 
+    /// Lines over Wi-Fi Aware: what this device does on those links, and how it goes.
+    private var aware: some View {
+        Section {
+            Picker(selection: Binding(get: { store.config.string(K.awareLines) }, set: { pick in
+                store.config.set(K.awareLines, pick == "off" ? nil : pick)
+            })) {
+                Text("Off").tag("off")
+                Text("Answers").tag(AwareRole.answer.rawValue)
+                Text("Connects").tag(AwareRole.connect.rawValue)
+            } label: { Label("Wi-Fi Aware", systemImage: "dot.radiowaves.left.and.right") }
+            if let report = tunnel.snapshot?.extras?.aware {
+                Text(report.events.suffix(6).joined(separator: "\n")).font(.caption.monospaced())
+                Button("Copy") { UIPasteboard.general.string = report.text() }
+            }
+        } header: {
+            Text("Straight to each other")
+        } footer: {
+            Text("New, and not proven yet. Links iPhones and iPads with no hotspot and no router. Pair them first: More → Switches → Wi-Fi Aware test. Then set one device to Answers and the others to Connects; two set the same don't link. Uses more battery. A change reconnects once.")
+        }
+    }
+
     var body: some View {
         if tunnel.isRunning {
             let total = max(tunnel.lines.reduce(0) { $0 + $1.downMbps + $1.upMbps }, 0.001)
@@ -115,6 +136,8 @@ struct LinksSections: View {
         }
 
         ForEach(devices) { device($0) }
+
+        if #available(iOS 26.0, *) { aware }
 
         Section {
             Text("""
@@ -267,6 +290,7 @@ private extension LinkKind {
         case .wifi: return "Over Wi-Fi"
         case .hotspot: return "On this device's hotspot"
         case .other: return "Over Bluetooth or a cable"
+        case .aware: return "Directly, over Wi-Fi Aware"
         }
     }
     var icon: String {
@@ -274,6 +298,7 @@ private extension LinkKind {
         case .wifi: return "wifi"
         case .hotspot: return "personalhotspot"
         case .other: return "cable.connector"
+        case .aware: return "dot.radiowaves.left.and.right"
         }
     }
 }

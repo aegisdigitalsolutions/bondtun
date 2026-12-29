@@ -7,17 +7,25 @@ enum LinkKind: String, Equatable {
     case wifi      // the Wi-Fi this device joined (en0)
     case hotspot   // its own Personal Hotspot (bridge100): devices that joined it, however they did
     case other     // another device's internet over Bluetooth, or a cable
+    case aware     // straight to the other device over Wi-Fi Aware (AwareLines)
 
     var shown: String {
         switch self {
         case .wifi: return "Wi-Fi"
         case .hotspot: return "this hotspot"
         case .other: return "Bluetooth or cable"
+        case .aware: return "Wi-Fi Aware"
         }
     }
 
     /// Lower is better, when one device can be reached over two links.
-    var rank: Int { self == .other ? 1 : 0 }
+    var rank: Int {
+        switch self {
+        case .wifi, .hotspot: return 0
+        case .aware: return 1
+        case .other: return 2
+        }
+    }
 }
 
 /// One link. Addresses are in host order.
@@ -27,6 +35,14 @@ struct LocalLink: Equatable {
     let ip: UInt32
     let mask: UInt32
     let index: UInt32
+    /// Where the sharing device is asked: the relay's own port, or for Wi-Fi
+    /// Aware the bridge that stands for it on 127.0.0.1.
+    var port = UInt16(4600)   // BT_RELAY_PORT
+
+    /// A link over Wi-Fi Aware, reached through its bridge.
+    static func aware(_ name: String, port: UInt16) -> LocalLink {
+        LocalLink(name: name, kind: .aware, ip: INADDR_LOOPBACK, mask: .max, index: if_nametoindex("lo0"), port: port)
+    }
 
     func reaches(_ address: UInt32) -> Bool { address & mask == ip & mask }
 }
@@ -49,6 +65,7 @@ enum LocalLinks {
     /// except one that another device has on this very link: every iPhone's
     /// hotspot is 172.20.10.1.
     static func targets(on link: LocalLink, peers: [UInt32], own: [UInt32]) -> [UInt32] {
+        if link.kind == .aware { return [link.ip] }   // the bridge: one device at its other end
         var out = peers.filter { link.reaches($0) || link.kind == .wifi }
         let hostBits = 32 - link.mask.nonzeroBitCount
         let net = link.ip & link.mask

@@ -55,7 +55,7 @@ private fun AwareTestDialog(close: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "On the iPhone: More → Switches → Wi-Fi Aware test on, open it, Show this device. Then tap Start here.",
+                    "On the iPhone: More → Switches → Wi-Fi Aware test on, open it, set This device to Answers, Show this device. Then tap Start here.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (state.wantsCode) {

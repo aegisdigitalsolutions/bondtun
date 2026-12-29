@@ -57,6 +57,10 @@ final class RelayManager {
     private let fence = DispatchGroup()
 
     private var links: [String: Link] = [:]   // by interface name
+    /// Links over Wi-Fi Aware that are up, by name, and what makes them (AwareLines; nil: off).
+    private var bridges: [String: AwareBridge] = [:]
+    private var stopAware: (() -> Void)?
+    private var awareReport: (() -> AwareReport)?
     private var lenders: [Place: Lender] = [:]
     /// The super network: local addresses of your devices that share lines,
     /// worked out from the device list the hello loop fetches. Asked directly,
@@ -108,6 +112,7 @@ final class RelayManager {
             let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
             RunLoop.current.add(t, forMode: .default)
             self.timer = t
+            self.startAware()
             self.tick()
         }
     }
@@ -118,8 +123,30 @@ final class RelayManager {
         stopped = true
         timer?.invalidate()
         timer = nil
+        stopAware?()
+        bridges.removeAll()
         for name in Array(links.keys) { closeLink(name) }
         fence.notify(queue: queue) { [engine] in engine.perform(completion) }
+    }
+
+    /// Each link over Wi-Fi Aware joins the others when it comes up. Tick thread.
+    private func startAware() {
+        guard #available(iOS 26.0, *), let role = config.awareLines else { return }
+        let lines = AwareLines(role: role, up: { [weak self, engine] name, bridge in
+            _ = engine.perform {
+                guard let self, !self.stopped else { return }
+                self.bridges[name] = bridge
+                self.lastLinkCheck = 0
+            }
+        }, down: { [weak self, engine] name in
+            _ = engine.perform {
+                guard let self, !self.stopped else { return }
+                self.bridges[name] = nil
+                self.lastLinkCheck = 0
+            }
+        })
+        stopAware = { lines.stop() }
+        awareReport = { lines.report }
     }
 
     // MARK: periodic work (tick thread)
@@ -303,7 +330,7 @@ final class RelayManager {
 
     /// Opens links that came up and closes those that went away or got another address.
     private func refreshLinks() {
-        let now = LocalLinks.current()
+        let now = LocalLinks.current() + bridges.map { LocalLink.aware($0.key, port: $0.value.borrowPort) }
         for (name, link) in links where !now.contains(link.info) { closeLink(name) }
         for info in now where links[info.name] == nil {
             links[info.name] = openLink(info)
@@ -384,7 +411,7 @@ final class RelayManager {
             var sent = 0
             token.withUnsafeBufferPointer { tok in
                 for t in LocalLinks.targets(on: link.info, peers: peers, own: own) {
-                    var sa = Self.sockaddrIn(t, UInt16(BT_RELAY_PORT))
+                    var sa = Self.sockaddrIn(t, link.info.port)
                     let rc = withUnsafePointer(to: &sa) {
                         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                             bt_relay_probe_send(link.probeFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size), tok.baseAddress)
@@ -419,7 +446,7 @@ final class RelayManager {
             let addr = UInt32(bigEndian: from.sin_addr.s_addr)
             let shown = String(cString: said)
             // this device's own lender, reached around some corner
-            if shown == LinkPicks.wireName(config.deviceName), links.values.contains(where: { $0.info.ip == addr && $0.info.name != name }) { continue }
+            if link.info.kind != .aware, shown == LinkPicks.wireName(config.deviceName), links.values.contains(where: { $0.info.ip == addr && $0.info.name != name }) { continue }
             let place = Place(link: name, address: addr)
             let now = Self.nowMs()
             if lenders[place] == nil {
@@ -464,7 +491,7 @@ final class RelayManager {
         case .together: if backup || link.info.kind == .other { desc.flags |= 1 }
         }
         var relay = sockaddr_storage()
-        var sin = Self.sockaddrIn(place.address, UInt16(BT_RELAY_PORT))
+        var sin = Self.sockaddrIn(place.address, link.info.port)
         withUnsafeMutableBytes(of: &relay) { dst in
             withUnsafeBytes(of: &sin) { src in dst.copyBytes(from: src) }
         }
@@ -497,8 +524,11 @@ final class RelayManager {
         for (name, link) in links {
             var link = link
             if link.lender == nil {
-                // bound to the link's own address, so every link can have the port
-                guard let fd = Self.lanSocket(index: link.info.index, address: link.info.ip, port: UInt16(BT_RELAY_PORT)) else {
+                // bound to the link's own address, so every link can have the port;
+                // the Wi-Fi Aware ones are all on 127.0.0.1, so each gets its own
+                let aware = link.info.kind == .aware
+                guard let fd = Self.lanSocket(index: link.info.index, address: link.info.ip,
+                                              port: aware ? 0 : UInt16(BT_RELAY_PORT)) else {
                     log.error("[share] can't listen on \(name, privacy: .public) errno=\(errno)")
                     continue
                 }
@@ -513,6 +543,7 @@ final class RelayManager {
                 bt_lender_set_blocked(l, picks.notLentTo)
                 link.lender = l
                 link.lenderFD = fd
+                if aware { bridges[name]?.setLender(port: AwareBridge.port(of: fd)) }
                 log.notice("[share] lending this device's cellular on \(name, privacy: .public) port \(BT_RELAY_PORT)")
             }
             if cell != link.lenderCellIndex {
@@ -593,6 +624,7 @@ final class RelayManager {
                                         })
         }
         lineNames.value = x.lines.map(\.name)
+        x.aware = awareReport?()
         x.network = networkDevices
         x.networkSelfID = networkSelfID
         return x
