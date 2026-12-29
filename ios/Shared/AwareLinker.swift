@@ -261,7 +261,7 @@ actor AwareLinker {
     private static func parameters(_ mode: AwareMode) -> NWParametersBuilder<UDP> {
         .parameters { UDP() }
             .wifiAware { $0.performanceMode = mode == .lowDelay ? .realtime : .bulk }
-            .serviceClass(.interactiveVideo)
+            .serviceClass(mode == .lowDelay ? .interactiveVideo : .bestEffort)
     }
 }
 #endif
