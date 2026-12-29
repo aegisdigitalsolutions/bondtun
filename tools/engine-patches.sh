@@ -2232,4 +2232,135 @@ patch("third_party/xquic/src/transport/xqc_multipath.c",
       "    }\n"
       "    if (bt_open >= XQC_PATH_HARD_CAP || conn->create_path_count >= BT_PATHS_EVER) {\n",
       "lines per connection: 256 at a time, not ever")
+
+# 23. How much may wait on one line. Stock BBR2 let 1 to 2 seconds of uploads
+# pile up in front of a line, and everything else on it waited behind them. At
+# most about 100 ms now ([BBR2] max-queue-ms; 0 is stock). A phone's sending only.
+# tools/engine/line_queue.c, line_queue_test.c.
+patch("third_party/xquic/src/congestion_control/xqc_bbr2.h",
+      "} xqc_bbr2_t;",
+      "    /* Bondtun (tools/engine-patches.sh 23) */\n"
+      "    struct bt_line_queue_s {\n"
+      "        uint64_t low[2], low_us;         /* lowest delay: before, and since low_us */\n"
+      "        uint64_t acked, rate_us, rate[3]; /* passed on since rate_us; bytes a second before */\n"
+      "    } bt_queue;\n"
+      "} xqc_bbr2_t;\n"
+      "typedef struct bt_line_queue_s bt_line_queue_t;",
+      "queue on a line: what each line keeps")
+patch(BBR2, "static void \nxqc_bbr2_set_cwnd(",
+      open(f"{TOOLS}/engine/line_queue.c").read() + "static void \nxqc_bbr2_set_cwnd(",
+      "queue on a line: the limit")
+patch(BBR2,
+      "    if (bbr2->rtt_compensation_on) {\n        uint32_t cwnd_for_rttvar;\n",
+      "    if (bbr2->rtt_compensation_on && !bt_queue_limited(sampler)) { /* Bondtun 23 */\n"
+      "        uint32_t cwnd_for_rttvar;\n",
+      "queue on a line: waiting is no reason to send more")
+patch(BBR2,
+      "        xqc_max(bbr2->congestion_window, xqc_bbr2_min_cwnd);\n\ndone:\n",
+      "        xqc_max(bbr2->congestion_window, xqc_bbr2_min_cwnd);\n"
+      "    bt_queue_limit(bbr2, sampler); /* Bondtun 23 */\n\ndone:\n",
+      "queue on a line: applied")
+# 24. A phone keeps its tunnel address when it reconnects. Stock, every new
+# connection gets the next address in the pool. A website opens a new
+# connection and works, but one an app already had open (Apple's push
+# connection, a chat) still uses the old address: both ends drop its packets
+# without a word, so messages stop coming in until that app gives up on it.
+# The session the server holds for a sleeping phone (section 11) also kept the
+# old address busy for 30 minutes. tools/engine/keep_address.c,
+# keep_address_test.c.
+patch(CLI, "    int bondtun_go_now; /* engine-patches.sh 20: server switched, start at once */\n",
+      "    int bondtun_go_now; /* engine-patches.sh 20: server switched, start at once */\n"
+      "    char bt_keep_id[33]; /* Bondtun 24: this tunnel's name to the server, random */\n"
+      "    uint8_t bt_keep_ip[4]; /* the address it had, 0.0.0.0: none yet */\n",
+      "same address: what the phone remembers")
+patch(CLI, "                    memcpy(c->assigned_ip, ip_addr, 4);\n",
+      "                    memcpy(c->assigned_ip, ip_addr, 4);\n"
+      "                    memcpy(c->bt_keep_ip, ip_addr, 4); /* Bondtun 24 */\n",
+      "same address: the phone remembers it")
+# in this file: it is one of the few built with the encryption library's headers
+append("src/mqvpn_engine_keys.c",
+       "\n/* Bondtun (tools/engine-patches.sh 24): 32 random hex digits, or \"\". */\n"
+       "void mqvpn_bondtun_random_name(char out[33]);\n"
+       "\n"
+       "void\n"
+       "mqvpn_bondtun_random_name(char out[33])\n"
+       "{\n"
+       "    uint8_t r[16];\n"
+       "    out[0] = '\\0';\n"
+       "    if (RAND_bytes(r, sizeof r) != 1) return;\n"
+       "    for (int i = 0; i < 16; i++) snprintf(out + 2 * i, 3, \"%02x\", r[i]);\n"
+       "}\n",
+       "same address: a random name")
+patch(CLI, '#include "dgram_fq.h"\n',
+      '#include "dgram_fq.h"\nvoid mqvpn_bondtun_random_name(char out[33]); /* Bondtun 24: mqvpn_engine_keys.c */\n',
+      "same address: the phone sees it")
+patch(CLI, "    xqc_http_header_t hdrs[11] = {\n",
+      "    char bt_keep[64]; /* Bondtun 24 */\n    xqc_http_header_t hdrs[12] = {\n",
+      "same address: room for the header")
+patch(CLI,
+      "    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 11};\n",
+      "    if (!c->bt_keep_id[0]) mqvpn_bondtun_random_name(c->bt_keep_id); /* Bondtun 24 */\n"
+      "    if (c->bt_keep_id[0]) {\n"
+      "        const uint8_t *a = c->bt_keep_ip;\n"
+      "        int n = a[0] ? snprintf(bt_keep, sizeof bt_keep, \"%s;%d.%d.%d.%d\", c->bt_keep_id, a[0], a[1],\n"
+      "                                a[2], a[3])\n"
+      "                     : snprintf(bt_keep, sizeof bt_keep, \"%s\", c->bt_keep_id);\n"
+      "        hdrs[hdr_count].name = (struct iovec){.iov_base = \"bondtun-keep\", .iov_len = 12};\n"
+      "        hdrs[hdr_count].value = (struct iovec){.iov_base = bt_keep, .iov_len = (size_t)n};\n"
+      "        hdrs[hdr_count].flags = 0;\n"
+      "        hdr_count++;\n"
+      "    }\n"
+      "    xqc_http_headers_t headers = {.headers = hdrs, .count = hdr_count, .capacity = 12};\n",
+      "same address: the phone asks for it")
+patch(SVRI, "    const char *bt_cc;\n    size_t bt_cc_len;\n",
+      "    const char *bt_cc;\n    size_t bt_cc_len;\n"
+      "    const char *bt_keep; /* Bondtun 24: bondtun-keep, not owned */\n    size_t bt_keep_len;\n",
+      "same address: the request's header")
+patch("src/mqvpn_server.c", "    struct in_addr assigned_ip;\n    struct in6_addr assigned_ip6;\n",
+      "    struct in_addr assigned_ip;\n    struct in6_addr assigned_ip6;\n"
+      "    char bt_keep_id[33]; /* Bondtun 24 */\n    struct in_addr bt_keep_want;\n",
+      "same address: what the server remembers")
+patch("src/mqvpn_server.c",
+      "        if (h->name.iov_len == 10 && memcmp(h->name.iov_base, \"bondtun-cc\", 10) == 0) {\n",
+      "        if (h->name.iov_len == 12 && memcmp(h->name.iov_base, \"bondtun-keep\", 12) == 0) {\n"
+      "            out->bt_keep = (const char *)h->value.iov_base; /* Bondtun 24 */\n"
+      "            out->bt_keep_len = h->value.iov_len;\n"
+      "        }\n"
+      "        if (h->name.iov_len == 10 && memcmp(h->name.iov_base, \"bondtun-cc\", 10) == 0) {\n",
+      "same address: the server reads the header")
+patch("src/mqvpn_server.c",
+      "/* svr_auth_check matches a login to the first user holding the key, so a later\n",
+      open(f"{TOOLS}/engine/keep_address.c").read() +
+      "\n/* svr_auth_check matches a login to the first user holding the key, so a later\n",
+      "same address: the take-over")
+patch("src/mqvpn_server.c",
+      "    svr_session_release(s, stream->conn);\n\n"
+      "    /* A reserved user's previous session",
+      "    svr_session_release(s, stream->conn);\n"
+      "    bt_keep_take_over(s, stream->conn, hdrs->bt_keep, hdrs->bt_keep_len); /* Bondtun 24 */\n\n"
+      "    /* A reserved user's previous session",
+      "same address: the earlier session ends first")
+patch("src/mqvpn_server.c",
+      "    } else if (mqvpn_addr_pool_alloc(&s->pool, &conn->assigned_ip) < 0) {\n",
+      "    } else if (mqvpn_bondtun_addr_pool_take(&s->pool, &conn->bt_keep_want) == 0) {\n"
+      "        conn->assigned_ip = conn->bt_keep_want; /* Bondtun 24 */\n"
+      "    } else if (mqvpn_addr_pool_alloc(&s->pool, &conn->assigned_ip) < 0) {\n",
+      "same address: given back")
+patch("src/addr_pool.h",
+      "int mqvpn_addr_pool_claim(mqvpn_addr_pool_t *pool, const struct in_addr *addr);\n",
+      "int mqvpn_addr_pool_claim(mqvpn_addr_pool_t *pool, const struct in_addr *addr);\n"
+      "/* Bondtun 24: this very address, if it is free and nobody's reserved one; -1 if not. */\n"
+      "int mqvpn_bondtun_addr_pool_take(mqvpn_addr_pool_t *pool, const struct in_addr *addr);\n",
+      "same address: the pool, declared")
+append("src/addr_pool.c",
+       "\n/* Bondtun (tools/engine-patches.sh 24) */\n"
+       "int\n"
+       "mqvpn_bondtun_addr_pool_take(mqvpn_addr_pool_t *pool, const struct in_addr *addr)\n"
+       "{\n"
+       "    uint32_t off = mqvpn_addr_pool_offset(pool, addr);\n"
+       "    if (off == 0 || pool->reserved[off] || pool->used[off]) return -1;\n"
+       "    pool->used[off] = 1;\n"
+       "    return 0;\n"
+       "}\n",
+       "same address: the pool gives it back")
 PY

@@ -27,7 +27,7 @@ struct RulesView: View {
                 Section {
                     PresetButton(title: "Banks and payment apps go direct", symbol: "building.columns",
                                  rules: RulePresets.banks)
-                    PresetButton(title: "Apple Pay and Wallet go direct", symbol: "applelogo",
+                    PresetButton(title: "Apple goes direct (Pay, Wallet, push)", symbol: "applelogo",
                                  rules: RulePresets.applePay)
                     PresetButton(title: "Call boost for SIP ports", symbol: "phone.arrow.up.right",
                                  rules: RulePresets.calls)
@@ -83,9 +83,9 @@ private struct RuleRow: View {
                 .foregroundColor(rule.enabled ? color : .secondary)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(rule.value).font(.body.monospaced()).lineLimit(1)
+                Text(rule.name ?? rule.value).font(rule.name == nil ? .body.monospaced() : .body).lineLimit(1)
                     .foregroundColor(rule.enabled ? .primary : .secondary)
-                Text(rule.kind.tag).font(.caption2.monospaced()).foregroundColor(.secondary)
+                Text(rule.detail).font(.caption2.monospaced()).foregroundColor(.secondary)
             }
             Spacer()
             Pill(text: rule.enabled ? rule.action.title : "Off", color: rule.enabled ? color : .secondary)
