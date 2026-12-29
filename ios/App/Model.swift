@@ -56,7 +56,7 @@ enum RuleKind: String, Codable, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .domainSuffix:
-            return "Matches the site and its www. address. Looked up when you connect, so a site that moves to new addresses needs a reconnect."
+            return "Looks up the site and its www. address when you connect. With Go direct, Bondtun also notes the other addresses the site's apps use, and they go direct from the next connect."
         case .domain:
             return "Matches exactly this name. Looked up when you connect."
         case .ipRange:
@@ -107,6 +107,17 @@ struct Rule: Codable, Identifiable, Hashable {
     var action: RuleAction
     var enabled = true
 
+    /// A name for a value that doesn't say what it is.
+    var name: String? {
+        kind == .ipRange && CIDR.normalize(value) == AppleRanges.v4 ? "Apple" : nil
+    }
+
+    /// What the rule covers, in small print under its name or value.
+    var detail: String {
+        guard name != nil else { return kind.tag }
+        return action == .direct && enabled ? "Apple Pay, Wallet, push · \(value) + IPv6 push" : value
+    }
+
     /// nil = valid; otherwise what is wrong, in plain words.
     static func problem(kind: RuleKind, value: String) -> String? {
         let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -155,7 +166,7 @@ enum RulePresets {
         "venmo.com", "cash.app", "squareup.com", "zellepay.com", "plaid.com",
     ].map { Rule(kind: .domainSuffix, value: $0, action: .direct) }
 
-    static let applePay: [Rule] = [Rule(kind: .ipRange, value: "17.0.0.0/8", action: .direct)]
+    static let applePay: [Rule] = [Rule(kind: .ipRange, value: AppleRanges.v4, action: .direct)]
 
     static let calls: [Rule] = ["5060", "5061", "3478", "4500"].map {
         Rule(kind: .port, value: $0, action: .callBoost)
@@ -513,6 +524,8 @@ struct AppConfig: Codable, Equatable {
             .compactMap { CIDR.normalize($0.value) }
         bt.directDomains = active.filter { ($0.kind == .domain || $0.kind == .domainSuffix) && $0.action == .direct }
             .map { $0.value.trimmingCharacters(in: .whitespaces).lowercased() }
+        bt.directSuffixes = active.filter { $0.kind == .domainSuffix && $0.action == .direct }
+            .map { $0.value.trimmingCharacters(in: .whitespaces).lowercased() }
         bt.rejectCIDRs = active.filter { $0.kind == .ipRange && $0.action == .block }
             .compactMap { CIDR.normalize($0.value) }
         bt.rejectDomains = active.filter { ($0.kind == .domain || $0.kind == .domainSuffix) && $0.action == .block }
@@ -527,6 +540,7 @@ struct AppConfig: Codable, Equatable {
         bt.deviceName = name.isEmpty ? "iPhone" : name
         bt.pathMTU = int(K.pathMTU) ?? 0
         bt.bluetooth = string(K.bluetooth) != "off"
+        bt.awareLines = AwareRole(rawValue: string(K.awareLines))
         bt.borrowedAsBackup = string(K.borrowedLines) == "backup"
         bt.borrowedLagLimitMs = int(K.borrowedLagLimit) ?? 1000
         bt.killSwitch = kill

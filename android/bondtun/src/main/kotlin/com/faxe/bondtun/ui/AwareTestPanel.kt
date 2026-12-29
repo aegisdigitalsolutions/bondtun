@@ -41,8 +41,14 @@ private fun AwareTestDialog(close: () -> Unit) {
     // asked again on every change: it goes off with Wi-Fi, and maybe with the hotspot
     val ability = remember(state) { AwareTest.ability(ctx) }
     var code by remember { mutableStateOf("") }
+    var side by remember { mutableStateOf(AwareTest.Side.FIND) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) AwareTest.start(ctx)
+        if (ok) AwareTest.start(ctx, side)
+    }
+    fun begin(which: AwareTest.Side) {
+        side = which
+        if (ctx.checkSelfPermission(AwareTest.PERMISSION) == PackageManager.PERMISSION_GRANTED) AwareTest.start(ctx, which)
+        else ask.launch(AwareTest.PERMISSION)
     }
     val text = (listOf(ability.verdict) + ability.lines + listOfNotNull(state.link) + state.log).joinToString("\n")
 
@@ -55,11 +61,31 @@ private fun AwareTestDialog(close: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "On the iPhone: More → Switches → Wi-Fi Aware test on, open it, Show this device. Then tap Start here.",
+                    "On the iPhone, open More → Switches → Wi-Fi Aware test and make sure the test is stopped. " +
+                        "To pair, tap Show on one phone and Find on the other, then type the code. " +
+                        "To link once paired: set the iPhone to Answers, start its test, then Find here and tap it.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (!state.running && ability.pairing) {
+                    TextButton(onClick = { begin(AwareTest.Side.SHOW) }) { Text("Show this phone") }
+                    TextButton(onClick = { begin(AwareTest.Side.FIND) }) { Text("Find the other device") }
+                }
+                state.shownCode?.let {
+                    Text("Type this on the other device: $it", style = MaterialTheme.typography.titleMedium)
+                }
+                state.found.forEach { d ->
+                    TextButton(onClick = { AwareTest.pick(d.id) }) {
+                        Text(
+                            d.name + when {
+                                d.paired -> ": tap to link"
+                                d.pairable -> ": tap to pair"
+                                else -> ": not open to pairing now, tap to try"
+                            },
+                        )
+                    }
+                }
                 if (state.wantsCode) {
-                    OutlinedTextField(code, { code = it }, label = { Text("Code on the iPhone") }, singleLine = true)
+                    OutlinedTextField(code, { code = it }, label = { Text("Code on the other device") }, singleLine = true)
                     TextButton(onClick = { AwareTest.code(code); code = "" }) { Text("Pair") }
                 }
                 Text(text, style = MaterialTheme.typography.bodySmall)
@@ -68,11 +94,6 @@ private fun AwareTestDialog(close: () -> Unit) {
         confirmButton = {
             if (state.running) {
                 TextButton(onClick = { AwareTest.stop() }) { Text("Stop") }
-            } else if (ability.pairing) {
-                TextButton(onClick = {
-                    if (ctx.checkSelfPermission(AwareTest.PERMISSION) == PackageManager.PERMISSION_GRANTED) AwareTest.start(ctx)
-                    else ask.launch(AwareTest.PERMISSION)
-                }) { Text("Start") }
             }
         },
         dismissButton = {

@@ -301,6 +301,15 @@ check(!ProfileCodec.parse(template).config.bool(K.wifiAware), "the Wi-Fi Aware t
 check(ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
                                                 local: "[Lines]\nwifi-aware = true\n")).config.bool(K.wifiAware),
       "the Wi-Fi Aware test stays on when the profile updates")
+check(BondtunTunnelConfig(providerConfiguration: tunnelConfig("")).awareLines == nil, "lines over Wi-Fi Aware are off by default")
+let awareOn = ProfileCodec.parse(ProfileCodec.keepLocal(remote: "[Engine]\nscheduler = minrtt\n",
+                                                        local: "[Lines]\nwifi-aware-lines = connect\n")).config
+check(awareOn.string(K.awareLines) == "connect", "what this device does over Wi-Fi Aware stays when the profile updates")
+var awareWire: [String: Any] = [:]
+var awareConfig = BondtunTunnelConfig()
+awareConfig.awareLines = .answer
+awareConfig.merged(into: &awareWire)
+check(BondtunTunnelConfig(providerConfiguration: awareWire).awareLines == .answer, "the tunnel gets what this device does over Wi-Fi Aware")
 let faxeTun = tunnelConfig("mode = faxe-tun")
 check(EngineTuning(providerConfiguration: faxeTun).faxeMTU == 4064, "Faxe Tun: the iPhone's 4064")
 check(HybridSettings(providerConfiguration: faxeTun)?.enabled == true, "Faxe Tun turns the TCP lane on")
@@ -377,9 +386,9 @@ if let tsv = try? String(contentsOfFile: "tools/engine/cc_knobs.tsv", encoding: 
         default: check(false, "\(key.id): unexpected kind")
         }
     }
-    check(seen == 83, "the engine's 83 numbers: \(seen)")
-    check(ProfileKeys.keys(in: "BBR2").count == 41 && ProfileKeys.keys(in: "BBR").count == 28,
-          "41 BBR2 keys and 28 BBR keys")
+    check(seen == 84, "the engine's 84 numbers: \(seen)")
+    check(ProfileKeys.keys(in: "BBR2").count == 42 && ProfileKeys.keys(in: "BBR").count == 28,
+          "42 BBR2 keys and 28 BBR keys")
 } else {
     check(false, "tools/engine/cc_knobs.tsv is missing")
 }
@@ -859,6 +868,80 @@ do {
     check(AwareReport.decode(r.encode()) == r, "aware report round trip")
 }
 
+// When a Wi-Fi Aware link is given up and made again.
+do {
+    var w = AwareWatch(started: 1_000)
+    check(w.ended(at: 30_999) == nil && w.ended(at: 31_000) != nil, "no answer: 30 s")
+    w.trouble(at: 2_000)
+    w.trouble(at: 6_000)
+    check(w.ended(at: 6_999) == nil && w.ended(at: 7_000) != nil, "couldn't connect: 5 s from the first time")
+    w.troubleOver()
+    check(w.ended(at: 7_000) == nil, "iOS got further by itself")
+    w.trouble(at: 8_000)
+    w.heard(at: 9_000)
+    check(w.ended(at: 23_999) == nil && w.ended(at: 24_000) != nil, "heard: up until 15 s of silence")
+    var retry = AwareRetry()
+    var waits: [Int] = []
+    for _ in 0..<6 { waits.append(retry.waitSec); retry.failed() }
+    check(waits == [3, 6, 12, 24, 48, 60], "tries get rarer while none works: \(waits)")
+    retry.worked()
+    check(retry.waitSec == 3, "and start over once one did")
+    let ask = AwareAsk(action: .start, role: .connect, mode: .lowDelay)
+    check(AwareAsk.decode(ask.encode()) == ask, "the test is told what this device does")
+    check(AwarePing.decode(Data(#"{"n":3,"reply":true}"#.utf8)) == AwarePing(n: 3, reply: true), "the S26's datagram")
+}
+
+// Line sharing over one Wi-Fi Aware link: two bridges joined back to back, a
+// lender that answers each borrower with what it said, two borrowers.
+do {
+    let borrower = AwareBridge()!, lender = AwareBridge()!
+    let joined = [Task { for await f in borrower.outgoing { lender.received(f) } },
+                  Task { for await f in lender.outgoing { borrower.received(f) } }]
+    let (echo, echoPort) = AwareBridge.localSocket()!
+    lender.setLender(port: echoPort)
+    var sources = Set<UInt16>()
+    /// One datagram, waited for up to 2 s.
+    func read(_ fd: Int32) -> (bytes: [UInt8], from: sockaddr_in)? {
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&p, 1, 2_000) == 1 else { return nil }
+        var from = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size), buf = [UInt8](repeating: 0, count: 4096)
+        let n = withUnsafeMutablePointer(to: &from) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &length) }
+        }
+        return n > 0 ? (Array(buf[0..<n]), from) : nil
+    }
+    func write(_ fd: Int32, _ bytes: [UInt8], _ to: sockaddr_in) {
+        var to = to
+        _ = withUnsafePointer(to: &to) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                sendto(fd, bytes, bytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+    }
+    let a = AwareBridge.localSocket()!, b = AwareBridge.localSocket()!
+    let long = [UInt8](repeating: 7, count: 1402)
+    for (fd, said) in [(a.fd, [UInt8(1), 2, 3]), (b.fd, long), (a.fd, [0xFF])] {
+        write(fd, said, AwareBridge.local(borrower.borrowPort))
+        guard let asked = read(echo) else { check(false, "reaches the lender"); break }
+        check(asked.bytes == said, "arrives whole")
+        sources.insert(asked.from.sin_port)
+        write(echo, asked.bytes.reversed(), asked.from)
+        let answer = read(fd)
+        check(answer?.bytes == said.reversed() && answer?.from.sin_port == borrower.borrowPort.bigEndian,
+              "the answer comes back to who asked, from where it asked")
+    }
+    check(sources.count == 2, "the lender tells the two borrowers apart")
+    lender.setLender(port: nil)
+    borrower.keepAlive()
+    write(a.fd, [9], AwareBridge.local(borrower.borrowPort))
+    var quiet = pollfd(fd: echo, events: Int16(POLLIN), revents: 0)
+    check(poll(&quiet, 1, 300) == 0, "nothing reaches a lender that stopped")
+    borrower.close()
+    lender.close()
+    joined.forEach { $0.cancel() }
+    [echo, a.fd, b.fd].forEach { _ = close($0) }
+}
+
 // Every local link at once (LocalLinks), and which one a borrowed line uses.
 do {
     check(LocalLinks.kind(of: "en0") == .wifi && LocalLinks.kind(of: "bridge100") == .hotspot
@@ -882,6 +965,11 @@ do {
           "the other iPhone's 172.20.10.1 is asked on its own link")
     let large = LocalLink(name: "en0", kind: .wifi, ip: ip("10.0.5.20"), mask: ip("255.255.0.0"), index: 1)
     check(LocalLinks.targets(on: large, peers: [], own: []) == [ip("10.0.0.1")], "large network: its router only")
+    let direct = LocalLink.aware("aware1", port: 50_000)
+    check(LocalLinks.targets(on: direct, peers: [far], own: own + [direct.ip]) == [ip("127.0.0.1")] && direct.port == 50_000,
+          "Wi-Fi Aware: only the device at the other end")
+    check(wifi.port == 4600 && LinkKind.wifi.rank < LinkKind.aware.rank && LinkKind.aware.rank < LinkKind.other.rank,
+          "Wi-Fi first, then Wi-Fi Aware, then Bluetooth")
     check(LocalLinks.borrowable(3, on: .hotspot) == 1 && LocalLinks.borrowable(3, on: .wifi) == 3,
           "the Wi-Fi of a device on this hotspot is this phone's own cellular")
 
@@ -1072,6 +1160,99 @@ do {
     check(!no.canSwitch && !no.isDue(now: 200_000, waiting: true, hasLine: true), "not back to the one that refused")
     _ = no.isDue(now: 201_000, waiting: false, hasLine: true)
     check(no.canSwitch, "until the next connection")
+}
+
+// "Go direct" rules: Apple over IPv6 too, a name for its row, and the other
+// addresses of a bank's apps.
+do {
+    let apple = AppleRanges.completed(["17.0.0.0/8", "9.9.9.9/32"])
+    check(apple.count == 2 + AppleRanges.pushV6.count && Set(apple).count == apple.count, "Apple's IPv6 push ranges join its IPv4 range")
+    check(AppleRanges.completed(apple) == apple && AppleRanges.completed(["9.9.9.9/32"]) == ["9.9.9.9/32"], "once, and only with the Apple rule")
+    check(AppleRanges.pushV6.allSatisfy { CIDR.normalize($0) == $0 }, "they are valid ranges")
+    check(RulePresets.applePay[0].name == "Apple" && RulePresets.applePay[0].detail.contains("push"), "the Apple row has a name")
+    check(RulePresets.banks[0].name == nil && RulePresets.banks[0].detail == "DOMAIN-SUFFIX", "others show their value")
+
+    var c = AppConfig()
+    c.rules = [Rule(kind: .domainSuffix, value: "chase.com", action: .direct),
+               Rule(kind: .domain, value: "one.example.com", action: .direct)]
+    let sent = c.providerConfiguration(for: Exit(name: "t", host: "192.0.2.1", key: "k"))
+    let got = BondtunTunnelConfig(providerConfiguration: sent)
+    check(got.directDomains.count == 2 && got.directSuffixes == ["chase.com"], "an exact name covers only itself")
+    var older = sent
+    older["bt.directSuffixes"] = nil
+    check(BondtunTunnelConfig(providerConfiguration: older).directSuffixes.count == 2, "settings saved by an older app")
+
+    // A DNS answer as the tunnel hands it over: question, a CNAME, then addresses.
+    func dns(_ name: String, _ a: [[UInt8]], port: UInt8 = 53, v6: Bool = false, code: UInt8 = 0) -> Data {
+        func labels(_ n: String) -> [UInt8] { n.split(separator: ".").flatMap { [UInt8($0.utf8.count)] + Array($0.utf8) } + [0] }
+        var d: [UInt8] = [1, 2, 0x81, 0x80 | code, 0, 1, 0, UInt8(a.count + 1), 0, 0, 0, 0] + labels(name) + [0, 1, 0, 1]
+        let alias = labels("x.cdn.example.net")
+        d += [0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, UInt8(alias.count)] + alias
+        for x in a { d += [0xC0, 12, 0, x.count == 4 ? 1 : 28, 0, 1, 0, 0, 0, 60, 0, UInt8(x.count)] + x }
+        let udp: [UInt8] = [0, port, 200, 1, 0, 0, 0, 0]
+        var ip = [UInt8](repeating: 0, count: v6 ? 40 : 20)
+        ip[0] = v6 ? 0x60 : 0x45
+        ip[v6 ? 6 : 9] = 17
+        return Data(ip + udp + d)
+    }
+    var stored: [DirectNames.Known] = []
+    var saves = 0
+    func names(_ rules: [String], _ saved: [DirectNames.Known] = [], now: Double = 1000) -> DirectNames {
+        DirectNames(rules: rules, never: ["1.1.1.1"], saved: saved, now: now) { stored = $0; saves += 1 }
+    }
+    let n = names(["chase.com"])
+    n.look(at: dns("API.mobile.chase.com", [[23, 1, 2, 3], [23, 1, 2, 4]]), now: { 1000 })
+    check(n.addresses == ["23.1.2.3", "23.1.2.4"] && stored == n.known, "a bank app's own name: \(n.addresses)")
+    n.look(at: dns("chase.com", [[0x26, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]], v6: true), now: { 1000 })
+    check(n.addresses.last == "2620::1", "IPv6 too: \(n.addresses)")
+    let had = n.known
+    for other in [dns("notchase.com", [[23, 9, 9, 9]]), dns("chase.com.evil.net", [[23, 9, 9, 9]]),
+                  dns("chase.com", [[23, 9, 9, 9]], port: 54), dns("chase.com", [[23, 9, 9, 9]], code: 3),
+                  dns("chase.com", [[1, 1, 1, 1], [10, 0, 0, 1], [192, 168, 1, 1], [100, 64, 0, 1], [127, 0, 0, 1]]),
+                  dns("chase.com", [[0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]])] {
+        n.look(at: other, now: { 1000 })
+    }
+    check(n.known == had, "nothing else gets out of the tunnel: \(n.addresses)")
+    // cut anywhere, or full of junk: never a crash
+    let whole = dns("a.chase.com", [[23, 5, 5, 5]])
+    for k in 0..<whole.count { n.look(at: whole.prefix(k), now: { 1000 }) }
+    var seed: UInt64 = 7
+    for _ in 0..<20_000 {
+        var bad = whole
+        for _ in 0..<4 {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            bad[Int((seed >> 33) % UInt64(bad.count))] = UInt8(truncatingIfNeeded: seed >> 25)
+        }
+        n.look(at: bad, now: { 1000 })
+    }
+    check(n.known.count <= DirectNames.most, "at most \(DirectNames.most) kept")
+
+    let day: Double = 86400
+    let k = names(["chase.com"], had, now: 1000 + day)
+    check(k.known == had, "kept for the next connection")
+    saves = 0
+    k.look(at: dns("chase.com", [[23, 1, 2, 3]]), now: { 1000 + day / 2 })
+    check(saves == 0, "seen again: not saved each time")
+    k.look(at: dns("chase.com", [[23, 1, 2, 3]]), now: { 1000 + day })
+    check(saves == 1 && k.known[0].seen == 1000 + day, "but once a day")
+    check(names(["citi.com"], had).known.isEmpty, "a removed rule takes its addresses with it")
+    check(names(["chase.com"], had, now: 1000 + DirectNames.keepFor).known.isEmpty, "forgotten after two weeks")
+    let full = names(["chase.com"])
+    for i in 0..<200 { full.look(at: dns("chase.com", [[23, 0, 1, UInt8(i)]]), now: { 1000 + Double(i) }) }
+    check(full.known.count == DirectNames.most && full.addresses.last == "23.0.1.199" && !full.addresses.contains("23.0.1.0"),
+          "the oldest makes room")
+
+    // Every packet coming down is looked at: a download's must cost next to nothing.
+    var big = Data(repeating: 0, count: 1350)
+    big[0] = 0x45
+    var ack = Data(repeating: 0, count: 52)
+    ack[0] = 0x45
+    ack[9] = 6
+    let start = Date()
+    for _ in 0..<500_000 { full.look(at: big); full.look(at: ack) }
+    let ns = Date().timeIntervalSince(start) * 1000
+    print(String(format: "Go direct names: %.0f ns a packet (unoptimized build)", ns))
+    check(ns < 2000, "cheap per packet: \(ns) ns")
 }
 
 print(failures == 0 ? "profile tests: all passed" : "profile tests: \(failures) failed")

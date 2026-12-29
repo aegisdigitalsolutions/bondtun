@@ -2,10 +2,74 @@
 // each other about it. Off unless started by hand; nothing else uses it.
 import Foundation
 
+/// What a device does on a Wi-Fi Aware link. One device answers and the others
+/// connect to it (AwareLinker).
+enum AwareRole: String, Codable, CaseIterable, Sendable { case answer, connect }
+
+/// Both ends must ask for the same. Apple: `realtime` puts delay first "at the
+/// expense of" other Wi-Fi use at the same time, `bulk` supports it. The first
+/// test used realtime: it failed while the iPhones were joined to a Wi-Fi, and
+/// linked at once after they left it.
+enum AwareMode: String, Codable, CaseIterable, Sendable {
+    case alongside   // bulk
+    case lowDelay    // realtime
+}
+
+/// When a link is given up and made again. iOS can leave one "preparing" or
+/// "waiting" for minutes, or for good. Times in ms.
+struct AwareWatch: Equatable, Sendable {
+    /// The other device may only start answering some seconds after it is found.
+    static let answerMs: UInt64 = 30_000
+    /// iOS said it couldn't connect and hasn't got further since.
+    static let troubleMs: UInt64 = 5_000
+    /// Both sides send at least every 2 s.
+    static let silentMs: UInt64 = 15_000
+
+    var started: UInt64
+    var lastHeard: UInt64?
+    var troubleSince: UInt64?
+
+    init(started: UInt64) { self.started = started }
+
+    mutating func heard(at now: UInt64) {
+        lastHeard = now
+        troubleSince = nil
+    }
+    mutating func trouble(at now: UInt64) { if troubleSince == nil { troubleSince = now } }
+    mutating func troubleOver() { troubleSince = nil }
+
+    /// Why the link should be made again; nil: it's fine, or may still come up.
+    func ended(at now: UInt64) -> String? {
+        if let t = troubleSince, now >= t + Self.troubleMs { return "couldn't connect" }
+        guard let last = lastHeard else {
+            return now >= started + Self.answerMs ? "no answer in \(Self.answerMs / 1000) s" : nil
+        }
+        return now >= last + Self.silentMs ? "nothing heard for \(Self.silentMs / 1000) s" : nil
+    }
+
+    static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000 }
+}
+
+/// How long to wait before the next try: longer each time none came up. iOS
+/// leaks a little on every try, and after enough of them Wi-Fi Aware stays
+/// broken, "preparing" for ever, until the device is restarted
+/// (developer.apple.com/forums/thread/828351).
+struct AwareRetry: Equatable, Sendable {
+    static let firstSec = 3
+    static let longestSec = 60
+    private(set) var waitSec = firstSec
+
+    mutating func failed() { waitSec = min(waitSec * 2, Self.longestSec) }
+    mutating func worked() { waitSec = Self.firstSec }
+}
+
 /// The app → tunnel message.
 struct AwareAsk: Codable, Equatable {
     enum Action: String, Codable { case start, stop, read }
     var action: Action
+    /// For start.
+    var role: AwareRole?
+    var mode: AwareMode?
 
     /// Under its own key, so it never passes for a test or a snapshot request, nor one for it.
     private struct Wire: Codable { let bondtunAware: AwareAsk }
@@ -23,6 +87,9 @@ struct AwareAsk: Codable, Equatable {
 struct AwarePing: Codable, Sendable, Equatable {
     var n: Int
     var reply: Bool
+
+    func encode() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
+    static func decode(_ data: Data) -> AwarePing? { try? JSONDecoder().decode(AwarePing.self, from: data) }
 }
 
 /// One linked device, as this one sees it.
@@ -66,8 +133,10 @@ struct AwarePeer: Codable, Equatable {
 }
 
 struct AwareReport: Codable, Equatable {
-    /// "App" or "Tunnel": the process it ran in.
+    /// "App" or "Tunnel": the process it ran in. "Lines": Bondtun's lines over Wi-Fi Aware.
     var place: String
+    var role: AwareRole?
+    var mode: AwareMode?
     var running = false
     /// nil: not asked yet.
     var supported: Bool?
@@ -99,7 +168,8 @@ struct AwareReport: Codable, Equatable {
 
     /// For Copy, and what the screen shows.
     func text(at now: Date = Date()) -> String {
-        var out = ["\(place): \(running ? "running" : "stopped")"]
+        var out = ["\(place): \(running ? "running" : "stopped")" + (role.map { ", this device \($0 == .answer ? "answers" : "connects")" } ?? "")
+            + (mode.map { ", \($0 == .alongside ? "alongside Wi-Fi" : "low delay")" } ?? "")]
         out.append("Wi-Fi Aware: " + (supported.map { $0 ? "supported" : "NOT supported" } ?? "not checked")
                    + (maxDevices.map { ", up to \($0) devices at once" } ?? ""))
         out.append("Paired devices it can see: " + (paired.isEmpty ? "none" : paired.joined(separator: ", ")))

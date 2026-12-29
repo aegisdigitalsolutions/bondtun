@@ -77,7 +77,7 @@ private struct SwitchesSection: View {
             row("Switch to the backup server by itself", switchNote,
                 on: store.config.bool(K.autoSwitch)) { store.config.set(K.autoSwitch, $0 ? "true" : nil) }
             if #available(iOS 26.0, *) {
-                row("Wi-Fi Aware test", "Try linking your devices with no hotspot. Test only: no line uses it yet.",
+                row("Wi-Fi Aware test", "Try linking your devices with no hotspot, and pair them. Lines over it: the Links screen.",
                     on: store.config.bool(K.wifiAware)) { on in
                     store.config.set(K.wifiAware, on ? "true" : nil)
                     if !on { stopAware() }

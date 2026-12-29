@@ -40,6 +40,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Profile ipv6: use the server's IPv6 address (off: IPv6 stays blocked inside the tunnel).
     private var allowIPv6 = false
     private var blockFilter = BlockFilter([])
+    /// Addresses of names under "Go direct" rules, noted from DNS answers.
+    private var directNames: DirectNames?
     /// Profile memory-guard; tick-thread-confined after start.
     private var memoryBrake = MemoryBrake(guardMB: 0)
 
@@ -200,13 +202,23 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let named = await Task.detached(priority: .userInitiated) {
             (BondtunRules.resolve(bt.directDomains), BondtunRules.resolve(bt.rejectDomains))
         }.value
-        var direct = bt.directCIDRs.compactMap(IPRange.init(cidr:)) + named.0.ranges
+        var direct = AppleRanges.completed(bt.directCIDRs).compactMap(IPRange.init(cidr:)) + named.0.ranges
         // never route the exit server itself around the tunnel twice
         direct.removeAll { !$0.v6 && $0.prefix == 32 && serverIPs.contains($0.addressString) }
         let routes = BondtunRules.routes(direct)
         directV4 = routes.v4
         directV6 = routes.v6
+        // Wi-Fi Aware links run on link-local IPv6 addresses. The tunnel's IPv6
+        // default route may take those too, and can never carry them, so they
+        // stay out while lines over Wi-Fi Aware are on. Not shown to be needed.
+        if bt.awareLines != nil {
+            directV6.append(NEIPv6Route(destinationAddress: "fe80::", networkPrefixLength: 10))
+        }
         dnsServers = bt.dns.isEmpty ? ["1.1.1.1", "1.0.0.1"] : bt.dns
+        let names = DirectNames(rules: bt.directSuffixes, never: serverIPs.union(dnsServers),
+                                saved: DirectNames.load(), now: Date().timeIntervalSince1970,
+                                save: DirectNames.store)
+        directNames = names
         blockFilter = BlockFilter(bt.rejectCIDRs.compactMap(IPRange.init(cidr:)) + named.1.ranges)
         let unresolved = named.0.failed + named.1.failed
         let resolveNote: String? = unresolved.isEmpty ? nil
@@ -269,6 +281,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             }
 
             engine.onTunOutput = { [weak self] data in
+                names.look(at: data)
                 // NEPacketTunnelFlow requires a protocol family per packet;
                 // the library hands us raw IP bytes, so derive it from the
                 // version nibble.
@@ -468,8 +481,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             startNetworkLoop()
             // tunnelRemoteAddress must be an IP literal (NE rejects
             // hostnames); the engine/TLS side still gets server.host/SNI.
-            let settings = Self.makeSettings(from: info, server: resolvedIP, directV4: directV4,
-                                             directV6: directV6, dns: dnsServers, ipv6: allowIPv6)
+            // The rules' routes, and what DNS answers added since the last time.
+            let noted = BondtunRules.routes((directNames?.addresses ?? []).compactMap(IPRange.init(cidr:)))
+            let direct4 = directV4 + noted.v4.filter { n in
+                !directV4.contains { $0.destinationAddress == n.destinationAddress }
+            }
+            let direct6 = directV6 + noted.v6.filter { n in
+                !directV6.contains { $0.destinationAddress == n.destinationAddress }
+            }
+            let settings = Self.makeSettings(from: info, server: resolvedIP, directV4: direct4,
+                                             directV6: direct6, dns: dnsServers, ipv6: allowIPv6)
             setTunnelNetworkSettings(settings) { [weak self] err in
                 // Faxe Tun: if iOS refuses the bigger tunnel, try once more at
                 // 1280. The engine copes with any size: lane TCP follows the
@@ -478,8 +499,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     log.error("[faxe] iOS refused a \(info.mtu)-byte tunnel: \(err.localizedDescription, privacy: .public); using 1280")
                     var small = info
                     small.mtu = 1280
-                    let retry = Self.makeSettings(from: small, server: self.resolvedIP, directV4: self.directV4,
-                                                  directV6: self.directV6, dns: self.dnsServers, ipv6: self.allowIPv6)
+                    let retry = Self.makeSettings(from: small, server: self.resolvedIP, directV4: direct4,
+                                                  directV6: direct6, dns: self.dnsServers, ipv6: self.allowIPv6)
                     self.setTunnelNetworkSettings(retry) { [weak self] err2 in
                         engine?.perform {
                             self?.feed(.settingsApplied(err2), engine: engine,

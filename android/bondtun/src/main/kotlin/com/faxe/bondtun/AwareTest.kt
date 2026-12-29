@@ -21,6 +21,8 @@ import android.net.wifi.aware.AwarePairingConfig
 import android.net.wifi.aware.Characteristics
 import android.net.wifi.aware.DiscoverySessionCallback
 import android.net.wifi.aware.PeerHandle
+import android.net.wifi.aware.PublishConfig
+import android.net.wifi.aware.PublishDiscoverySession
 import android.net.wifi.aware.ServiceDiscoveryInfo
 import android.net.wifi.aware.SubscribeConfig
 import android.net.wifi.aware.SubscribeDiscoverySession
@@ -40,6 +42,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,14 +92,28 @@ object AwareTest {
     const val PERMISSION = Manifest.permission.NEARBY_WIFI_DEVICES
     private const val MAX_MS = 30 * 60_000L
     private const val MAX_LINES = 80
+    private const val ALIAS = "bondtun-iphone"
+    @RequiresApi(34)
+    private const val DISPLAY = AwarePairingConfig.PAIRING_BOOTSTRAPPING_PIN_CODE_DISPLAY
+    @RequiresApi(34)
+    private const val SUITE = Characteristics.WIFI_AWARE_CIPHER_SUITE_NCS_PK_PASN_128
 
     data class State(
         val running: Boolean = false,
-        /** The iPhone is showing a code: the screen asks for it. */
+        /** The other device is showing a code: the screen asks for it. */
         val wantsCode: Boolean = false,
+        /** The code to type on the other device; null: none to show. */
+        val shownCode: String? = null,
+        /** What Find sees; one is tapped to pair with it or link to it. */
+        val found: List<Found> = emptyList(),
         val link: String? = null,
         val log: List<String> = emptyList(),
     )
+
+    /** Wi-Fi Aware tells no names before pairing, so they are numbered. */
+    data class Found(val id: Int, val name: String, val paired: Boolean, val pairable: Boolean)
+
+    enum class Side { FIND, SHOW }
 
     val state = MutableStateFlow(State())
 
@@ -114,17 +131,22 @@ object AwareTest {
     }
 
     @Synchronized
-    fun start(ctx: Context) {
+    fun start(ctx: Context, side: Side) {
         if (Build.VERSION.SDK_INT < 34 || run != null) return
         state.value = State(running = true)
-        run = Run(ctx.applicationContext).also { it.start() }
+        run = Run(ctx.applicationContext, side).also { it.start() }
     }
 
     @Synchronized
     fun stop() {
         if (Build.VERSION.SDK_INT >= 34) (run as? Run)?.close()
         run = null
-        state.value = state.value.copy(running = false, wantsCode = false)
+        state.value = state.value.copy(running = false, wantsCode = false, shownCode = null, found = emptyList())
+    }
+
+    /** A device in the list was tapped. */
+    fun pick(id: Int) {
+        if (Build.VERSION.SDK_INT >= 34) (run as? Run)?.pick(id)
     }
 
     fun code(text: String) {
@@ -141,7 +163,12 @@ object AwareTest {
     /** One try, from Start to Stop. Callbacks all run on its own thread. */
     @RequiresApi(34)
     @SuppressLint("MissingPermission")   // the screen asks for it before Start
-    private class Run(private val ctx: Context) {
+    private class Run(private val ctx: Context, private val side: Side) {
+        private class Seen(val id: Int, val handle: PeerHandle, val alias: String?, val config: AwarePairingConfig?)
+
+        private val seen = mutableListOf<Seen>()   // on the handler's thread
+        private var count = 0
+        private var showing: PublishDiscoverySession? = null
         private val worker = HandlerThread("aware-test").apply { start() }
         private val handler = Handler(worker.looper)
         private val connectivity = ctx.getSystemService(ConnectivityManager::class.java)
@@ -165,7 +192,7 @@ object AwareTest {
                         if (closed) return s.close()
                         session = s
                         note("Wi-Fi Aware is on")
-                        find(s)
+                        if (side == Side.FIND) find(s) else show(s)
                     }
 
                     override fun onAttachFailed() = note("Wi-Fi Aware would not turn on")
@@ -173,15 +200,65 @@ object AwareTest {
             }
         }
 
+        private fun pairing(): AwarePairingConfig = AwarePairingConfig.Builder()
+            .setPairingSetupEnabled(true)
+            .setPairingCacheEnabled(true)
+            .setPairingVerificationEnabled(true)
+            .setBootstrappingMethods(DISPLAY)
+            .build()
+
+        /** The other device picks this phone and types the code shown here. */
+        private fun show(s: WifiAwareSession) {
+            val code = SecureRandom().nextInt(1_000_000).toString().padStart(6, '0')
+            val config = PublishConfig.Builder().setServiceName(SERVICE).setPairingConfig(pairing()).build()
+            step("Showing this phone") {
+                s.publish(config, object : DiscoverySessionCallback() {
+                    override fun onPublishStarted(d: PublishDiscoverySession) {
+                        if (closed) return d.close()
+                        showing = d
+                        note("On the iPhone, stop its test and tap Find the other device")
+                        state.value = state.value.copy(shownCode = code)
+                    }
+
+                    override fun onSessionConfigFailed() = note("The phone refused to show itself")
+                    override fun onBootstrappingSucceeded(p: PeerHandle, method: Int) = note("It picked this phone: type the code there")
+                    override fun onBootstrappingFailed(p: PeerHandle) = note("It picked this phone, but they didn't agree on using a code")
+
+                    override fun onPairingSetupRequestReceived(p: PeerHandle, requestId: Int) {
+                        step("It asks to pair") { showing?.acceptPairingRequest(requestId, p, ALIAS, SUITE, code) }
+                    }
+
+                    override fun onPairingSetupSucceeded(p: PeerHandle, alias: String) {
+                        note("Paired. Tap Stop, start the test on the iPhone as Answers, then Find here and tap it")
+                        state.value = state.value.copy(shownCode = null)
+                    }
+
+                    override fun onPairingSetupFailed(p: PeerHandle) = note("Pairing failed")
+                    override fun onSessionTerminated() = note("It stopped being shown")
+                }, handler)
+            }
+        }
+
+        private fun publishFound() {
+            state.value = state.value.copy(found = seen.map {
+                Found(it.id, it.alias?.let { a -> "Device ${it.id} ($a)" } ?: "Device ${it.id}", it.alias != null,
+                    it.config?.isPairingSetupEnabled == true)
+            })
+        }
+
+        /** Tapped in the list: link to a paired one, ask any other to show its code. */
+        fun pick(id: Int) {
+            handler.post {
+                val s = seen.find { it.id == id } ?: return@post note("Device $id is gone")
+                peer = s.handle
+                if (s.alias != null) return@post link()
+                step("Asking device $id to show a code") { discovery?.initiateBootstrappingRequest(s.handle, DISPLAY) }
+            }
+        }
+
         private fun find(s: WifiAwareSession) {
-            val pairing = AwarePairingConfig.Builder()
-                .setPairingSetupEnabled(true)
-                .setPairingCacheEnabled(true)
-                .setPairingVerificationEnabled(true)
-                .setBootstrappingMethods(AwarePairingConfig.PAIRING_BOOTSTRAPPING_PIN_CODE_DISPLAY)
-                .build()
-            val config = SubscribeConfig.Builder().setServiceName(SERVICE).setPairingConfig(pairing).build()
-            step("Looking for the iPhone") {
+            val config = SubscribeConfig.Builder().setServiceName(SERVICE).setPairingConfig(pairing()).build()
+            step("Looking for devices") {
                 s.subscribe(config, object : DiscoverySessionCallback() {
                     override fun onSubscribeStarted(d: SubscribeDiscoverySession) {
                         if (closed) return d.close()
@@ -191,30 +268,33 @@ object AwareTest {
                     override fun onSessionConfigFailed() = note("The phone refused the search")
 
                     override fun onServiceDiscovered(info: ServiceDiscoveryInfo) {
-                        if (peer != null) return
-                        peer = info.peerHandle
-                        note("Found it (paired before: ${info.pairedAlias ?: "no"})")
-                        if (info.pairedAlias != null) return link()
-                        step("Asking the iPhone to show a code") {
-                            discovery?.initiateBootstrappingRequest(
-                                info.peerHandle, AwarePairingConfig.PAIRING_BOOTSTRAPPING_PIN_CODE_DISPLAY)
+                        val old = seen.find { it.handle == info.peerHandle }
+                        val now = Seen(old?.id ?: ++count, info.peerHandle, info.pairedAlias, info.pairingConfig)
+                        if (old == null) {
+                            note("Found device ${now.id}: paired ${if (now.alias != null) "yes" else "no"}, " +
+                                "offers pairing ${if (now.config?.isPairingSetupEnabled == true) "yes" else "no"}, " +
+                                "code methods ${now.config?.bootstrappingMethods ?: "none"}")
+                            seen += now
+                        } else {
+                            seen[seen.indexOf(old)] = now
                         }
+                        publishFound()
                     }
 
                     override fun onServiceLost(p: PeerHandle, reason: Int) {
-                        note("Lost sight of it")
-                        peer = null
+                        seen.find { it.handle == p }?.let { note("Lost sight of device ${it.id}") }
+                        seen.removeAll { it.handle == p }
+                        publishFound()
                     }
 
                     override fun onBootstrappingSucceeded(p: PeerHandle, method: Int) {
-                        note("The iPhone should be showing a code")
+                        note("It should be showing a code: type it here")
                         peer = p
                         state.value = state.value.copy(wantsCode = true)
                     }
 
                     override fun onBootstrappingFailed(p: PeerHandle) {
-                        note("The iPhone did not show a code")
-                        peer = null
+                        note("It did not show a code. On the iPhone, stop the test and tap Show this device, then tap it here again")
                     }
 
                     override fun onPairingSetupSucceeded(p: PeerHandle, alias: String) {
@@ -225,7 +305,6 @@ object AwareTest {
 
                     override fun onPairingSetupFailed(p: PeerHandle) {
                         note("Pairing failed")
-                        peer = null
                     }
 
                     override fun onPairingVerificationSucceed(p: PeerHandle, alias: String) = note("Pairing checked")
@@ -239,8 +318,7 @@ object AwareTest {
             handler.post {
                 val p = peer ?: return@post note("The iPhone is gone: stop and start again")
                 step("Pairing") {
-                    discovery?.initiatePairingRequest(
-                        p, "bondtun-iphone", Characteristics.WIFI_AWARE_CIPHER_SUITE_NCS_PK_PASN_128, code)
+                    discovery?.initiatePairingRequest(p, ALIAS, SUITE, code)
                 }
             }
         }
@@ -262,7 +340,10 @@ object AwareTest {
                 }
 
                 override fun onLost(n: Network) = note("The link dropped")
-                override fun onUnavailable() = note("The iPhone did not accept the link")
+                override fun onUnavailable() {
+                    note("It did not accept the link: tap it to try again")
+                    network = null
+                }
             }
             network = cb
             step("Asking for the link") {
@@ -332,6 +413,7 @@ object AwareTest {
             socket?.close()
             network?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
             runCatching { discovery?.close() }
+            runCatching { showing?.close() }
             runCatching { session?.close() }
             worker.quitSafely()
         }

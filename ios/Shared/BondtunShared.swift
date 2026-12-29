@@ -9,6 +9,8 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var directCIDRs: [String] = []
     /// Names resolved at connect time; their addresses skip the exit server.
     var directDomains: [String] = []
+    /// Those of them that cover every name under them (DOMAIN-SUFFIX).
+    var directSuffixes: [String] = []
     /// Ranges / names whose traffic is dropped (rules: Block).
     var rejectCIDRs: [String] = []
     var rejectDomains: [String] = []
@@ -30,6 +32,8 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     var borrowedAsBackup: Bool = false
     /// Bluetooth internet is an extra line whenever it is there (BluetoothLine).
     var bluetooth: Bool = true
+    /// Lines over Wi-Fi Aware, and what this device does on those links; nil: off.
+    var awareLines: AwareRole?
     /// A borrowed line this slow (ms), and 3× the best other line, is benched
     /// for a while (LagBench). 0 = never.
     var borrowedLagLimitMs: Int = 1000
@@ -38,12 +42,13 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
 
     private enum Key {
         static let directCIDRs = "bt.directCIDRs", directDomains = "bt.directDomains"
+        static let directSuffixes = "bt.directSuffixes"
         static let rejectCIDRs = "bt.rejectCIDRs", rejectDomains = "bt.rejectDomains"
         static let dns = "bt.dns", teamKey = "bt.teamKey", borrow = "bt.borrowLines"
         static let share = "bt.shareCellular", peers = "bt.peers", name = "bt.deviceName"
         static let mtu = "bt.pathMTU", borrowedBackup = "bt.borrowedAsBackup"
         static let killSwitch = "bt.killSwitch", lagLimit = "bt.borrowedLagLimitMs"
-        static let bluetooth = "bt.bluetooth"
+        static let bluetooth = "bt.bluetooth", awareLines = "bt.awareLines"
     }
 
     init() {}
@@ -53,6 +58,8 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         func bool(_ k: String, _ def: Bool) -> Bool { (d?[k] as? NSNumber)?.boolValue ?? def }
         directCIDRs = strings(Key.directCIDRs)
         directDomains = strings(Key.directDomains)
+        // saved by an app from before this key: treat every name as a suffix
+        directSuffixes = (d?[Key.directSuffixes] as? [String]) ?? directDomains
         rejectCIDRs = strings(Key.rejectCIDRs)
         rejectDomains = strings(Key.rejectDomains)
         let dnsList = strings(Key.dns)
@@ -65,6 +72,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         pathMTU = (d?[Key.mtu] as? NSNumber)?.intValue ?? 0
         borrowedAsBackup = bool(Key.borrowedBackup, false)
         bluetooth = bool(Key.bluetooth, true)
+        awareLines = (d?[Key.awareLines] as? String).flatMap(AwareRole.init(rawValue:))
         killSwitch = bool(Key.killSwitch, false)
         borrowedLagLimitMs = (d?[Key.lagLimit] as? NSNumber)?.intValue ?? 1000
     }
@@ -72,6 +80,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
     func merged(into d: inout [String: Any]) {
         d[Key.directCIDRs] = directCIDRs
         d[Key.directDomains] = directDomains
+        d[Key.directSuffixes] = directSuffixes
         d[Key.rejectCIDRs] = rejectCIDRs
         d[Key.rejectDomains] = rejectDomains
         d[Key.dns] = dns
@@ -83,6 +92,7 @@ struct BondtunTunnelConfig: Equatable, ProviderConfigSection {
         d[Key.mtu] = NSNumber(value: pathMTU)
         d[Key.borrowedBackup] = NSNumber(value: borrowedAsBackup)
         d[Key.bluetooth] = NSNumber(value: bluetooth)
+        d[Key.awareLines] = awareLines?.rawValue
         d[Key.killSwitch] = NSNumber(value: killSwitch)
         d[Key.lagLimit] = NSNumber(value: borrowedLagLimitMs)
     }
@@ -174,6 +184,8 @@ struct BondtunExtras: Codable, Equatable {
     var startProblem: String?
     /// The backup server's name while the tunnel switched to it by itself.
     var onBackup: String?
+    /// The links over Wi-Fi Aware; nil while off.
+    var aware: AwareReport?
 }
 
 /// Minimal SHA-256 (FIPS 180-4) so the app and the extension compute the
