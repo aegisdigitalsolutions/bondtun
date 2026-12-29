@@ -439,7 +439,7 @@ object ProfileKeys {
         ProfileKey("Lines", "wifi-aware", Kind.Bool, "false",
             "The Wi-Fi Aware test: can your devices link to each other with no hotspot? On: More → Switches shows the test, which runs only when you start it. No line uses Wi-Fi Aware yet."),
         ProfileKey("Lines", "call-line", Kind.Choice(listOf("cellular", "wifi", "borrowed", "auto", "off")), "cellular",
-            "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines. If the line you pick isn't there, it's the one with the least delay. off: a call is placed like any other traffic. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
+            "The line a SIP call runs on, sound and signalling: cellular (this phone's own), wifi, borrowed, or auto (the least delay). The call stays there and moves only if that line dies; while you talk, everything else uses your other lines, if they can carry it. If the line you pick isn't there, it's the one with the least delay. off: a call is placed like any other traffic. Covers calls through the tunnel (SIP apps on UDP), not the phone's regular calls."),
         ProfileKey("Lines", "borrow", Kind.Bool, "true",
             "Use lines your other devices share (same team key, same Wi-Fi).", platform = P),
         ProfileKey("Lines", "borrowed-lines", Kind.Choice(listOf("on", "backup")), "on",

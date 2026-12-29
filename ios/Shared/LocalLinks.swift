@@ -110,8 +110,33 @@ enum LinkChoice {
         var heardMs: UInt64      // and last
     }
 
+    static func silent(_ a: InUse, now: UInt64) -> Bool { now > a.answeredMs + silentMs }
+
     static func moves(from a: InUse, to b: Other, now: UInt64) -> Bool {
-        if now > a.answeredMs + silentMs { return b.heardMs > a.answeredMs }
+        if silent(a, now: now) { return b.heardMs > a.answeredMs }
         return b.rank < a.rank && now <= b.heardMs + 12_000 && now >= b.firstMs + settledMs
     }
+}
+
+/// Rests a line's link after the line got no answer there, so the line isn't
+/// put right back: with two links to a device that answers questions but not
+/// the line, the line went back and forth every few seconds, and each time is
+/// a new line to the server, which takes only so many per connection
+/// (tools/engine-patches.sh 22). 20 s the first time, twice as long each time
+/// it happens again soon, up to a minute. Two devices with one name look like
+/// one device on two links, so this holds for them too.
+struct LinkRest<Key: Hashable> {
+    static var firstMs: UInt64 { 20_000 }
+    static var longestMs: UInt64 { 60_000 }
+    private var rests: [Key: (until: UInt64, wait: UInt64)] = [:]
+
+    mutating func rest(_ key: Key, now: UInt64) {
+        var wait = Self.firstMs
+        if let last = rests[key], now < last.until + Self.longestMs { wait = min(last.wait * 2, Self.longestMs) }
+        rests[key] = (now + wait, wait)
+    }
+
+    func allows(_ key: Key, now: UInt64) -> Bool { now >= rests[key]?.until ?? 0 }
+
+    mutating func clear() { rests.removeAll() }
 }

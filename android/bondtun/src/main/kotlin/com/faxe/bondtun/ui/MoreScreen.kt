@@ -100,7 +100,7 @@ fun MoreScreen() {
             RowDivider()
             ToggleRow(
                 "Calls on their own line",
-                "While you talk on a SIP call, everything else uses the other lines.",
+                "While you talk in an app, everything else uses the other lines, if they can carry it.",
                 checked = values.string(K.callLine) != "off",
             ) { ProfileStore.set(K.callLine, if (it) null else "off") }
             RowDivider()

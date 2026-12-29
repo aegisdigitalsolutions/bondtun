@@ -68,7 +68,7 @@ private struct SwitchesSection: View {
                 on: store.config.bool(K.onDemand)) { store.config.set(K.onDemand, $0 ? "true" : "false") }
             row("Internet over Bluetooth", "An extra line for uploads while a phone shares its internet over Bluetooth.",
                 on: store.config.string(K.bluetooth) != "off") { store.config.set(K.bluetooth, $0 ? nil : "off") }
-            row("Calls on their own line", "While you talk on a SIP call, everything else uses the other lines.",
+            row("Calls on their own line", "While you talk in an app, everything else uses the other lines, if they can carry it.",
                 on: store.config.string(K.callLine) != "off") { store.config.set(K.callLine, $0 ? nil : "off") }
             row("Move uploads off a weak line", "When a line can barely send, uploads go on a better one.",
                 on: store.config.bool(K.rescueUploads)) { store.config.set(K.rescueUploads, $0 ? nil : "false") }

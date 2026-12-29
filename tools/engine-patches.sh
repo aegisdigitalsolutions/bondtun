@@ -1396,7 +1396,7 @@ patch("tests/test_api.c",
 # otherwise. It stays there until that line dies (or, for 2 s, loses 15% or
 # takes 800 ms: too bad for any call), then moves once and stays.
 # Its packets go out ahead of queued data, and while audio runs all other
-# traffic uses the other lines, if there are any; afterwards it goes back.
+# traffic uses the other lines, if they can carry it; afterwards it goes back.
 # The server does the same with what it sends to the phone, on the line the
 # phone's audio arrives on (tools/engine/call_line.c, call_kind.c). Every
 # congestion number stays as it is; tools/engine/call_line_test.c.
@@ -1420,6 +1420,11 @@ patch(WLB,
       "    uint64_t    left;       /* phone: the line a call left for that, and when */\n"
       "    uint64_t    left_us;\n"
       "    uint64_t    kept_free;  /* the line the last sweep found reserved */\n"
+      "    /* can the other lines carry the data while the call runs? */\n"
+      "    xqc_bool_t  judged, share;\n"
+      "    uint64_t    judged_home, judged_us, judged_delivered;\n"
+      "    uint64_t    need_Bps;\n"
+      "    uint32_t    weak_n;     /* looks in a row they couldn't */\n"
       "} wlb_bt_call_t;\n"
       "\n"
       "/** Top-level scheduler state, allocated by xquic via xqc_wlb_scheduler_size(). */\n",
@@ -2189,4 +2194,42 @@ patch(SRV,
       "                bt_prio_told(s, stream->conn, cap_payload, cap_len);\n"
       "            if (cap_type == XQC_H3_CAPSULE_ADDRESS_REQUEST && stream->conn &&\n",
       "line priority: the server follows it")
+
+# 22. How many lines a connection can take over its life. Each line that joins
+# gets a number that is never used again, and stock stops at 128: a line that
+# comes back after that never works, and once the lines from before it are gone
+# nothing does, until the connection is given up as dead and made again. A
+# phone moving between networks and borrowed lines gets there in hours. 1024
+# here. Both ends keep to their own limit, so with a phone or server that has
+# yet to be updated it stays 128. The limit of 256 lines at one time is
+# unchanged; it counted every line ever, now those have their own.
+patch("src/mqvpn_conn_settings.c",
+      "        out->max_path_id_grant_max_value = 128;\n",
+      "        out->max_path_id_grant_max_value = 1024; /* Bondtun 22: stock 128 */\n",
+      "lines per connection: the server allows 1024")
+for near in ("srv.max_path_id_grant_max_value", "cs.max_path_id_grant_max_value"):
+    patch("tests/test_conn_settings.c", f"    ASSERT_EQ({near}, 128);\n", f"    ASSERT_EQ({near}, 1024);\n",
+          "lines per connection: the engine's test")
+patch("third_party/xquic/src/transport/xqc_multipath.h",
+      "#define XQC_MAX_PATH_ID_MIRROR_DEFAULT   128\n",
+      "#define XQC_MAX_PATH_ID_MIRROR_DEFAULT   1024 /* Bondtun 22: stock 128 */\n",
+      "lines per connection: the phone allows 1024")
+patch("third_party/xquic/src/transport/xqc_conn.h",
+      "    uint64_t abandoned_path_ids[4];\n",
+      "    uint64_t abandoned_path_ids[32]; /* Bondtun 22: 2048 bits, stock 256 */\n",
+      "lines per connection: room to remember the ones gone")
+patch("third_party/xquic/src/transport/xqc_multipath.c",
+      "#define XQC_ABANDONED_PATH_BITMAP_BITS  256\n",
+      "#define XQC_ABANDONED_PATH_BITMAP_BITS  2048 /* Bondtun 22: abandoned_path_ids[32] */\n"
+      "#define BT_PATHS_EVER                   1100 /* Bondtun 22: more than the IDs given out */\n",
+      "lines per connection: all of it used")
+patch("third_party/xquic/src/transport/xqc_multipath.c",
+      "    if (conn->create_path_count >= XQC_PATH_HARD_CAP) {\n",
+      "    uint32_t bt_open = 0; /* Bondtun 22: closed lines are on their own list */\n"
+      "    xqc_list_head_t *bt_pos;\n"
+      "    xqc_list_for_each(bt_pos, &conn->conn_paths_list) {\n"
+      "        bt_open++;\n"
+      "    }\n"
+      "    if (bt_open >= XQC_PATH_HARD_CAP || conn->create_path_count >= BT_PATHS_EVER) {\n",
+      "lines per connection: 256 at a time, not ever")
 PY

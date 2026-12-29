@@ -4,7 +4,9 @@
  * works, and stays on that one. A line that still answers but can't carry a
  * call any more (a cell that downloads fine and can barely send) counts as
  * dead too. While the audio runs, everything else uses the other lines, if
- * there are any. Between calls nothing is held back.
+ * they can carry it: with only a weak line beside the call's, data would go
+ * from full speed to almost nothing for as long as the call lasts, so then it
+ * shares the call's line, behind the audio. Between calls nothing is held back.
  *
  * The phone picks the home line ([Lines] call-line, its own cellular unless
  * set otherwise). The server follows the phone: its home line is the one the
@@ -28,6 +30,15 @@
 #define BT_CALL_LOOK_US (1ULL * 1000000)
 #define BT_CALL_BAD_LOOKS 2
 #define BT_CALL_AVOID_US (300ULL * 1000000)
+/* The other lines can carry the data when, together, they are good for half of
+ * what the call's line was good for as the call began. What a phone sends fills
+ * the queue in front of the call's audio, so there this much is enough. */
+#define BT_CALL_PHONE_Bps (2000ULL * 1000 / 8)
+/* During the call, each second: the other lines have more than they can send and
+ * passed on less than that half, or than this (the call may have begun with
+ * nothing going on, which says little), twice in a row. */
+#define BT_CALL_SERVER_Bps (10000ULL * 1000 / 8)
+#define BT_CALL_WEAK_LOOKS 2
 
 static xqc_bool_t
 bt_call_running(const wlb_bt_call_t *c, uint64_t now_us)
@@ -54,26 +65,96 @@ bt_call_left(const wlb_bt_call_t *c, uint64_t path_id, uint64_t now_us)
     return c->left_us != 0 && c->left == path_id && now_us < c->left_us + BT_CALL_AVOID_US;
 }
 
-/* The line other traffic keeps off right now, or WLB_NO_PATH_ID: no call, or
- * the call's line is the only good one left (then they share it). */
-static uint64_t
-bt_call_reserved(xqc_wlb_scheduler_t *s, xqc_connection_t *conn, uint64_t now_us)
+/* A line that data could use instead of the call's. */
+static xqc_bool_t
+bt_call_other(const wlb_bt_call_t *c, xqc_path_ctx_t *p, uint64_t now_us)
 {
-    if (!s->bt_call.has_home || !bt_call_running(&s->bt_call, now_us)
-        || wlb_find_path_ctx(conn, s->bt_call.home) == NULL)
-    {
-        return WLB_NO_PATH_ID;
+    return p->path_id != c->home && wlb_path_schedulable(p) && !bt_call_left(c, p->path_id, now_us)
+           && p->app_path_status != XQC_APP_PATH_STATUS_STANDBY;
+}
+
+/* Whether a line has all it can take: its window is about full, or its answers
+ * are missing or very late. */
+static xqc_bool_t
+bt_call_swamped(xqc_path_ctx_t *p)
+{
+    xqc_send_ctl_t *ctl = p->path_send_ctl;
+    uint64_t cwnd = xqc_bt_cc(ctl)->xqc_cong_ctl_get_cwnd(ctl->ctl_cong);
+    return (uint64_t)ctl->ctl_bytes_in_flight + p->path_schedule_bytes >= cwnd / 4 * 3
+           || xqc_send_ctl_get_effective_pto_count(ctl) > 0
+           || xqc_send_ctl_get_srtt(ctl) >= BT_CALL_BAD_US;
+}
+
+/* Decides, as a call begins on home and then once a second, whether the other
+ * lines can carry the data. Once they couldn't, data shares the call's line
+ * until the call ends or changes lines, rather than go back and forth. */
+static void
+bt_call_judge(wlb_bt_call_t *c, xqc_connection_t *conn, xqc_path_ctx_t *home, uint64_t now_us)
+{
+    xqc_bool_t first = !c->judged || c->judged_home != home->path_id;
+    if (!first && (c->share || now_us < c->judged_us + BT_CALL_LOOK_US)) {
+        return;
     }
+    uint64_t good = 0, delivered = 0;
+    xqc_bool_t swamped = XQC_TRUE;
     xqc_list_head_t *pos, *next;
     xqc_list_for_each_safe(pos, next, &conn->conn_paths_list) {
         xqc_path_ctx_t *p = xqc_list_entry(pos, xqc_path_ctx_t, path_list);
-        if (p->path_id != s->bt_call.home && wlb_path_schedulable(p)
-            && !bt_call_left(&s->bt_call, p->path_id, now_us)
-            && p->app_path_status != XQC_APP_PATH_STATUS_STANDBY)
-        {
-            return s->bt_call.home;
+        if (!bt_call_other(c, p, now_us)) {
+            continue;
+        }
+        delivered += p->path_send_ctl->ctl_delivered;
+        if (xqc_send_ctl_get_srtt(p->path_send_ctl) < BT_CALL_BAD_US) {
+            good += xqc_send_ctl_get_est_bw(p->path_send_ctl);
+        }
+        swamped = swamped && bt_call_swamped(p);
+    }
+
+    xqc_bool_t phone = conn->conn_type == XQC_CONN_TYPE_CLIENT;
+    if (first) {
+        c->judged = XQC_TRUE;
+        c->judged_home = home->path_id;
+        c->need_Bps = xqc_send_ctl_get_est_bw(home->path_send_ctl) / 2;
+        if (phone) {
+            c->need_Bps = xqc_min(c->need_Bps, BT_CALL_PHONE_Bps);
+        }
+        c->share = good < c->need_Bps;
+        c->weak_n = 0;
+    } else {
+        uint64_t took = now_us - c->judged_us;
+        uint64_t need = xqc_max(c->need_Bps, phone ? BT_CALL_PHONE_Bps : BT_CALL_SERVER_Bps);
+        /* longer than two looks: nothing was sent meanwhile; less than last
+         * time: a line went away. Neither says anything. */
+        xqc_bool_t weak = swamped && took < 2 * BT_CALL_LOOK_US && delivered >= c->judged_delivered
+                          && (delivered - c->judged_delivered) * 1000000 / took < need;
+        c->weak_n = weak ? c->weak_n + 1 : 0;
+        c->share = c->weak_n >= BT_CALL_WEAK_LOOKS;
+    }
+    c->judged_us = now_us;
+    c->judged_delivered = delivered;
+    if (c->share) {
+        xqc_log(conn->log, XQC_LOG_INFO, "|bondtun|call line|path:%ui|shared: the other lines are too weak|",
+                home->path_id);
+    }
+}
+
+/* The line other traffic keeps off right now, or WLB_NO_PATH_ID: no call, or
+ * no other line that can carry the data (then they share it). */
+static uint64_t
+bt_call_reserved(xqc_wlb_scheduler_t *s, xqc_connection_t *conn, uint64_t now_us)
+{
+    wlb_bt_call_t *c = &s->bt_call;
+    xqc_path_ctx_t *home = c->has_home && bt_call_running(c, now_us) ? wlb_find_path_ctx(conn, c->home) : NULL;
+    xqc_list_head_t *pos, *next;
+    if (home != NULL) {
+        xqc_list_for_each_safe(pos, next, &conn->conn_paths_list) {
+            if (bt_call_other(c, xqc_list_entry(pos, xqc_path_ctx_t, path_list), now_us)) {
+                bt_call_judge(c, conn, home, now_us);
+                return c->share ? WLB_NO_PATH_ID : c->home;
+            }
         }
     }
+    c->judged = XQC_FALSE;
     return WLB_NO_PATH_ID;
 }
 
