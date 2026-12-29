@@ -128,6 +128,11 @@ jobs:
             tools/engine/line_queue_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
             "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
           "$RUNNER_TEMP/line_queue_test" "$RUNNER_TEMP/sw1.crt" "$RUNNER_TEMP/sw1.key"
+          # a phone keeps its tunnel address across reconnects (engine-patches.sh 24; 20 s)
+          sudo cc -std=gnu11 -O1 -I "$ENG/include" -I "$ENG/src" -o "$RUNNER_TEMP/keep_address_test" \
+            tools/engine/keep_address_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
+            "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
+          "$RUNNER_TEMP/keep_address_test" "$RUNNER_TEMP/sw1.crt" "$RUNNER_TEMP/sw1.key"
           build "$RUNNER_TEMP/call_line_test" tools/engine/call_line_test.c
           "$RUNNER_TEMP/call_line_test"
           build "$RUNNER_TEMP/wlb_test" "$X/tests/unittest/xqc_wlb_test_main.c" "$X/tests/unittest/xqc_wlb_test.c"
