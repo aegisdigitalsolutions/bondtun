@@ -32,6 +32,7 @@ main(void)
         strtok(NULL, "\t\n"); /* the engine's variable */
         char *type = strtok(NULL, "\t\n");
         if (!algo || *algo == '#' || !key || !type) continue;
+        if (!strcmp(key, "max-queue-ms")) continue; /* a phone's sending only (line_queue.c) */
         double v;
         int r = !strcmp(algo, "bbr2") ? xqc_bondtun_bbr2_base(key, &v)
                 : !strcmp(algo, "bbr") ? xqc_bondtun_bbr_base(key, &v)
