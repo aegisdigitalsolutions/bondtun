@@ -3,6 +3,9 @@
  * 1.8 s like a carrier's. One upload of 12 Mbit/s fills one 8 Mbit/s line and
  * the rest goes over the other. Small packets of other apps must not wait
  * behind it, nor the upload get slower.
+ * Then someone else (a hotspot device without Bondtun) uploads over the same
+ * lines, as TCP does: more until something is dropped. The upload must keep a
+ * share; held back for good, it got 0.1 Mbit/s.
  *   line_queue_test CERT KEY */
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -165,12 +168,49 @@ pipe_in(pipe_t *p, const uint8_t *b, int len, int i, int up)
     memcpy(h->b, b, (size_t)len);
 }
 
+/* The other sender on each line: its window, and how much of it is on the way.
+ * Its packets take room in the line and go nowhere. */
+#define OTHERS 0xFF
+static int others;
+static struct {
+    double window, cut;
+    int out;
+} other[2] = {{.window = 10}, {.window = 10}};
+
+static void
+others_send(void)
+{
+    uint8_t z[1200] = {OTHERS};
+    double t = now();
+    for (int i = 0; others && i < carriers; i++) {
+        for (int k = 0; k < 20 && other[i].out < (int)other[i].window; k++) {
+            int before = carrier[i].up.n;
+            pipe_in(&carrier[i].up, z, sizeof(z), i, 0);
+            if (carrier[i].up.n > before) {
+                other[i].out++;
+                continue;
+            }
+            if (t > other[i].cut) { /* dropped: 30% less, once a round trip */
+                other[i].window = other[i].window * 0.7 < 4 ? 4 : other[i].window * 0.7;
+                other[i].cut = t + QUEUE_SEC;
+            }
+            break;
+        }
+    }
+}
+
 static void
 pipe_out(pipe_t *p, int fd, const struct sockaddr_in *to)
 {
     for (double t = now(); p->n > 0 && p->q[p->first].at <= t; p->n--) {
         held_t *h = &p->q[p->first];
-        sendto(fd, h->b, (size_t)h->len, 0, (const struct sockaddr *)to, sizeof(*to));
+        if (h->b[0] == OTHERS && h->len == 1200) {
+            int i = p == &carrier[1].up;
+            other[i].out--;
+            other[i].window += 4 / other[i].window;
+        } else {
+            sendto(fd, h->b, (size_t)h->len, 0, (const struct sockaddr *)to, sizeof(*to));
+        }
         p->first = (p->first + 1) % QUEUED;
     }
 }
@@ -231,6 +271,7 @@ run(double seconds, double upload_bps)
     double t0 = now(), next_upload = t0, next_small = t0;
     for (double t = t0; t - t0 < seconds; t = now()) {
         carry();
+        others_send();
         mqvpn_bind_posix_server_drain(server_ctx, s, 256);
         mqvpn_server_tick(s);
         for (int i = 0; i < 2; i++) {
@@ -317,6 +358,16 @@ main(int argc, char **argv)
     if (small > 0.3) die("other apps wait behind the upload");
     if (dropped) die("a line overflowed");
     if (mbps < 10.5) die("the upload got slower");
+
+    others = 1;
+    run(20, 12e6);
+    upload_bytes = 0;
+    measuring = 1;
+    run(15, 12e6);
+    measuring = 0;
+    mbps = (double)upload_bytes * 8 / 15e6;
+    printf("line queue, shared with someone else's upload: %.1f of 16 Mbit/s\n", mbps);
+    if (!ready || mbps < 1.5) die("someone else's upload took the lines");
     mqvpn_client_disconnect(c);
     return 0;
 }

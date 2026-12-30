@@ -123,7 +123,7 @@ jobs:
             tools/engine/many_lines_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
             "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
           "$RUNNER_TEMP/many_lines_test" "$RUNNER_TEMP/sw1.crt" "$RUNNER_TEMP/sw1.key"
-          # an upload fills one line: what waits on it, and how other apps do (engine-patches.sh 23; 25 s)
+          # an upload fills one line: what waits on it, and how other apps do (engine-patches.sh 23; 60 s)
           sudo cc -std=gnu11 -O1 -I "$ENG/include" -I "$ENG/src" -o "$RUNNER_TEMP/line_queue_test" \
             tools/engine/line_queue_test.c -Wl,--start-group "${L[@]}" "$X/build/libxquic-static.a" \
             "$B" "$C" -Wl,--end-group -lm -lpthread -ldl -lstdc++
