@@ -2243,6 +2243,9 @@ patch("third_party/xquic/src/congestion_control/xqc_bbr2.h",
       "    struct bt_line_queue_s {\n"
       "        uint64_t low[2], low_us;         /* lowest delay: before, and since low_us */\n"
       "        uint64_t acked, rate_us, rate[3]; /* passed on since rate_us; bytes a second before */\n"
+      "        uint64_t held_us, held_rtt, clear_us; /* holding back since, the delay then; no queue since */\n"
+      "        uint64_t free_until_us, free_for_us;  /* something else fills it: not held back until, for */\n"
+      "        uint64_t usual;                       /* what it passes on, fading */\n"
       "    } bt_queue;\n"
       "} xqc_bbr2_t;\n"
       "typedef struct bt_line_queue_s bt_line_queue_t;",
